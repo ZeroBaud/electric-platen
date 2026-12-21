@@ -38,7 +38,7 @@ Checked 2026-12-21 against all 8 Word binary samples.
 
 Five of the 13 `.DO$` samples (and README.DOC) are plain DOS text despite the name.
 
-Unverified: whether Word 5.5 itself opens Electric Platen's files. Our files follow
-the Write layout and Word's own patterns and read back identically, but only
-running Word would prove it, which isn't planned. libwps's converter
-(`wps2text`, Ubuntu package libwps-tools) would be an independent reader check.
+Not yet tested: whether Word 5.5 itself opens Electric Platen's files. They
+follow the Write layout and the patterns of Word's own files, and read back
+identically, but only Word (or another independent reader, such as libwps's
+`wps2text`) can confirm it.

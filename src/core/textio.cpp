@@ -27,7 +27,7 @@ Document parse_text(std::string_view bytes) {
         } else if (c == U'\r') {
             // CR LF (DOS) and a lone CR both end at the LF or are dropped.
         } else if (c == U'\t') {
-            current.append(4 - current.size() % 4, U' ');  // tabs become spaces until milestone 3
+            current.append(4 - current.size() % 4, U' ');  // tabs become spaces in plain text
         } else if (c == U'\f') {
             // Form feeds are dropped; page breaks are laid out, not stored.
         } else {

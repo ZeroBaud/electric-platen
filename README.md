@@ -1,37 +1,88 @@
 # Electric Platen
 
-A full-screen terminal word processor in the spirit of Word for DOS 5.5, written from scratch. It saves and opens Word for DOS .DOC files. Like the word processors of the time it supports a wide range of printers through printer description files: teletype, daisywheel, Epson and IBM dot-matrix, Tandy, laser (PCL and PostScript), and any modern printer through Linux's own printing.
+A full-screen word processor for the terminal, in the style of the DOS word
+processors of the 1980s. It opens and saves Microsoft Word for DOS (`.DOC`)
+documents and plain text.
 
-Status: milestones 1 (editor core), 2 (Word 5.5 look) and 3 (Word for DOS files) built 2026-12-21. Goal: runs on Linux, Windows and MS-DOS. See [docs/plan.md](docs/plan.md).
+```
+ File  Edit  View  Insert  Format  Utilities                    Help
+ Style:[Normal]  Font:[Pica 10 cpi]                      Bld Ital Ul
+┌─────────────────────────── LETTER.DOC ───────────────────────────┐
+│Dear neighbor,                                                    ↑
+│                                                                  ▒
+│Thank you for the lovely evening ...                              ▒
+└←▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒→┘
+Pg1 Li1 Co15                <F1=Help>                Electric Platen
+Esc or F10 for menus. Alt+letter opens a menu.
+```
 
-- Runs in a terminal: Linux (also over SSH, from a phone or tablet too), and the goal is Windows and MS-DOS too. C++20, curses.
-- First tested on a Tandy DMP-133 and, later, an Oki ML321.
-- Inspired by Word for DOS. No Microsoft code, name, artwork or documents are used.
+Version 0.0.2. Early days: editing and files work; printing is next.
 
-## Version
+## Features
 
-0.0.2. Set in one place: the `project()` line in CMakeLists.txt. The maintainer chooses version numbers.
+- Word-processor screen: menu bar with pull-down menus, document window with
+  scroll bars, status line, dialog boxes.
+- Word wrap and page breaks shown as you type.
+- Opens and saves Word for DOS documents (up to Word 5.5), keeping their
+  character and paragraph formatting.
+- Opens and saves plain text, in UTF-8 or DOS code pages 437 and 850.
+- Works in any terminal, including over SSH and on narrow screens.
 
-## Build and run
+## Coming
 
-    cmake -S . -B build
-    cmake --build build
-    build/ep_tests                 # core tests
-    build/ep [file]            # the editor
-    build/ep --version
+- Bold, italic, underline and fonts, shown on screen.
+- Printing to many kinds of printers, from 1980s dot-matrix and daisywheel
+  printers to modern ones, through printer description files, with a text
+  print preview.
+- Markdown with syntax highlighting, and saving as PDF.
+- Windows and MS-DOS versions.
 
-## Keys
+## Build
 
-- Typing, Enter, Backspace, Delete; arrows, Home and End (line), PgUp and PgDn.
-- **Menus:** Alt+letter opens a menu (Alt+F for File). Esc or F10 selects the menu bar; then arrows and Enter, or the underlined letter. Esc closes.
-- **Dialogs:** Tab moves between parts, Enter chooses, Esc cancels. In Open, Down or Tab goes to the file list; Enter on a folder opens it.
-- F1 shows About (real help comes later).
-- **Files:** opens Word for DOS documents and plain text (UTF-8 or DOS), going by what's inside. Save keeps the file's format. Save As has a Format choice (Word document or Plain text) that follows the name, `.DOC` for Word and anything else plain text, and can be changed by hand (Tab to it, then Space or arrows). New documents start as Word documents.
-- Word's tabs show as →, line breaks as ↓, page and section breaks as ≡, column breaks as ║, and fields such as the date as •.
-- Greyed menu items arrive in later milestones.
+Needs a C++20 compiler, CMake and ncurses (wide-character version).
+
+```
+cmake -S . -B build
+cmake --build build
+build/ep_tests          # run the tests
+```
+
+## Use
+
+```
+build/ep                # new document
+build/ep letter.doc     # open a file
+build/ep --version
+```
+
+| Key | Does |
+|---|---|
+| Arrows, Home, End, PgUp, PgDn | Move |
+| Alt+letter | Open a menu (Alt+F for File) |
+| Esc or F10 | Select the menu bar |
+| Tab, Enter, Esc | Move, choose, cancel in dialogs |
+| F1 | About |
+
+**Save** keeps a file's format. **Save As** asks for Word document or plain
+text: it picks Word for names ending `.DOC` and plain text otherwise, and
+you can change it.
+
+Word's special characters are shown as symbols: tab →, new line ↓, page
+break ≡, column break ║, fields such as the date •.
+
+## Credits
+
+Written by ZeroBaud with the help of AI coding assistants: Claude (Anthropic)
+and Codex (OpenAI).
 
 ## Licence
 
-Free software under the GNU General Public License version 3 or later (COPYING), with one additional term under section 7(b): the "Original author: ZeroBaud" credit in the About box must be kept (NOTICE).
+GNU General Public License version 3 or later ([COPYING](COPYING)), with one
+added term: the "Original author: ZeroBaud" credit in the About box must be
+kept ([NOTICE](NOTICE)).
 
-Not made by or connected with Microsoft; no Microsoft code or files are included. Microsoft's Word 5.5 sample documents used by some tests must be downloaded separately: see tests/samples/word55/README.md.
+Electric Platen is not made by or connected with Microsoft and contains no
+Microsoft code. Some tests use Microsoft's Word 5.5 sample documents, which
+are not included: see [tests/samples/word55/README.md](tests/samples/word55/README.md).
+
+How it works and what's planned: [docs/design.md](docs/design.md).

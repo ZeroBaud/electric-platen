@@ -1,7 +1,7 @@
 #pragma once
 // Word wrap and page breaks. Printer-neutral for now: a fixed number of
 // columns per line and lines per page. Fonts with their own widths come with
-// the printer descriptions (milestones 3-4).
+// the printer descriptions.
 #include <vector>
 
 #include "core/document.hpp"

@@ -19,7 +19,7 @@ constexpr int kEsc = 27;
 enum Command {
     // Working now
     NEW = 1, OPEN, SAVE, SAVE_AS, EXIT, ABOUT,
-    // Shown greyed out until their milestone
+    // Shown greyed out until they are built
     PRINT, PRINT_PREVIEW, UNDO, CUT, COPY, PASTE, SEARCH, REPLACE, PAGE_BREAK,
     CHARACTER, PARAGRAPH, MARGINS, SPELLING, WORD_COUNT, LAYOUT,
 };
@@ -151,7 +151,7 @@ void Screen::draw_base() {
     ui::fill(1, 0, 1, COLS, ui::MENU);
     attrset(ui::attr(ui::MENU));
     ui::text(1, 1, "Style:[Normal]  Font:[Pica 10 cpi]", COLS - 14);
-    attrset(ui::attr(ui::MENU) | A_DIM);   // styles arrive in milestone 4
+    attrset(ui::attr(ui::MENU) | A_DIM);   // dim until character styles are built
     if (COLS > 50) ui::text(1, COLS - 12, "Bld Ital Ul");
 
     // Document window.
