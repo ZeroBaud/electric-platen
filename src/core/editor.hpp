@@ -1,0 +1,76 @@
+#pragma once
+// Editing commands on a document, with the cursor kept on the laid-out lines.
+// No terminal code here: the screen calls these.
+#include <string>
+
+#include "core/document.hpp"
+#include "core/layout.hpp"
+#include "core/worddoc.hpp"
+
+namespace ep {
+
+class Editor {
+public:
+    Editor() { relayout(); }
+
+    const Document& document() const { return doc_; }
+    const Layout& layout() const { return layout_; }
+    const PageSetup& page() const { return page_; }
+    Position cursor() const { return cursor_; }
+    bool modified() const { return modified_; }
+    const std::string& filename() const { return filename_; }
+
+    // Editing
+    void type(char32_t c);
+    void type(std::u32string_view text);
+    void enter();
+    void backspace();
+    void del();
+
+    // Movement
+    void left();
+    void right();
+    void up();
+    void down();
+    void line_start();
+    void line_end();
+    void page_up(size_t rows);
+    void page_down(size_t rows);
+    void doc_start();
+    void doc_end();
+
+    // Files. Opening goes by what the file holds: a Word document or plain
+    // text. Saving writes the format given; Save keeps the document's own
+    // format, Save As lets the user choose (suggested by format_for). Both
+    // return a note for the user, or "" if there is nothing to say.
+    enum class Format { Word, Text };
+    void clear();
+    void set_filename(const std::string& path) { filename_ = path; format_ = format_for(path); }
+    std::string load(const std::string& path);                  // throws std::runtime_error
+    std::string save(const std::string& path, Format format);   // throws std::runtime_error
+    Format format() const { return format_; }
+    static Format format_for(const std::string& path);   // .DOC is Word; any other name plain text
+
+    // Where the cursor is, for the status line (all 1-based).
+    size_t page_number() const { return layout_.page_of(line()) ; }
+    size_t line_on_page() const { return layout_.line_on_page(line()); }
+    size_t column() const { return layout_.column_of(cursor_) + 1; }
+    size_t line() const { return layout_.line_of(cursor_); }
+
+private:
+    void relayout();
+    void moved();                  // cursor moved by a non-vertical command
+    void vertical(long delta);     // move by lines, keeping the column
+
+    Document doc_;
+    PageSetup page_;
+    Layout layout_;
+    Position cursor_;
+    size_t goal_column_ = 0;       // column kept while moving up and down
+    bool modified_ = false;
+    std::string filename_;
+    Format format_ = Format::Word;
+    WordInfo word_;
+};
+
+}  // namespace ep
