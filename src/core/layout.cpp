@@ -102,6 +102,29 @@ void Layout::build(const Document& doc, const PageSetup& page) {
     }
 }
 
+// Preferences only replace glyphs; layout and cursor positions retain the original text.
+char32_t display_char(char32_t character, bool special_field, const ViewSettings& settings) {
+    if (!special_field && character == U'\t' && !settings.tabs) return U' ';
+    if (!special_field && character == U' ' && settings.spaces) return U'\u00b7';
+    return display_char(character, special_field);
+}
+
+// Inch labels occupy the same columns as text at ten fixed cells per inch.
+std::u32string ruler_text(int columns) {
+    constexpr int kColumnsPerInch = 10; // The editor's nominal fixed-pitch screen scale.
+    const int width = std::max(columns, 1);
+    std::u32string ruler(static_cast<size_t>(width) + 1, U'.');
+    for (int column = kColumnsPerInch; column < width; column += kColumnsPerInch) {
+        const auto label = std::to_string(column / kColumnsPerInch);
+        for (size_t digit = 0; digit < label.size() && column + static_cast<int>(digit) < width; ++digit)
+            ruler[static_cast<size_t>(column) + digit] = static_cast<char32_t>(label[digit]);
+    }
+    ruler.front() = U'[';
+    ruler.back() = U']';
+    // Indents and tab stops await paragraph formatting; this ruler only measures the text area.
+    return ruler;
+}
+
 size_t Layout::line_of(Position position) const {
     // A position on a wrap boundary belongs to the next line, except at the
     // end of a paragraph.

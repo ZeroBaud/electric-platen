@@ -135,39 +135,422 @@ bool choice_dialog(const Redraw& redraw, const std::string& title, std::vector<C
     }
 }
 
+// Focus follows the visible controls, including the optional background row.
+enum ColorFocus { SchemeChoice, PartChoice, TextChoice, BackgroundChoice, OkButton, CancelButton, ResetButton };
+// Scratch pairs follow live pairs; eight swatches still fit a 64-pair screen.
+constexpr short kDraftPair = BUTTON_SEL + 1;
+// Swatches have their own pairs so neither previews nor swatches recolour the editor.
+constexpr short kSwatchPair = kDraftPair + static_cast<short>(kColorPartCount);
+// Seven focus stops follow the approved tab order.
+constexpr int kColorFocusCount = ResetButton + 1;
+// Colour screens need the base palette; smaller palettes use terminal attributes.
+static bool usable_colors() { return has_colors() && COLORS >= kBasicColorCount; }
+// Sixteen swatches require their own pairs as well as both live and draft palettes.
+static int shown_color_count() {
+    return COLORS >= kColorCount && COLOR_PAIRS >= kSwatchPair + kColorCount ?
+        kColorCount : kBasicColorCount;
+}
+// Curses and DOS order their base colours differently; brightness adds eight in both.
+static short terminal_color(Color color) {
+    const short colors[] = {COLOR_BLACK, COLOR_RED, COLOR_GREEN, COLOR_YELLOW,
+                            COLOR_BLUE, COLOR_MAGENTA, COLOR_CYAN, COLOR_WHITE};
+    const int index = static_cast<int>(color);
+    return colors[index % kBasicColorCount] + (index >= kBasicColorCount ? kBasicColorCount : 0);
+}
+// Never allocate a pair outside the terminal's advertised table.
+static void install_pair(short pair, PartColor chosen, bool swatch = false) {
+    if (!usable_colors() || pair >= COLOR_PAIRS) return;
+    if (!swatch) chosen = display_color(chosen, shown_color_count());
+    init_pair(pair, terminal_color(chosen.foreground), terminal_color(chosen.background));
+}
+// Missing pairs use plain attributes on unusually limited terminals.
+static int pair_attribute(short pair) {
+    return usable_colors() && pair < COLOR_PAIRS ? COLOR_PAIR(pair) : A_NORMAL;
+}
+// Install only private pairs; cancelled drafts never alter live pair definitions.
+static void draft_pairs(const Palette& palette) {
+    for (size_t index = 0; index < kColorPartCount; ++index)
+        install_pair(kDraftPair + static_cast<short>(index),
+                     effective_color(palette, static_cast<ColorPart>(index)));
+    for (short index = 0; index < shown_color_count(); ++index) {
+        const auto color = static_cast<Color>(index);
+        install_pair(kSwatchPair + index, {color, color}, true);
+    }
+}
+// Use the editor's formatting approximations while keeping preview pairs private.
+static int draft_attribute(const Palette& palette, ColorPart part) {
+    const bool monochrome = !usable_colors() || palette.monochrome;
+    auto surface = monochrome && part >= ColorPart::Italic ? ColorPart::Text : part;
+    int result = pair_attribute(kDraftPair + static_cast<short>(surface));
+    if (!usable_colors()) {
+        switch (part) {
+            case ColorPart::Menu: case ColorPart::Status: case ColorPart::Message:
+            case ColorPart::Ribbon: case ColorPart::Ruler: case ColorPart::Dialog:
+                result |= A_REVERSE; break;
+            case ColorPart::MenuLetter: result |= A_REVERSE | A_UNDERLINE; break;
+            case ColorPart::AutoBreak: result |= A_DIM; break;
+            default: break;
+        }
+    }
+    if (part == ColorPart::Bold) result |= A_BOLD;
+    if (part == ColorPart::Underline) result |= A_UNDERLINE;
+    if (part == ColorPart::Frame || part == ColorPart::MenuLetter) result |= A_BOLD;
+    if (part == ColorPart::DoubleUnderline || (monochrome && part == ColorPart::Strike)) result |= A_UNDERLINE;
+    if (part == ColorPart::Italic) {
+#ifdef A_ITALIC
+        result |= (termattrs() & A_ITALIC) ? A_ITALIC : (monochrome ? A_UNDERLINE : A_NORMAL);
+#else
+        if (monochrome) result |= A_UNDERLINE;
+#endif
+    }
+    if (monochrome && (part == ColorPart::Hidden || part == ColorPart::CapitalsBaseline)) result |= A_DIM;
+    return result;
+}
+// All scheme choices remain visible, including an empty mark for custom colours.
+static void draw_schemes(int row, int column, const Palette& palette, int focus) {
+    attrset(attribute(DIALOG) | (focus == SchemeChoice ? A_UNDERLINE : A_NORMAL));
+    const char* names[] = {"Blue", "Black", "Black and White"};
+    text(row, column, "Scheme: ");
+    column += 8;
+    for (int scheme = 0; scheme < kColorSchemeCount; ++scheme) {
+        const std::string label = std::string(matching_scheme(palette) == scheme ? "(*) " : "( ) ") + names[scheme];
+        text(row, column, label);
+        column += static_cast<int>(label.size()) + 3;
+    }
+}
+// Keep the current part visible and show explicit scroll directions on the border.
+static void draw_parts(int top, int left, int rows, int selected, int focus) {
+    constexpr int kListWidth = 30; // Fits the longest part label without clipping.
+    box(top, left, rows + 2, kListWidth, DIALOG, "Part");
+    const int first = std::clamp(selected - rows + 1, 0, std::max(0, static_cast<int>(kColorPartCount) - rows));
+    for (int offset = 0; offset < rows && first + offset < static_cast<int>(kColorPartCount); ++offset) {
+        const int index = first + offset;
+        attrset(attribute(index == selected && focus == PartChoice ? BUTTON_SEL : DIALOG));
+        text(top + 1 + offset, left + 1, std::string(index == selected ? "> " : "  ") +
+             std::string(color_part_label(static_cast<ColorPart>(index))));
+    }
+    attrset(attribute(DIALOG));
+    if (first > 0) text(top, left + 22, "^ more");
+    if (first + rows < static_cast<int>(kColorPartCount)) text(top + rows + 1, left + 22, "v more");
+}
+// A miniature screen scrolls only when needed to keep the edited surface visible.
+static void draw_preview(int top, int left, int rows, int width, const Palette& palette, ColorPart selected) {
+    // One sample per independently editable surface makes the selection unambiguous.
+    // Each preview row belongs to one editable screen part.
+    struct Sample { ColorPart part; const char* label; };
+    const Sample samples[] = {
+        {ColorPart::Menu, " File  Edit  View"}, {ColorPart::Ribbon, "Font:[Pica]     Bld Ital Ul"},
+        {ColorPart::Ruler, "[.......1.......2.......3....]"}, {ColorPart::Frame, "┌──────── Document ────────┐"},
+        {ColorPart::Text, "Normal"}, {ColorPart::Bold, "Bold"}, {ColorPart::Underline, "Underline"},
+        {ColorPart::Italic, "Italic"},
+        {ColorPart::DoubleUnderline, "Double underline"}, {ColorPart::Strike, "Strikethrough"},
+        {ColorPart::CapitalsBaseline, "SMALL CAPS  Raised/lowered"}, {ColorPart::Hidden, "Hidden"},
+        {ColorPart::Combination, "Bold italic underline"}, {ColorPart::AutoBreak, "─────────── page 2 ────────"},
+        {ColorPart::UserBreak, "───────── page break ──────"},
+        {ColorPart::SectionBreak, "═════════ Section 2 ═══════"}, {ColorPart::Status, "Pg1 Li1 Co1"},
+        {ColorPart::Message, "Esc or F10 for menus"}, {ColorPart::Dialog, "+--- Sample dialog ---+"},
+        {ColorPart::Field, "Name: [Document]"}
+    };
+    const int sample_count = static_cast<int>(sizeof(samples) / sizeof(samples[0]));
+    // Menu titles and dialog controls share rows, just as they do in the editor.
+    const auto selected_surface = selected == ColorPart::MenuHighlight || selected == ColorPart::MenuLetter ?
+        ColorPart::Menu : selected == ColorPart::DialogHighlight ? ColorPart::Field : selected;
+    int selected_row = 0;
+    for (int index = 0; index < sample_count; ++index)
+        if (samples[index].part == selected_surface) selected_row = index;
+    const int first = std::clamp(selected_row - rows + 1, 0, std::max(0, sample_count - rows));
+    box(top, left, rows + 2, width, DIALOG, "Preview");
+    for (int offset = 0; offset < rows && first + offset < sample_count; ++offset) {
+        const auto& sample = samples[first + offset];
+        attrset(attribute(DIALOG));
+        text(top + 1 + offset, left + 1, sample.part == selected_surface ? ">" : " ");
+        attrset(draft_attribute(palette, sample.part));
+        mvhline(top + 1 + offset, left + 2, ' ', width - 3);
+        text(top + 1 + offset, left + 2, sample.label);
+        if (sample.part == ColorPart::Menu) {
+            attrset(draft_attribute(palette, ColorPart::MenuHighlight));
+            text(top + 1 + offset, left + 2, " File ");
+            attrset(draft_attribute(palette, ColorPart::MenuLetter));
+            text(top + 1 + offset, left + 9, "E");
+            text(top + 1 + offset, left + 15, "V");
+        }
+        if (sample.part == ColorPart::Field) {
+            attrset(draft_attribute(palette, ColorPart::DialogHighlight));
+            text(top + 1 + offset, left + 20, "[ OK ]");
+        }
+        if (sample.part == ColorPart::Combination) {
+            attrset(draft_attribute(palette, ColorPart::Combination) | A_BOLD | A_UNDERLINE);
+            text(top + 1 + offset, left + 2, sample.label);
+        }
+    }
+}
+// Brackets mark a swatch without relying on contrast; space remains for sixteen swatches.
+static void draw_color_row(int row, int left, Color chosen, bool background, bool inherited, bool focused) {
+    attrset(attribute(DIALOG) | (focused ? A_UNDERLINE : A_NORMAL));
+    text(row, left, background ? "Background:" : "Text:");
+    if (!usable_colors() || inherited) {
+        text(row, left + 13, std::string(color_name(chosen)) + (inherited ? " (same as document)" : ""));
+        return;
+    }
+    for (int index = 0; index < shown_color_count(); ++index) {
+        // Three cells per swatch leave room for sixteen before the colour name.
+        const int column = left + 13 + index * 3;
+        attrset(attribute(DIALOG));
+        mvaddch(row, column, static_cast<int>(chosen) == index ? '[' : '|');
+        attrset(pair_attribute(kSwatchPair + index));
+        mvaddch(row, column + 1, ' ');
+        attrset(attribute(DIALOG));
+        mvaddch(row, column + 2, static_cast<int>(chosen) == index ? ']' : ' ');
+    }
+    text(row, left + 61, chosen == Color::Inherit ? "[document]" :
+         std::string(color_name(chosen)), COLS - left - 63);
+}
+// Edit a private draft; acceptance immediately persists through the owner's callback.
+static bool colors_dialog(const Redraw& redraw, Palette& palette, const Redraw& save_colors) {
+    auto draft = palette;
+    int focus = SchemeChoice;
+    int selected = 0;
+    int last_scheme = std::max(0, matching_scheme(palette));
+    while (true) {
+        redraw();
+        const int width = std::min(COLS - 2, 110);
+        // Reserve borders, schemes, swatches, validation, actions and hints at 80x25.
+        const int rows = std::min(static_cast<int>(kColorPartCount), LINES - 14);
+        const int height = rows + 12;
+        const int top = (LINES - height) / 2;
+        const int left = (COLS - width) / 2;
+        const auto part = static_cast<ColorPart>(selected);
+        const bool inherited = text_color_only(part);
+        const auto chosen = effective_color(draft, part);
+        draft_pairs(draft);
+        box(top, left, height, width, DIALOG, "Colors");
+        draw_schemes(top + 1, left + 2, draft, focus);
+        draw_parts(top + 3, left + 2, rows, selected, focus);
+        draw_preview(top + 3, left + 34, rows, width - 36, draft, part);
+        draw_color_row(top + rows + 6, left + 2, draft.parts[static_cast<size_t>(part)].foreground,
+                       false, false, focus == TextChoice);
+        draw_color_row(top + rows + 7, left + 2, chosen.background, true, inherited, focus == BackgroundChoice);
+        const auto invisible = invisible_part(draft);
+        attrset(attribute(DIALOG));
+        if (invisible) text(top + rows + 8, left + 2,
+            std::string(color_part_label(*invisible)) + ": text matches background; cannot read it.");
+        const char* buttons[] = {"< OK >", "< Cancel >", "< Reset this part >"};
+        for (int button = 0; button < 3; ++button) {
+            attrset(attribute(focus == OkButton + button ? BUTTON_SEL : DIALOG));
+            text(top + rows + 9, left + 8 + button * 19, buttons[button]);
+        }
+        const char* hints[] = {"Left/Right: apply scheme; Tab: next",
+            "Up/Down, PgUp/PgDn, Home/End; letter: next part; Tab: next",
+            "Left/Right: colour or same as document text; Tab: next", "Left/Right: background; Tab: next",
+            "Enter: save colours; Esc: discard", "Enter: discard colours; Tab: next",
+            "Enter: reset this part to last chosen scheme; Tab: next"};
+        attrset(attribute(DIALOG));
+        text(top + rows + 10, left + 2, hints[focus]);
+        curs_set(0);
+        refresh();
+        wint_t key = 0;
+        const int status = get_wch(&key);
+        if (status == ERR) continue;
+        if (status == OK && key == kEsc) return false;
+        if (is_enter(status, key) || (status == OK && key == ' ' && focus >= OkButton)) {
+            if (focus == CancelButton) return false;
+            if (focus == ResetButton) {
+                reset_color_part(draft, part, static_cast<ColorScheme>(last_scheme));
+            } else if (!invisible) {
+                palette = draft;
+                init_theme(palette);
+                save_colors();
+                return true;
+            }
+            continue;
+        }
+        if ((status == OK && key == '\t') || (status == KEY_CODE_YES && key == KEY_BTAB)) {
+            const int direction = status == OK ? 1 : -1;
+            do { focus = (focus + direction + kColorFocusCount) % kColorFocusCount; }
+            while (inherited && focus == BackgroundChoice);
+            continue;
+        }
+        if (focus == PartChoice) {
+            if (status == KEY_CODE_YES) {
+                if (key == KEY_UP) --selected;
+                if (key == KEY_DOWN) ++selected;
+                if (key == KEY_PPAGE) selected -= rows;
+                if (key == KEY_NPAGE) selected += rows;
+                if (key == KEY_HOME) selected = 0;
+                if (key == KEY_END) selected = static_cast<int>(kColorPartCount) - 1;
+                selected = std::clamp(selected, 0, static_cast<int>(kColorPartCount) - 1);
+            } else if (std::iswalpha(key)) {
+                for (int distance = 1; distance <= static_cast<int>(kColorPartCount); ++distance) {
+                    const int candidate = (selected + distance) % static_cast<int>(kColorPartCount);
+                    if (std::towlower(color_part_label(static_cast<ColorPart>(candidate))[0]) == std::towlower(key)) {
+                        selected = candidate;
+                        break;
+                    }
+                }
+            }
+        }
+        if (status != KEY_CODE_YES || (key != KEY_LEFT && key != KEY_RIGHT)) continue;
+        const int direction = key == KEY_LEFT ? -1 : 1;
+        if (focus == SchemeChoice) {
+            last_scheme = (last_scheme + direction + kColorSchemeCount) % kColorSchemeCount;
+            draft = color_scheme(static_cast<ColorScheme>(last_scheme));
+        }
+        if (focus == TextChoice || focus == BackgroundChoice) {
+            auto& color = focus == TextChoice ? draft.parts[static_cast<size_t>(selected)].foreground :
+                                               draft.parts[static_cast<size_t>(selected)].background;
+            const bool optional = focus == TextChoice && (part == ColorPart::Bold || part == ColorPart::Underline);
+            const int count = shown_color_count() + (optional ? 1 : 0);
+            const int current = color == Color::Inherit ? count - 1 : static_cast<int>(color);
+            const int next = (current + direction + count) % count;
+            color = optional && next == count - 1 ? Color::Inherit : static_cast<Color>(next);
+            if (part >= ColorPart::Italic) draft.monochrome = false;
+        }
+    }
+}
+
+// Preferences lays out its check boxes before Colors and the action buttons.
+bool preferences_dialog(const Redraw& redraw, ViewSettings& draft, Palette& palette, const Redraw& save_colors) {
+    // Each row has a unique shortcut so a letter toggles exactly one check box.
+    // Row offsets reserve a heading above each group and a gap before the buttons.
+    // One labelled preference, its draft member, and its row inside the dialog.
+    struct CheckBox {
+        const char* label;
+        bool ViewSettings::*member;
+        int row;
+    };
+    const std::vector<CheckBox> checks = {
+        {"Show &All", nullptr, 2},
+        {"&Tabs", &ViewSettings::tabs, 3},
+        {"&Paragraph Marks", &ViewSettings::paragraph_marks, 4},
+        {"&Spaces", &ViewSettings::spaces, 5},
+        {"&Menu", &ViewSettings::menu, 7},
+        {"&Window Borders", &ViewSettings::window_borders, 8},
+        {"Message &Bar", &ViewSettings::message_bar, 9},
+        {"&Horizontal", &ViewSettings::horizontal_scroll, 11},
+        {"&Vertical", &ViewSettings::vertical_scroll, 12},
+        {"Show &Line Numbers", &ViewSettings::line_numbers, 14},
+    };
+    const int colors_focus = static_cast<int>(checks.size());
+    const int ok_focus = colors_focus + 1;
+    const int cancel_focus = ok_focus + 1;
+    const int focus_count = cancel_focus + 1;
+    int focus = 0;
+    while (true) {
+        redraw();
+        constexpr int kDialogHeight = 21; // Groups, disabled buttons, hint and action buttons.
+        const int width = std::min(COLS - 2, 48);
+        const int top = std::max(0, (LINES - kDialogHeight) / 2);
+        const int left = std::max(0, (COLS - width) / 2);
+        box(top, left, kDialogHeight, width, DIALOG, "Preferences");
+        attrset(attribute(DIALOG) | A_BOLD);
+        text(top + 1, left + 2, "Non-printing characters", width - 4);
+        text(top + 6, left + 2, "Show", width - 4);
+        text(top + 10, left + 2, "Scroll Bars", width - 4);
+        for (int check_index = 0; check_index < colors_focus; ++check_index) {
+            const auto& check = checks[static_cast<size_t>(check_index)];
+            const int base = attribute(focus == check_index ? BUTTON_SEL : DIALOG);
+            attrset(base);
+            text(top + check.row, left + 3, (check.member ? draft.*(check.member) : show_all(draft))
+                 ? "[X] " : "[ ] ");
+            draw_label(top + check.row, left + 7, check.label, base, base | A_UNDERLINE);
+        }
+        draw_label(top + 16, left + 3, "[ C&olors... ]",
+                   attribute(focus == colors_focus ? BUTTON_SEL : DIALOG), attribute(DIALOG) | A_UNDERLINE);
+        attrset(attribute(DIALOG) | A_DIM);
+        text(top + 16, left + 17, "[ Customize... ]", width - 20);
+        attrset(attribute(DIALOG));
+        text(top + 17, left + 3, "Tab: next  Space: change", width - 6);
+        draw_label(top + 19, left + 3, "[ O&K ]",
+                   attribute(focus == ok_focus ? BUTTON_SEL : DIALOG), attribute(DIALOG) | A_UNDERLINE);
+        draw_label(top + 19, left + 14, "[ &Cancel ]",
+                   attribute(focus == cancel_focus ? BUTTON_SEL : DIALOG), attribute(DIALOG) | A_UNDERLINE);
+        curs_set(0);
+        refresh();
+        wint_t key = 0;
+        const int status = get_wch(&key);
+        if (status == ERR) continue;
+        if (status == OK && key == kEsc) {
+            // Alt+letter and a plain letter share the same check-box shortcuts.
+            key = static_cast<wint_t>(alt_letter());
+            if (!key) return false;
+        }
+        if (is_enter(status, key)) {
+            if (focus == colors_focus) { colors_dialog(redraw, palette, save_colors); continue; }
+            return focus != cancel_focus;
+        }
+        if ((status == OK && key == L'\t') || (status == KEY_CODE_YES && key == KEY_DOWN)) {
+            focus = (focus + 1) % focus_count;
+        } else if (status == KEY_CODE_YES && (key == KEY_BTAB || key == KEY_UP)) {
+            focus = (focus + focus_count - 1) % focus_count;
+        } else if (status == OK && key == L' ') {
+            if (focus == ok_focus) return true;
+            if (focus == cancel_focus) return false;
+            if (focus == colors_focus) { colors_dialog(redraw, palette, save_colors); continue; }
+            const auto member = checks[static_cast<size_t>(focus)].member;
+            if (member) draft.*member = !(draft.*member);
+            else set_show_all(draft, !show_all(draft));
+        } else if (status == OK) {
+            const auto letter = static_cast<wchar_t>(std::towlower(key));
+            if (letter == L'o') { colors_dialog(redraw, palette, save_colors); continue; }
+            if (letter == L'k') return true;
+            if (letter == L'c') return false;
+            for (int check_index = 0; check_index < colors_focus; ++check_index) {
+                const auto& check = checks[static_cast<size_t>(check_index)];
+                if (hot_letter(check.label) != letter) continue;
+                focus = check_index;
+                if (check.member) draft.*(check.member) = !(draft.*(check.member));
+                else set_show_all(draft, !show_all(draft));
+                break;
+            }
+        }
+    }
+}
+
 // --- Theme and drawing ------------------------------------------------------
 
-void init_theme() {
+// Active palette also controls the monochrome formatting approximations.
+static Palette active_palette = color_scheme(ColorScheme::Blue);
+
+// Keep the precedence decision shared with the core tests.
+Pair formatting_pair(Pair kind, bool bold, bool underline) {
+    const auto part = formatting_part(active_palette, kind == TEXT ? ColorPart::Text : ColorPart::Italic,
+                                      bold, underline);
+    return part == ColorPart::Bold ? FORMAT_BOLD : part == ColorPart::Underline ? FORMAT_UNDERLINE : kind;
+}
+
+bool monochrome_theme() { return !usable_colors() || active_palette.monochrome; }
+
+void init_theme(const Palette& palette) {
+    active_palette = palette;
     if (!has_colors()) return;
     start_color();
-    init_pair(MENU, COLOR_BLACK, COLOR_WHITE);
-    init_pair(MENU_SEL, COLOR_WHITE, COLOR_BLACK);
-    init_pair(MENU_KEY, COLOR_RED, COLOR_WHITE);
-    init_pair(FORMAT_YELLOW, COLOR_YELLOW, COLOR_BLUE);
-    init_pair(FORMAT_GREEN, COLOR_GREEN, COLOR_BLUE);
-    init_pair(FORMAT_RED, COLOR_RED, COLOR_BLUE);
-    init_pair(FORMAT_CYAN, COLOR_CYAN, COLOR_BLUE);
-    init_pair(FORMAT_BLACK, COLOR_BLACK, COLOR_BLUE);
-    init_pair(FORMAT_MAGENTA, COLOR_MAGENTA, COLOR_BLUE);
-    init_pair(TEXT, COLOR_WHITE, COLOR_BLUE);
-    init_pair(FRAME, COLOR_WHITE, COLOR_BLUE);
-    init_pair(BREAK, COLOR_CYAN, COLOR_BLUE);
-    init_pair(USER_BREAK, COLOR_YELLOW, COLOR_BLUE);
-    init_pair(SECTION_BREAK, COLOR_GREEN, COLOR_BLUE);
-    init_pair(STATUS, COLOR_BLACK, COLOR_CYAN);
-    init_pair(DIALOG, COLOR_BLACK, COLOR_WHITE);
-    init_pair(FIELD, COLOR_WHITE, COLOR_BLUE);
-    init_pair(BUTTON_SEL, COLOR_WHITE, COLOR_BLACK);
+    // Semantic pair identifiers stay stable when the user changes a palette.
+    const std::pair<Pair, ColorPart> pairs[] = {
+        {MENU, ColorPart::Menu}, {MENU_SEL, ColorPart::MenuHighlight}, {MENU_KEY, ColorPart::MenuLetter},
+        {TEXT, ColorPart::Text}, {FRAME, ColorPart::Frame}, {BREAK, ColorPart::AutoBreak},
+        {USER_BREAK, ColorPart::UserBreak}, {SECTION_BREAK, ColorPart::SectionBreak},
+        {STATUS, ColorPart::Status}, {MESSAGE, ColorPart::Message}, {RIBBON, ColorPart::Ribbon},
+        {RULER, ColorPart::Ruler}, {DIALOG, ColorPart::Dialog}, {FIELD, ColorPart::Field},
+        {BUTTON_SEL, ColorPart::DialogHighlight}, {FORMAT_ITALIC, ColorPart::Italic},
+        {FORMAT_DOUBLE_UNDERLINE, ColorPart::DoubleUnderline}, {FORMAT_STRIKE, ColorPart::Strike},
+        {FORMAT_CAPITALS_BASELINE, ColorPart::CapitalsBaseline}, {FORMAT_HIDDEN, ColorPart::Hidden},
+        {FORMAT_COMBINATION, ColorPart::Combination},
+        {FORMAT_BOLD, ColorPart::Bold}, {FORMAT_UNDERLINE, ColorPart::Underline}
+    };
+    for (const auto& entry : pairs) {
+        const auto chosen = effective_color(palette, entry.second);
+        install_pair(entry.first, chosen);
+    }
 }
 
 int attribute(Pair pair) {
-    if (has_colors()) {
-        int result = COLOR_PAIR(pair);
+    if (usable_colors()) {
+        int result = pair_attribute(pair);
         if (pair == FRAME || pair == MENU_KEY) result |= A_BOLD;
         return result;
     }
     switch (pair) {
-        case MENU: case STATUS: case DIALOG: return A_REVERSE;
+        case MENU: case STATUS: case MESSAGE: case RIBBON: case RULER: case DIALOG: return A_REVERSE;
         case MENU_KEY: return A_REVERSE | A_UNDERLINE;
         case BREAK: return A_DIM;
         case FRAME: return A_BOLD;
@@ -213,9 +596,14 @@ void box(int top, int left, int height, int width, Pair pair, const std::string&
 
 int MenuBar::column_of(int menu) const {
     // Help sits at the right-hand end, as in Word; the rest from the left.
-    int column = 1;
+    // At 44 columns a single gap keeps every title, including Help, visible.
+    int title_width = 0;
+    for (const auto& entry : menus_) title_width += width_of(strip_ampersand(entry.title));
+    const bool compact = title_width + static_cast<int>(menus_.size()) * 2 > COLS;
+    const int gap = compact ? 1 : 2;
+    int column = compact ? 0 : 1;
     for (int menu_index = 0; menu_index < menu; ++menu_index)
-        column += width_of(strip_ampersand(menus_[menu_index].title)) + 2;
+        column += width_of(strip_ampersand(menus_[menu_index].title)) + gap;
     if (menu == static_cast<int>(menus_.size()) - 1 && strip_ampersand(menus_[menu].title) == "Help")
         column = std::max(column, COLS - width_of("Help") - 2);   // at the right end when there is room
     return column;
@@ -228,8 +616,9 @@ void MenuBar::draw(int highlighted) const {
         int base_attribute = menu_index == highlighted ? attribute(MENU_SEL) : attribute(MENU);
         if (menu_index == highlighted) {
             attrset(base_attribute);
-            mvaddch(0, column - 1, ' ');
-            mvaddch(0, column + width_of(strip_ampersand(menus_[menu_index].title)), ' ');
+            if (column > 0) mvaddch(0, column - 1, ' ');
+            const int after_title = column + width_of(strip_ampersand(menus_[menu_index].title));
+            if (after_title < COLS) mvaddch(0, after_title, ' ');
         }
         draw_label(0, column, menus_[menu_index].title, base_attribute,
                    menu_index == highlighted ? base_attribute | A_UNDERLINE : attribute(MENU_KEY));
@@ -286,7 +675,8 @@ int MenuBar::pull_down(int menu, int& item, const std::function<void()>& redraw,
     int count = static_cast<int>(items.size());
     int width = 0;
     for (const auto& menu_item : items) width = std::max(width, width_of(strip_ampersand(menu_item.label)));
-    width += 4;
+    // Reserve both borders, padding, and a separate cell for the toggle mark.
+    width += 6;
     int left = std::min(std::max(column_of(menu) - 1, 0), std::max(COLS - width, 0));
     // The next item up (step -1) or down (step 1), going round and skipping separators.
     auto next_item = [&](int start_item, int step) {
@@ -317,7 +707,8 @@ int MenuBar::pull_down(int menu, int& item, const std::function<void()>& redraw,
             const int hot_attribute = !items[item_index].enabled ? base_attribute   // greyed out: no hot letter
                                     : item_index == item         ? base_attribute | A_UNDERLINE
                                                                  : attribute(MENU_KEY);
-            draw_label(row, left + 2, items[item_index].label, base_attribute, hot_attribute);
+            mvaddch(row, left + 2, items[item_index].checked ? '*' : ' ');
+            draw_label(row, left + 4, items[item_index].label, base_attribute, hot_attribute);
         }
         help(items[item].enabled ? items[item].help : items[item].help + " (not available yet)");
         refresh();

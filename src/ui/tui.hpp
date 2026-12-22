@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "core/settings.hpp"
+
 namespace ep::ui {
 
 // Colour pairs. On a terminal without colour they fall back to plain
@@ -23,12 +25,20 @@ enum Pair : short {
     STATUS,         // status bar, help line and ribbon: black on cyan
     DIALOG,         // dialog box: black on white
     FIELD,          // text field in a dialog: white on blue
-    // Document text whose formatting needs a colour (see CharacterColour), on blue.
-    FORMAT_YELLOW, FORMAT_GREEN, FORMAT_RED, FORMAT_CYAN, FORMAT_BLACK, FORMAT_MAGENTA,
+    // Document formatting groups, using the current document background.
+    FORMAT_ITALIC, FORMAT_DOUBLE_UNDERLINE, FORMAT_STRIKE, FORMAT_CAPITALS_BASELINE, FORMAT_HIDDEN, FORMAT_COMBINATION,
+    RIBBON, RULER, MESSAGE, // Independent structural surfaces.
+    FORMAT_BOLD, FORMAT_UNDERLINE, // Optional colours retain their formatting attributes.
+    PREVIEW, // Scratch pair used only by the colour dialog sample.
     BUTTON_SEL,     // focused button or list item: white on black
 };
 
-void init_theme();
+// Apply a complete palette to the screen pairs.
+void init_theme(const Palette& palette);
+// Whether formatting should use terminal attribute approximations.
+bool monochrome_theme();
+// Resolve optional bold and underline colours after the established formatting kind.
+Pair formatting_pair(Pair kind, bool bold, bool underline);
 int attribute(Pair pair);   // the attribute to use for a pair
 
 // Draw helpers. Text is UTF-8.
@@ -45,6 +55,7 @@ struct MenuItem {
     int command = 0;        // 0 = separator line
     std::string help;       // shown on the help line
     bool enabled = true;
+    bool checked = false;   // a CP437 asterisk marks an enabled display option
 };
 
 struct Menu {
@@ -93,6 +104,9 @@ struct ChoiceRow {
 // Left/Right/Space change a value, Enter accepts. Returns false on Cancel or
 // Esc; `rows` holds the choices.
 bool choice_dialog(const Redraw& redraw, const std::string& title, std::vector<ChoiceRow>& rows);
+
+// Grouped check boxes edit a draft; the caller applies it only after OK.
+bool preferences_dialog(const Redraw& redraw, ViewSettings& draft, Palette& palette, const Redraw& save_colors);
 
 // A choice of file format shown in the dialog (Save As). `suggest` picks an
 // option from the typed name until the user sets one by hand.

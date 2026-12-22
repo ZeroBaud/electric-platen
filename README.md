@@ -23,12 +23,14 @@ Version 0.0.4. Early days: editing, character formatting and files work; printin
 - Word-processor screen: menu bar with pull-down menus, document window with
   scroll bars, status line, dialog boxes.
 - Word wrap and page breaks shown as you type.
+- View controls for the ruler, ribbon and status bar; Preferences for screen
+  details and non-printing symbols, remembered between runs.
 - Shift selection, Format Character, live font/size and style indicators,
   and printer font descriptions (default TTY).
 - Opens and saves Word for DOS documents (up to Word 5.5), keeping their
   character and paragraph formatting.
 - Opens and saves plain text, in UTF-8 or DOS code pages 437 and 850.
-- Works in any terminal, including over SSH and on narrow screens.
+- Works in any terminal of at least 80 columns by 25 rows, including over SSH.
 
 ## Coming
 
@@ -79,14 +81,14 @@ turn an attribute off if the whole selection has it, otherwise on for all.
 Without a selection they affect the text typed next. Ctrl+I remains Tab.
 **File > Printer Setup** chooses the font description.
 Save as Word to keep formatting; plain text cannot store it. Terminal cells
-approximate some attributes. On blue, italic is yellow, double underline green,
-strikethrough red, small capitals and raised/lowered text cyan, and hidden
-text black. Two or more of these groups use magenta. Bold and underline keep
-their attributes; terminals without colour keep the attribute approximations.
+approximate some attributes. Preferences > Colors assigns colours to each screen
+part, break line and formatting group. Blue, Black and Black and White schemes
+provide starting choices; Reset this part restores the last chosen scheme. Black and White uses terminal
+attributes for formatting. Bold and underline retain their attributes and can have optional colours.
 See [Fonts](docs/design.md#fonts).
 
-Automatic page boundaries are cyan solid lines labelled "page N". User page
-breaks are yellow solid lines labelled "page break". Section breaks are green
+Automatic page boundaries are solid lines labelled "page N". User page
+breaks are solid lines labelled "page break". Section breaks are
 double lines, with the next section's number and column count in the centre
 (or "End of section N" at the end of the document). Selected breaks appear
 in reverse video. Section information is read from Word files; saving writes
@@ -94,6 +96,42 @@ section breaks as page breaks, without keeping section properties.
 
 Other special characters are shown as symbols: tab →, new line ↓, column
 break ║, fields such as the date •.
+
+**View** toggles Ruler (R), Ribbon (B) and Status Bar (S); an asterisk marks
+those shown. **Preferences** (E) groups check boxes for non-printing symbols,
+menu, borders, message bar, scroll bars and status line numbers. Tab moves,
+Space or an underlined letter changes a box, Enter accepts, and Esc cancels.
+Show All checks or clears Tabs, Paragraph Marks and Spaces together. Display
+symbols never affect wrapping or pagination. Hidden menus still open with Alt+letter, Esc or F10;
+messages appear until the next key even with the message bar hidden.
+The ruler measures the page's text width at ten columns per inch; paragraph
+indents and tab stops await paragraph formatting.
+
+Preferences save immediately as `name = on` or `name = off` in `ep.ini`, with
+`#` comments and unknown lines preserved. Linux uses
+`$XDG_CONFIG_HOME/electric-platen/ep.ini`, or `~/.config/electric-platen/ep.ini`;
+Windows uses `%APPDATA%\Electric Platen\ep.ini`; DOS keeps it beside the program.
+Missing files and invalid values use defaults: ribbon, status bar, tabs and
+screen furniture on; ruler and the other non-printing symbols off.
+Colors shows all schemes, a scrolling part list, sixteen swatches (eight on an eight-colour screen) and a screen
+preview.
+Tab and Shift+Tab move focus; arrows change colours or schemes immediately. In the
+part list, arrows, page keys, Home/End and initial letters select a part.
+OK applies and saves colours even if Preferences is then cancelled; Cancel or Esc
+discards the colour draft. Reset this part restores its last chosen scheme. Colours save as `color_ribbon = black
+on cyan` or
+`color_italic = yellow`. Decorations inherit the document background. Invisible
+choices block OK; invalid saved values fall back to visible defaults.
+The sixteen DOS colours include dark grey and seven bright colours; the original
+names, including yellow, keep their saved meanings. Bright backgrounds are supported.
+Display fallback on eight-colour screens preserves saved choices and repairs colour
+collisions. Bold and Underline default to `same as document text`; explicit colours
+keep their attributes. Existing formatting colours take priority over these two;
+bold takes priority over underline when both have colours. DOS defaults underline
+to bright cyan because colour text screens cannot underline (not yet run on DOS).
+
+Save errors appear on screen and editing continues. Customize (shortcut keys)
+remains planned.
 
 User page breaks start the following text on line 1 of the next numbered page.
 The break rule belongs to the page it ends and does not consume a body line.

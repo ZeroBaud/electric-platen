@@ -88,24 +88,25 @@ FormatBytes character_change(FormatBytes format, CharacterField field, int new_v
     return format;
 }
 
-CharacterColour character_colour(const FormatBytes& format) {
+CharacterKind character_kind(const FormatBytes& format) {
     // Each kind of formatting that needs a colour. Small capitals and
     // raised or lowered text share one, as there are only eight colours.
-    struct ColourGroup { bool present; CharacterColour colour; };
+    // One formatting group and whether it occurs in this character.
+    struct FormattingGroup { bool present; CharacterKind kind; };
     auto has = [&](CharacterField field) { return character_value(format, field) != 0; };
-    const ColourGroup groups[] = {
-        {has(CharacterField::Italic), CharacterColour::Yellow},
-        {has(CharacterField::DoubleUnderline), CharacterColour::Green},
-        {has(CharacterField::Strike), CharacterColour::Red},
-        {has(CharacterField::SmallCapitals) || has(CharacterField::Baseline), CharacterColour::Cyan},
-        {has(CharacterField::Hidden), CharacterColour::Black},
+    const FormattingGroup groups[] = {
+        {has(CharacterField::Italic), CharacterKind::Italic},
+        {has(CharacterField::DoubleUnderline), CharacterKind::DoubleUnderline},
+        {has(CharacterField::Strike), CharacterKind::Strike},
+        {has(CharacterField::SmallCapitals) || has(CharacterField::Baseline), CharacterKind::CapitalsBaseline},
+        {has(CharacterField::Hidden), CharacterKind::Hidden},
     };
-    CharacterColour result = CharacterColour::Normal;
+    CharacterKind result = CharacterKind::Normal;
     for (const auto& group : groups) {
         if (!group.present) continue;
         // A second kind on the same character: no single colour fits.
-        if (result != CharacterColour::Normal) return CharacterColour::Magenta;
-        result = group.colour;
+        if (result != CharacterKind::Normal) return CharacterKind::Combination;
+        result = group.kind;
     }
     return result;
 }

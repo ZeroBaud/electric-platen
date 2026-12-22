@@ -38,6 +38,9 @@ mouse-driven graphical interface.
 
 ## Screen
 
+For desktop and laptop computers: the smallest screen is 80 columns by 25 rows,
+the standard DOS screen. Phones are not a target.
+
 Modelled on Word for DOS 5.5:
 
 ```
@@ -53,17 +56,53 @@ Modelled on Word for DOS 5.5:
 ```
 
 - Pull-down menus: Alt plus a letter opens one; Esc or F10 selects the
-  menu bar (easier where Alt and function keys are awkward, such as a phone
-  keyboard over SSH). Commands not built yet are shown greyed out, so the
+  menu bar, for terminals that don't pass on Alt or function keys. Commands not built yet are shown greyed out, so the
   menus already have their final shape.
 - Dialog boxes for Open (with a file list), Save As, Exit and About.
-- Automatic page boundaries are cyan solid rules labelled "page N" near the
-  right end. User page breaks are yellow solid rules labelled "page break".
-  Section breaks are green double rules, centred around "Section 2: 4 columns"
+- Automatic page boundaries are solid rules labelled "page N" near the
+  right end. User page breaks are solid rules labelled "page break".
+  Section breaks are double rules, centred around "Section 2: 4 columns"
   (or "1 column"); a final break with nothing following says "End of section N".
   Each explicit break occupies its own line, even inside a paragraph, and
-  reverses when selected. Section labels stay visible on narrow screens and
-  when scrolled sideways. The rule characters exist in DOS code page 437.
+  reverses when selected. Section labels stay visible when scrolled sideways. The rule characters exist in DOS code
+  page 437.
+- View toggles the ruler, ribbon and status bar. Preferences groups display
+  check boxes with an uncommitted draft until OK. Defaults, keys, symbols and
+  the per-platform settings paths are described in [Use](../README.md#use).
+  One geometry calculation assigns all reclaimed rows and columns to text;
+  scroll bars share border cells. Temporary menus and messages overlay text.
+  The ruler and text share horizontal page coordinates. Non-printing symbols
+  replace screen cells without entering layout or changing document data.
+- Settings parsing and formatting use standard C++ in the core; the UI chooses
+  the file location and saves through `write_file`. Unknown lines survive for
+  future settings; failed saves leave live choices active.
+- Preferences > Colors edits every screen part in a nested draft with a live
+  screen preview, scrolling part list and fixed-order swatches. Tab follows the layout;
+  inherited backgrounds are skipped. Reset restores only the current part from the
+  last chosen scheme. Colors OK saves independently of Preferences cancellation.
+  Preview and swatch pairs are private and fit an eight-colour terminal's 64 pairs;
+  monochrome terminals show colour names. Blue is the default (ribbon black on cyan, ruler blue on white);
+  Black and Black and White are complete alternatives. The latter uses the
+  monochrome formatting attributes. Core data names sixteen DOS colours,
+  parses settings and rejects invisible foreground/background choices. Breaks
+  and formatting inherit the document background. The screen checks runtime colour and pair limits; OK applies the
+  palette without restarting.
+Colour display uses sixteen colours when both COLORS and COLOR_PAIRS permit it.
+Otherwise bright colours reduce to their base colours for display only; a collision
+uses white text (black on white). Saved colours never change during this reduction.
+The original eight names remain stable; yellow is not renamed brown because its
+appearance depends on the screen palette. Bright black is named dark grey.
+Bold and Underline inherit document text unless assigned an explicit colour.
+Existing formatting kinds keep their colour when either attribute is added; when
+both optional colours apply, bold wins. Terminal attributes remain attached.
+DOS uses bright cyan for underline, behind the settings-path platform check;
+this default has not been run there. DOS bold brightens text, so an already bright
+formatting colour cannot also visibly brighten for bold.
+Blue changes only strikethrough from red to bright red and hidden from black to
+dark grey. Black changes only hidden from blue to dark grey. Other defaults stay
+as before, apart from the DOS underline default. Preview rules use the editor's
+CP437 solid and double line characters.
+
 - Only the style is copied: no Microsoft names, text or artwork.
 
 ## Documents and files
@@ -201,10 +240,9 @@ they are used only as a checklist, never as a source of codes.
   strikethrough, small/all capitals, hidden, superscript/subscript, font and
   half-point size. The preset baseline shifts are +3/-3 points (editor
   choices, not claims about Word's defaults); custom imported shifts survive.
-  Bold and underline keep their terminal attributes. On blue, italic is
-  yellow (also italic where supported), double underline is underlined green,
-  strike is red, small capitals and raised/lowered text are cyan, and hidden
-  text is black. Two or more of these groups use magenta. Small capitals
+  Bold and underline keep their terminal attributes. Formatting kinds select
+  editable palette entries; small capitals and raised/lowered share one entry,
+  and combinations have another. Small capitals
   still show as capitals; all capitals alone needs no colour. Selection stays
   reverse video. Without colour, italic falls back to underline when needed,
   strike uses underline, and small capitals, raised/lowered and hidden text
@@ -235,6 +273,7 @@ src/core/     no terminal code; tested on its own
   worddoc     Word for DOS read and write
   character   CHP field changes that preserve unrelated bits
   printer     fonts-only description reader and font labels
+  settings    display preferences and plain-text settings, keeping unknown lines
 src/ui/       curses screen: menus, dialogs, document window
 tests/        tests (a small built-in runner; no test library needed)
 printers/     printer font descriptions (printing fields to come)
@@ -266,10 +305,19 @@ Next:
 
 To do (not yet placed in the order above):
 
-- A settings dialog where the colour scheme and the keyboard shortcuts can be
-  changed.
+- Shortcut key customisation (Customize), reached from Preferences.
 - Ctrl+I for italic where the system can tell it from Tab (Windows and DOS).
   In a terminal the two are the same key, so Ctrl+T stays.
+- Tapping Alt by itself selects the menu bar, as in Word, on Windows and DOS.
+  A terminal doesn't report Alt alone, so Esc and F10 do this there.
+- Real tabs: the Tab key puts in one tab character instead of four spaces, and
+  the text after it lines up at the next tab stop, in Word files too.
+- Tab stops on the ruler, for the paragraph the cursor is in, and a way to
+  set, move and clear them: Format > Tabs, and with the keyboard on the ruler
+  itself. Kept in Word files.
+- Open and Save As: a separate box on the left for choosing the drive and
+  folder, with the list of files on the right, instead of mixing folders in
+  with the files.
 - Pictures. Word 5.5 keeps only a link in the text (`.G.`, then the file
   name, width, height and kind). Aim for something better than Word's plain
   link line; how it should look and work is still to be decided.
@@ -290,6 +338,6 @@ To do (not yet placed in the order above):
 ## Open questions
 
 - Which Word 5.5 features beyond the basics are worth having: style sheets,
-  the ruler, multiple windows, glossary, footnotes.
+  multiple windows, glossary, footnotes.
 - The default for a new document: a 10-pitch font with 1-inch margins,
   mapped to each printer's nearest font.

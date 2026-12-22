@@ -7,10 +7,13 @@
 #include <string>
 #include <vector>
 
+#include "core/codepage.hpp"
 #include "core/document.hpp"
 #include "core/editor.hpp"
 #include "core/layout.hpp"
 #include "core/printer.hpp"
+#include "core/settings.hpp"
+#include "ui/view.hpp"
 #include "core/textio.hpp"
 #include "core/worddoc.hpp"
 #include "core/utf8.hpp"
@@ -1236,28 +1239,30 @@ TEST(word_samples_contain_short_formatting) {
     CHECK(found_empty && found_short_bold && found_hidden);
 }
 
-TEST(formatting_colours_follow_groups) {
-    using Colour = CharacterColour;
-    CHECK(character_colour({}) == Colour::Normal);
+// Formatting classification describes kinds rather than palette colours.
+TEST(formatting_kinds_follow_groups) {
+    using Kind = CharacterKind;
+    CHECK(character_kind({}) == Kind::Normal);
     for (CharacterField field : {CharacterField::Bold, CharacterField::Underline, CharacterField::Capitals})
-        CHECK(character_colour(character_change({}, field, 1)) == Colour::Normal);
-    struct Example { CharacterField field; int value; Colour colour; };
+        CHECK(character_kind(character_change({}, field, 1)) == Kind::Normal);
+    // One attribute and the formatting group it should select.
+    struct Example { CharacterField field; int value; Kind kind; };
     const Example examples[] = {
-        {CharacterField::Italic, 1, Colour::Yellow}, {CharacterField::DoubleUnderline, 1, Colour::Green},
-        {CharacterField::Strike, 1, Colour::Red}, {CharacterField::SmallCapitals, 1, Colour::Cyan},
-        {CharacterField::Baseline, 6, Colour::Cyan}, {CharacterField::Baseline, -6, Colour::Cyan},
-        {CharacterField::Hidden, 1, Colour::Black},
+        {CharacterField::Italic, 1, Kind::Italic}, {CharacterField::DoubleUnderline, 1, Kind::DoubleUnderline},
+        {CharacterField::Strike, 1, Kind::Strike}, {CharacterField::SmallCapitals, 1, Kind::CapitalsBaseline},
+        {CharacterField::Baseline, 6, Kind::CapitalsBaseline}, {CharacterField::Baseline, -6, Kind::CapitalsBaseline},
+        {CharacterField::Hidden, 1, Kind::Hidden},
     };
     for (const auto& example : examples) {
         auto format = character_change({}, example.field, example.value);
-        CHECK(character_colour(format) == example.colour);
+        CHECK(character_kind(format) == example.kind);
         format = character_change(format, CharacterField::Bold, 1);
         format = character_change(format, CharacterField::Underline, 1);
-        CHECK(character_colour(format) == example.colour);
+        CHECK(character_kind(format) == example.kind);
         for (const auto& other : examples) {
-            const bool same_group = example.colour == other.colour;
-            CHECK(character_colour(character_change(format, other.field, other.value)) ==
-                  (same_group ? example.colour : Colour::Magenta));
+            const bool same_group = example.kind == other.kind;
+            CHECK(character_kind(character_change(format, other.field, other.value)) ==
+                  (same_group ? example.kind : Kind::Combination));
         }
     }
 }
@@ -1398,4 +1403,316 @@ TEST(insert_page_break_editing) {
     const std::string plain_text = format_text(editor.document());
     CHECK(plain_text.find('\f') != std::string::npos);
     CHECK(parse_text(plain_text)[0].find(U'\f') == std::u32string::npos);
+}
+
+// Missing preferences and every individual default agree with the initial screen.
+TEST(settings_defaults) {
+    const auto settings = parse_settings("");
+    CHECK(!settings.view.ruler);
+    CHECK(settings.view.ribbon);
+    CHECK(settings.view.status_bar);
+    CHECK(!show_all(settings.view));
+    CHECK(settings.view.tabs);
+    CHECK(!settings.view.paragraph_marks);
+    CHECK(!settings.view.spaces);
+    CHECK(settings.view.menu);
+    CHECK(settings.view.window_borders);
+    CHECK(settings.view.message_bar);
+    CHECK(settings.view.horizontal_scroll);
+    CHECK(settings.view.vertical_scroll);
+    CHECK(settings.view.line_numbers);
+    CHECK(parse_settings("# only comments\n").view == settings.view);
+}
+
+// Change every default, save through the document writer, and read all choices back.
+TEST(settings_round_trip) {
+    const auto settings = parse_settings(
+        "ruler = on\nribbon = off\nstatus_bar = off\nshow_all = on\ntabs = off\n"
+        "paragraph_marks = on\nspaces = on\nmenu = off\nwindow_borders = off\n"
+        "message_bar = off\nhorizontal_scroll = off\nvertical_scroll = off\nline_numbers = off\n");
+    CHECK(settings.view.ruler && show_all(settings.view) && settings.view.paragraph_marks && settings.view.spaces);
+    CHECK(!settings.view.ribbon && !settings.view.status_bar && settings.view.tabs && !settings.view.menu);
+    CHECK(!settings.view.window_borders && !settings.view.message_bar && !settings.view.horizontal_scroll);
+    CHECK(!settings.view.vertical_scroll && !settings.view.line_numbers);
+    const auto path = std::filesystem::temp_directory_path() / "ep-settings-round-trip.ini";
+    write_file(path.string(), format_settings(settings));
+    const auto reopened = parse_settings(read_file(path.string()));
+    CHECK(reopened.view == settings.view);
+    CHECK(format_settings(reopened) == format_settings(settings));
+    std::filesystem::remove(path);
+}
+
+// Preserve future colour/key settings, comments and even unrecognised syntax in order.
+TEST(settings_unknown_lines) {
+    auto settings = parse_settings(
+        "# personal choices\ncolor.text = blue\n\n future syntax here\n"
+        "ruler = off # measuring\nshortcut.save = Ctrl+S\nruler = on\n");
+    settings.view.ruler = false;
+    const auto saved = format_settings(settings);
+    CHECK(saved.find("# personal choices\ncolor.text = blue\n\n future syntax here\n") == 0);
+    CHECK(saved.find("ruler = off # measuring\nshortcut.save = Ctrl+S\nruler = off\n") != std::string::npos);
+    CHECK(!parse_settings(saved).view.ruler);
+    CHECK(parse_settings(saved).view.ribbon);
+}
+
+// Invalid duplicates fall back per setting; whitespace and DOS line endings are accepted.
+TEST(settings_bad_values) {
+    const auto settings = parse_settings(
+        "ruler = on\nruler = perhaps\nribbon = off\nribbon = 3\n"
+        "tabs = \nspaces = ON\nmenu = false garbage\nstatus_bar = -1\n"
+        "# show_all = on\nparagraph_marks = invalid\n"
+        " window_borders = 0 \r\nmessage_bar = false # no bar\r\n"
+        "horizontal_scroll = true\nvertical_scroll = 1\nline_numbers = off\n");
+    CHECK(!settings.view.ruler && settings.view.ribbon && settings.view.tabs);
+    CHECK(!settings.view.spaces && settings.view.menu && settings.view.status_bar);
+    CHECK(!show_all(settings.view) && !settings.view.paragraph_marks);
+    CHECK(!settings.view.window_borders && !settings.view.message_bar);
+    CHECK(settings.view.horizontal_scroll && settings.view.vertical_scroll && !settings.view.line_numbers);
+    CHECK(parse_settings(format_settings(settings)).view == settings.view);
+}
+
+// Display substitutions remain one cell and never feed back into wrapping or pagination.
+TEST(view_symbols_keep_layout) {
+    ViewSettings settings;
+    CHECK(display_char(U'\t', false, settings) == U'\u2192');
+    CHECK(display_char(U' ', false, settings) == U' ');
+    settings.tabs = false;
+    CHECK(display_char(U'\t', false, settings) == U' ');
+    settings.spaces = true;
+    CHECK(display_char(U' ', false, settings) == U'\u00b7');
+    settings.spaces = false;
+    set_show_all(settings, true);
+    CHECK(display_char(U'\t', false, settings) == U'\u2192');
+    CHECK(display_char(U' ', false, settings) == U'\u00b7');
+    CHECK(display_char(U'a', false, settings) == U'a');
+    CHECK(display_char(U' ', true, settings) == display_char(U' ', true));
+    CHECK(encode_char(U'\u00b7', 437).has_value()); // Space symbol is available on DOS.
+    const Document document({U"one\ttwo three", U"", U"last"});
+    Layout layout;
+    PageSetup page;
+    page.columns = 7; // A short width forces wrapping around the space after the tab.
+    page.form_lines = 14; // Default margins leave two body lines, forcing pagination too.
+    layout.build(document, page);
+    const auto original_lines = layout.lines();
+    const size_t original_pages = layout.pages();
+    for (const auto& line : original_lines) {
+        const auto& paragraph = document[line.paragraph];
+        for (size_t offset = line.start; offset < line.start + line.length; ++offset)
+            CHECK(display_char(paragraph[offset], false, settings) != U'\0');
+    }
+    CHECK(layout.pages() == original_pages);
+    CHECK(layout.lines().size() == original_lines.size());
+    CHECK((layout.position_at(0, 4) == Position{0, 4}));
+    CHECK(document[0] == U"one\ttwo three");
+}
+
+// Ruler coordinates are page coordinates, including inch labels after horizontal clipping.
+TEST(view_ruler_scale) {
+    const auto ruler = ruler_text(PageSetup{}.columns);
+    CHECK(ruler.front() == U'[' && ruler.back() == U']');
+    CHECK(ruler.size() == 66);
+    CHECK(ruler[1] == U'.' && ruler[9] == U'.' && ruler[11] == U'.');
+    CHECK(ruler[10] == U'1' && ruler[60] == U'6');
+    CHECK(ruler.substr(25, 7) == U".....3.");
+    CHECK(ruler_text(30).size() == 31);
+    CHECK(ruler_text(30)[20] == U'2');
+    CHECK(ruler_text(30)[30] == U']');
+    CHECK(ruler_text(0) == U"[]");
+}
+
+// Every combination of furniture fits both requested sizes and leaves a contiguous text area.
+TEST(view_geometry_combinations) {
+    // Only furniture changes geometry; non-printing choices and line numbers do not.
+    const std::vector<bool ViewSettings::*> furniture = {
+        &ViewSettings::menu, &ViewSettings::ribbon, &ViewSettings::status_bar,
+        &ViewSettings::ruler, &ViewSettings::window_borders, &ViewSettings::message_bar,
+        &ViewSettings::horizontal_scroll, &ViewSettings::vertical_scroll,
+    };
+    constexpr int kScreenRows = 25; // Both required terminal sizes use 25 rows.
+    for (const int columns : {80, 44}) {
+        for (size_t mask = 0; mask < (size_t{1} << furniture.size()); ++mask) {
+            ViewSettings settings;
+            for (size_t choice = 0; choice < furniture.size(); ++choice)
+                settings.*furniture[choice] = (mask & (size_t{1} << choice)) != 0;
+            const auto view = ui::view_geometry(settings, kScreenRows, columns);
+            CHECK(view.text_top >= 0 && view.text_left >= 0);
+            CHECK(view.text_height >= 18 && view.text_width >= columns - 2);
+            CHECK(view.text_top + view.text_height <= kScreenRows);
+            CHECK(view.text_left + view.text_width <= columns);
+            if (settings.ruler) CHECK(view.ruler_row == view.text_top - 1);
+            if (settings.status_bar) CHECK(view.status_row >= view.text_top + view.text_height);
+            if (settings.message_bar) CHECK(view.message_row == kScreenRows - 1);
+            if (mask == 0) {
+                CHECK(view.text_top == 0 && view.text_left == 0);
+                CHECK(view.text_height == kScreenRows && view.text_width == columns);
+            }
+        }
+        ViewSettings settings;
+        const auto initial = ui::view_geometry(settings, kScreenRows, columns);
+        CHECK(initial.text_top == 3 && initial.text_height == 19);
+        settings.ribbon = false;
+        CHECK(ui::view_geometry(settings, kScreenRows, columns).text_height == initial.text_height + 1);
+        settings.window_borders = false;
+        const auto scroll_only = ui::view_geometry(settings, kScreenRows, columns);
+        CHECK(scroll_only.text_left == 0 && scroll_only.text_width == columns - 1);
+        settings.horizontal_scroll = false;
+        settings.vertical_scroll = false;
+        const auto no_frame = ui::view_geometry(settings, kScreenRows, columns);
+        CHECK(no_frame.text_width == columns && no_frame.text_height == scroll_only.text_height + 1);
+    }
+}
+
+// Show All follows each individual choice and migrates old files on the next save.
+TEST(show_all_is_derived) {
+    ViewSettings view;
+    set_show_all(view, true);
+    CHECK(show_all(view) && view.tabs && view.paragraph_marks && view.spaces);
+    view.tabs = false;
+    CHECK(!show_all(view));
+    view.tabs = true;
+    view.spaces = false;
+    CHECK(!show_all(view));
+    set_show_all(view, false);
+    CHECK(!view.tabs && !view.paragraph_marks && !view.spaces);
+    const auto legacy = parse_settings("show_all = on\ntabs = off\nspaces = off\n");
+    CHECK(show_all(legacy.view));
+    CHECK(format_settings(legacy).find("show_all") == std::string::npos);
+}
+
+// Every starting scheme is complete, visible, and survives a settings round trip.
+TEST(color_schemes_round_trip) {
+    for (const auto scheme : {ColorScheme::Blue, ColorScheme::Black, ColorScheme::BlackAndWhite}) {
+        SettingsFile settings;
+        settings.palette = color_scheme(scheme);
+        CHECK(!invisible_part(settings.palette));
+        CHECK(parse_settings(format_settings(settings)).palette == settings.palette);
+    }
+    const auto blue = color_scheme(ColorScheme::Blue);
+    CHECK((effective_color(blue, ColorPart::Ribbon) == PartColor{Color::Black, Color::Cyan}));
+    CHECK((effective_color(blue, ColorPart::Ruler) == PartColor{Color::Blue, Color::White}));
+    const auto black = color_scheme(ColorScheme::Black);
+    CHECK(effective_color(black, ColorPart::Hidden).foreground != Color::Black);
+    CHECK(color_scheme(ColorScheme::BlackAndWhite).monochrome);
+}
+
+// Each part accepts all sixteen colours; only decorations inherit the document background.
+TEST(color_names_and_parts) {
+    for (size_t part_index = 0; part_index < kColorPartCount; ++part_index) {
+        const auto part = static_cast<ColorPart>(part_index);
+        CHECK(!color_part_label(part).empty());
+        for (int color_index = 0; color_index < kColorCount; ++color_index) {
+            const auto foreground = static_cast<Color>(color_index);
+            const auto background = foreground == Color::Blue ? Color::White : Color::Blue;
+            std::string input = "color_text = " + std::string(background == Color::White ? "black" : "white") +
+                                " on " + std::string(color_name(background)) + "\n";
+            input += "color_" + std::string(color_part_name(part)) + " = " + std::string(color_name(foreground));
+            if (!text_color_only(part)) input += " on " + std::string(color_name(background));
+            const auto settings = parse_settings(input);
+            CHECK(effective_color(settings.palette, part).foreground == foreground);
+            CHECK(effective_color(settings.palette, part).background == background);
+        }
+    }
+}
+
+// Invalid or invisible choices are repaired, including inherited-background collisions.
+TEST(color_invalid_and_invisible) {
+    const auto defaults = color_scheme(ColorScheme::Blue);
+    const auto invalid = parse_settings("color_ribbon = orange on cyan\ncolor_italic = yellow on red\n");
+    CHECK(invalid.palette == defaults);
+    const auto invisible = parse_settings("color_ribbon = cyan on cyan\ncolor_italic = blue\n");
+    CHECK(invisible.palette == defaults);
+    const auto black_background = parse_settings("color_text = white on black\ncolor_hidden = black\n");
+    CHECK(!invisible_part(black_background.palette));
+    auto palette = defaults;
+    palette.parts[static_cast<size_t>(ColorPart::Ribbon)] = {Color::Cyan, Color::Cyan};
+    CHECK(invisible_part(palette) == ColorPart::Ribbon);
+    palette = defaults;
+    palette.parts[static_cast<size_t>(ColorPart::Hidden)].foreground = Color::Blue;
+    CHECK(invisible_part(palette) == ColorPart::Hidden);
+    const auto unknown = parse_settings("color_future = amber\ncolor_ribbon = red on white\n");
+    CHECK(format_settings(unknown).find("color_future = amber\n") != std::string::npos);
+    CHECK(format_settings(unknown).find("color_ribbon = red on white\n") != std::string::npos);
+}
+
+// Scheme marks compare visible colours; resetting one part preserves the other edits.
+TEST(color_scheme_matching_and_part_reset) {
+    for (int scheme_index = 0; scheme_index < kColorSchemeCount; ++scheme_index) {
+        const auto scheme = static_cast<ColorScheme>(scheme_index);
+        auto palette = color_scheme(scheme);
+        CHECK(matching_scheme(palette) == scheme_index);
+        palette.parts[static_cast<size_t>(ColorPart::Italic)].background = Color::Red;
+        CHECK(matching_scheme(palette) == scheme_index);
+        palette.parts[static_cast<size_t>(ColorPart::Ribbon)].foreground = Color::Magenta;
+        CHECK(matching_scheme(palette) == -1);
+        const auto before_reset = palette;
+        reset_color_part(palette, ColorPart::Ribbon, scheme);
+        CHECK(matching_scheme(palette) == scheme_index);
+        for (size_t part_index = 0; part_index < kColorPartCount; ++part_index) {
+            if (part_index == static_cast<size_t>(ColorPart::Ribbon)) continue;
+            CHECK(palette.parts[part_index] == before_reset.parts[part_index]);
+        }
+        palette.monochrome = !palette.monochrome;
+        CHECK(matching_scheme(palette) == -1);
+    }
+}
+
+// All saved colours survive both display reduction and a settings round trip.
+TEST(sixteen_color_round_trip_and_display) {
+    for (int foreground_index = 0; foreground_index < kColorCount; ++foreground_index) {
+        for (int background_index = 0; background_index < kColorCount; ++background_index) {
+            if (foreground_index == background_index) continue;
+            const PartColor chosen{static_cast<Color>(foreground_index), static_cast<Color>(background_index)};
+            SettingsFile settings;
+            settings.palette.parts[static_cast<size_t>(ColorPart::Ribbon)] = chosen;
+            const auto restored = parse_settings(format_settings(settings));
+            CHECK(restored.palette.parts[static_cast<size_t>(ColorPart::Ribbon)] == chosen);
+            CHECK(display_color(chosen, kColorCount) == chosen);
+            const auto reduced = display_color(chosen, kBasicColorCount);
+            CHECK(reduced.foreground != reduced.background);
+            CHECK(static_cast<int>(reduced.foreground) < kBasicColorCount);
+            CHECK(static_cast<int>(reduced.background) < kBasicColorCount);
+        }
+    }
+    CHECK(display_color({Color::BrightRed, Color::Blue}, kBasicColorCount).foreground == Color::Red);
+    CHECK(display_color({Color::BrightWhite, Color::White}, kBasicColorCount).foreground == Color::Black);
+    // These spellings are the original file interface, including yellow and white.
+    const std::array<std::string_view, kBasicColorCount> legacy_names = {
+        "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"
+    };
+    for (int color_index = 0; color_index < kBasicColorCount; ++color_index)
+        CHECK(color_name(static_cast<Color>(color_index)) == legacy_names[static_cast<size_t>(color_index)]);
+}
+
+// Optional colours follow document text until set; established kinds retain priority.
+TEST(optional_formatting_colors) {
+    for (int scheme_index = 0; scheme_index < kColorSchemeCount; ++scheme_index) {
+        const auto scheme = static_cast<ColorScheme>(scheme_index);
+        auto palette = color_scheme(scheme);
+        CHECK(formatting_part(palette, ColorPart::Text, true, false) == ColorPart::Text);
+        CHECK(formatting_part(palette, ColorPart::Text, false, true) == ColorPart::Text);
+        for (const auto optional : {ColorPart::Bold, ColorPart::Underline}) {
+            palette.parts[static_cast<size_t>(optional)].foreground = Color::BrightCyan;
+            CHECK(matching_scheme(palette) == -1);
+            CHECK(formatting_part(palette, ColorPart::Text, optional == ColorPart::Bold,
+                                  optional == ColorPart::Underline) == optional);
+            for (const auto kind : {ColorPart::Italic, ColorPart::DoubleUnderline, ColorPart::Strike,
+                                    ColorPart::CapitalsBaseline, ColorPart::Hidden, ColorPart::Combination})
+                CHECK(formatting_part(palette, kind, true, true) == kind);
+            SettingsFile settings;
+            settings.palette = palette;
+            CHECK(parse_settings(format_settings(settings)).palette == palette);
+            reset_color_part(palette, optional, scheme);
+            CHECK(matching_scheme(palette) == scheme_index);
+        }
+    }
+    const auto inherited = parse_settings("color_bold = same as document text\n"
+                                          "color_underline = same as document text\n");
+    CHECK(inherited.palette == color_scheme(ColorScheme::Blue));
+    auto palette = inherited.palette;
+    palette.parts[static_cast<size_t>(ColorPart::Text)].foreground = Color::BrightGreen;
+    CHECK(effective_color(palette, ColorPart::Bold).foreground == Color::BrightGreen);
+    CHECK(effective_color(palette, ColorPart::Underline).foreground == Color::BrightGreen);
+    palette.parts[static_cast<size_t>(ColorPart::Bold)].foreground = Color::BrightWhite;
+    palette.parts[static_cast<size_t>(ColorPart::Underline)].foreground = Color::BrightCyan;
+    CHECK(formatting_part(palette, ColorPart::Text, true, true) == ColorPart::Bold);
 }

@@ -12,6 +12,7 @@ add_compile_options(-Wall -Wextra -Wpedantic)
 
 # The editing core: no terminal code, so it can be tested on its own.
 add_library(ep_core STATIC
+  src/core/settings.cpp
   src/core/character.cpp
   src/core/printer.cpp
   src/core/utf8.cpp

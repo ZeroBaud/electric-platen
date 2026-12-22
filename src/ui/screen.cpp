@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cwctype>
+#include <cstdlib>
 #include <filesystem>
 #include <stdexcept>
 #include <vector>
@@ -17,15 +18,17 @@ namespace {
 
 constexpr int kEsc = 27;
 
+// Commands shared by the menus and their dispatcher.
 enum Command {
     // Working now
-    NEW = 1, OPEN, SAVE, SAVE_AS, EXIT, ABOUT, PRINTER_SETUP,
+    NEW = 1, OPEN, SAVE, SAVE_AS, EXIT, ABOUT, PRINTER_SETUP, RULER, RIBBON, STATUS_BAR, PREFERENCES,
     // Shown greyed out until they are built
     PRINT, PRINT_PREVIEW, UNDO, CUT, COPY, PASTE, SEARCH, REPLACE, PAGE_BREAK,
     CHARACTER, PARAGRAPH, MARGINS, SPELLING, WORD_COUNT, LAYOUT,
 };
 
-std::vector<ui::Menu> menus() {
+// Build menu marks from the current settings whenever a menu is opened.
+std::vector<ui::Menu> menus(const ViewSettings& settings) {
     using ui::MenuItem;
     return {
         {"&File", {
@@ -51,6 +54,10 @@ std::vector<ui::Menu> menus() {
             {"&Replace...", REPLACE, "Finds and replaces text", false},
         }},
         {"&View", {
+            {"&Ruler", RULER, "Shows a fixed-pitch ruler above the text", true, settings.ruler},
+            {"Ri&bbon", RIBBON, "Shows the current character format", true, settings.ribbon},
+            {"&Status Bar", STATUS_BAR, "Shows the document position", true, settings.status_bar},
+            {"Pr&eferences...", PREFERENCES, "Chooses screen details and non-printing symbols"},
             {"&Layout", LAYOUT, "Shows the page as laid out by the printer", false},
         }},
         {"&Insert", {
@@ -93,7 +100,7 @@ enum class LabelPlace { Right, Middle };
 
 // Build a rule in page coordinates so clipping and sideways scrolling agree.
 std::u32string rule_with_label(char32_t line_char, const std::string& label_text, size_t page_width,
-                               LabelPlace place, size_t first_column) {
+                               LabelPlace place, size_t first_column, int visible_columns) {
     // Leave three rule cells after a label placed near the right end.
     constexpr size_t kLineAfterLabel = 3;
     const std::u32string label = from_utf8(" " + label_text + " ");
@@ -104,7 +111,7 @@ std::u32string rule_with_label(char32_t line_char, const std::string& label_text
         // screen. Reserve enough rule even if the viewport is near the page end.
         rule.resize(std::max(rule.size(), first_column + label.size()), line_char);
         const size_t shown_width = std::min(rule.size() - first_column,
-                                           static_cast<size_t>(std::max(COLS - 2, 1)));
+                                           static_cast<size_t>(std::max(visible_columns, 1)));
         label_at = first_column + (shown_width > label.size() ? (shown_width - label.size()) / 2 : 0);
     }
     return rule.replace(label_at, label.size(), label);
@@ -121,41 +128,57 @@ std::string base_name(const std::string& path) {
     return path.empty() ? "(Untitled)" : std::filesystem::path(path).filename().string();
 }
 
-// Window geometry: rows 0-1 menu bar and ribbon, row 2 top border, text rows,
-// bottom border, status bar, help line.
-int text_top() { return 3; }
-int text_height() { return std::max(LINES - 6, 1); }
-int text_width() { return std::max(COLS - 2, 1); }
+// Choose the settings location in the UI; the core only handles its plain text.
+std::string settings_path(const std::string& program_path) {
+    namespace fs = std::filesystem;
+#if defined(__MSDOS__) || defined(__DJGPP__)
+    return (fs::path(program_path).parent_path() / "ep.ini").string();
+#elif defined(_WIN32)
+    (void)program_path;
+    const char* appdata = std::getenv("APPDATA");
+    if (!appdata || !*appdata) throw std::runtime_error("APPDATA is not set; preferences cannot be saved");
+    return (fs::path(appdata) / "Electric Platen" / "ep.ini").string();
+#else
+    (void)program_path;
+    const char* config_home = std::getenv("XDG_CONFIG_HOME");
+    if (config_home && *config_home) return (fs::path(config_home) / "electric-platen" / "ep.ini").string();
+    const char* home = std::getenv("HOME");
+    if (!home || !*home) throw std::runtime_error("HOME is not set; preferences cannot be saved");
+    return (fs::path(home) / ".config" / "electric-platen" / "ep.ini").string();
+#endif
+}
 
 // The terminal attributes that come closest to a character's formatting.
 int screen_attributes(const FormatBytes& char_format) {
     auto has = [&](CharacterField field) { return character_value(char_format, field) != 0; };
     ui::Pair pair = ui::TEXT;
-    if (has_colors()) {
-        switch (character_colour(char_format)) {
-            case CharacterColour::Normal: break;
-            case CharacterColour::Yellow: pair = ui::FORMAT_YELLOW; break;
-            case CharacterColour::Green: pair = ui::FORMAT_GREEN; break;
-            case CharacterColour::Red: pair = ui::FORMAT_RED; break;
-            case CharacterColour::Cyan: pair = ui::FORMAT_CYAN; break;
-            case CharacterColour::Black: pair = ui::FORMAT_BLACK; break;
-            case CharacterColour::Magenta: pair = ui::FORMAT_MAGENTA; break;
+    if (!ui::monochrome_theme()) {
+        switch (character_kind(char_format)) {
+            case CharacterKind::Normal: break;
+            case CharacterKind::Italic: pair = ui::FORMAT_ITALIC; break;
+            case CharacterKind::DoubleUnderline: pair = ui::FORMAT_DOUBLE_UNDERLINE; break;
+            case CharacterKind::Strike: pair = ui::FORMAT_STRIKE; break;
+            case CharacterKind::CapitalsBaseline: pair = ui::FORMAT_CAPITALS_BASELINE; break;
+            case CharacterKind::Hidden: pair = ui::FORMAT_HIDDEN; break;
+            case CharacterKind::Combination: pair = ui::FORMAT_COMBINATION; break;
         }
     }
+    if (!ui::monochrome_theme())
+        pair = ui::formatting_pair(pair, has(CharacterField::Bold), has(CharacterField::Underline));
     int attributes = ui::attribute(pair);
     if (has(CharacterField::Bold)) attributes |= A_BOLD;
     if (has(CharacterField::Italic)) {
 #ifdef A_ITALIC
-        attributes |= (termattrs() & A_ITALIC) ? A_ITALIC : (has_colors() ? A_NORMAL : A_UNDERLINE);
+        attributes |= (termattrs() & A_ITALIC) ? A_ITALIC : (!ui::monochrome_theme() ? A_NORMAL : A_UNDERLINE);
 #else
-        if (!has_colors()) attributes |= A_UNDERLINE;
+        if (ui::monochrome_theme()) attributes |= A_UNDERLINE;
 #endif
     }
     if (has(CharacterField::Underline) || has(CharacterField::DoubleUnderline) ||
-        (!has_colors() && has(CharacterField::Strike)))
+        (ui::monochrome_theme() && has(CharacterField::Strike)))
         attributes |= A_UNDERLINE;
     // Without colour, keep the dim approximation for text the terminal can't draw.
-    if (!has_colors() && (has(CharacterField::Hidden) || has(CharacterField::SmallCapitals) ||
+    if (ui::monochrome_theme() && (has(CharacterField::Hidden) || has(CharacterField::SmallCapitals) ||
                           has(CharacterField::Baseline)))
         attributes |= A_DIM;
     return attributes;
@@ -169,8 +192,14 @@ char32_t with_capitals(char32_t character, const FormatBytes& char_format) {
 }
 }  // namespace
 
-Screen::Screen(std::string start_file, std::string printer_folder) :
-    printer_folder_(std::move(printer_folder)), menu_bar_(menus()) {
+Screen::Screen(std::string start_file, std::string printer_folder, const std::string& program_path) :
+    printer_folder_(std::move(printer_folder)), menu_bar_(menus(settings_.view)) {
+    try {
+        settings_path_ = settings_path(program_path);
+        if (std::filesystem::exists(settings_path_)) settings_ = parse_settings(read_file(settings_path_));
+    } catch (const std::exception& error) {
+        message(std::string("Preferences: ") + error.what());
+    }
     starting_folder_ = std::filesystem::current_path().string();
     last_folder_ = starting_folder_;
     // Start with a built-in copy of the TTY description, in case its file is missing.
@@ -201,7 +230,7 @@ int Screen::run() {
     set_escdelay(25);
 #endif
     initscr();
-    ui::init_theme();
+    ui::init_theme(settings_.palette);
     raw();     // Ctrl-S and Ctrl-Q reach the editor instead of freezing the screen
     noecho();
     keypad(stdscr, TRUE);
@@ -225,11 +254,18 @@ int Screen::run() {
     return 0;
 }
 
+// Keep screen dimensions out of the editor and avoid duplicated row arithmetic.
+ui::ViewGeometry Screen::geometry() const {
+    return ui::view_geometry(settings_.view, LINES, COLS);
+}
+
 void Screen::draw_base() {
+    const auto view = geometry();
+    const auto& settings = settings_.view;
     const Layout& layout = editor_.layout();
     const auto rows = rows_for(layout);
-    const int height = text_height();
-    const int width = text_width();
+    const int height = view.text_height;
+    const int width = view.text_width;
 
     // Keep the cursor's row and column inside the window.
     const size_t cursor_line = editor_.line();
@@ -244,29 +280,40 @@ void Screen::draw_base() {
         first_column_ = cursor_col - static_cast<size_t>(width) + 2;
 
     // Menu bar and ribbon.
-    menu_bar_.draw();
-    ui::fill(1, 0, 1, COLS, ui::MENU);
-    attrset(ui::attribute(ui::MENU));
-    const FormatBytes current_format = editor_.current_format();
-    ui::text(1, 1, "Font:[" + font_label(printer_, current_format) + "] " + size_label(current_format),
-             COLS >= 36 ? COLS - 14 : COLS - 2);
-    if (COLS >= 36) {
-        // Bold, italic and underline indicators at the right, lit when on.
-        const CharacterField fields[] = {CharacterField::Bold, CharacterField::Italic, CharacterField::Underline};
-        const char* labels[] = {"Bld", "Ital", "Ul"};
-        const int columns_from_right[] = {12, 8, 3};
-        for (int indicator = 0; indicator < 3; ++indicator) {
-            bool is_on = character_value(current_format, fields[indicator]);
-            if (fields[indicator] == CharacterField::Underline)
-                is_on = is_on || character_value(current_format, CharacterField::DoubleUnderline);
-            attrset(ui::attribute(ui::MENU) | (is_on ? A_REVERSE | A_BOLD : A_DIM));
-            ui::text(1, COLS - columns_from_right[indicator], labels[indicator]);
+    ui::fill(0, 0, LINES, COLS, ui::TEXT);
+    if (settings.menu || menu_active_) menu_bar_.draw();
+    if (settings.ribbon) {
+        ui::fill(view.ribbon_row, 0, 1, COLS, ui::RIBBON);
+        attrset(ui::attribute(ui::RIBBON));
+        const FormatBytes current_format = editor_.current_format();
+        ui::text(view.ribbon_row, 1, "Font:[" + font_label(printer_, current_format) + "] " + size_label(current_format),
+                 COLS >= 36 ? COLS - 14 : COLS - 2);
+        if (COLS >= 36) {
+            // Bold, italic and underline indicators at the right, lit when on.
+            const CharacterField fields[] = {CharacterField::Bold, CharacterField::Italic, CharacterField::Underline};
+            const char* labels[] = {"Bld", "Ital", "Ul"};
+            const int columns_from_right[] = {12, 8, 3};
+            for (int indicator = 0; indicator < 3; ++indicator) {
+                bool is_on = character_value(current_format, fields[indicator]);
+                if (fields[indicator] == CharacterField::Underline)
+                    is_on = is_on || character_value(current_format, CharacterField::DoubleUnderline);
+                attrset(ui::attribute(ui::RIBBON) | (is_on ? A_REVERSE | A_BOLD : A_NORMAL));
+                ui::text(view.ribbon_row, COLS - columns_from_right[indicator], labels[indicator]);
+            }
         }
     }
 
     // Document window.
     std::string title = base_name(editor_.filename()) + (editor_.modified() ? " *" : "");
-    ui::box(2, 0, height + 2, COLS, ui::FRAME, title);
+    if (settings.window_borders)
+        ui::box(view.window_top, 0, view.window_bottom - view.window_top + 1, COLS, ui::FRAME, title);
+    if (settings.ruler) {
+        const auto ruler = ruler_text(editor_.page().columns);
+        ui::fill(view.ruler_row, view.text_left, 1, width, ui::RULER);
+        attrset(ui::attribute(ui::RULER));
+        if (first_column_ < ruler.size())
+            ui::text(view.ruler_row, view.text_left, to_utf8(ruler.substr(first_column_)), width);
+    }
     const auto& document = editor_.document();
     const size_t page_width = static_cast<size_t>(editor_.page().columns);
     // Rules have no formatting of their own; the colour says which kind it is.
@@ -276,7 +323,7 @@ void Screen::draw_base() {
     auto draw_rule = [&](int window_row, const std::u32string& rule, int attributes) {
         attrset(attributes);
         if (first_column_ < rule.size())
-            ui::text(text_top() + window_row, 1, to_utf8(rule.substr(first_column_)), width);
+            ui::text(view.text_top + window_row, view.text_left, to_utf8(rule.substr(first_column_)), width);
     };
     for (int window_row = 0; window_row < height && first_row_ + static_cast<size_t>(window_row) < rows.size();
          ++window_row) {
@@ -284,7 +331,7 @@ void Screen::draw_base() {
         if (row.page_break) {
             draw_rule(window_row,
                       rule_with_label(kSingleLine, "page " + std::to_string(row.index), page_width,
-                                      LabelPlace::Right, first_column_),
+                                      LabelPlace::Right, first_column_, width),
                       ui::attribute(ui::BREAK));
             continue;
         }
@@ -296,11 +343,12 @@ void Screen::draw_base() {
             if (is_section_break(line_text[0]))
                 draw_rule(window_row,
                           rule_with_label(kDoubleLine, section_label(document.section_after(position)), page_width,
-                                          LabelPlace::Middle, first_column_),
+                                          LabelPlace::Middle, first_column_, width),
                           ui::attribute(ui::SECTION_BREAK) | selected);
             else
                 draw_rule(window_row,
-                          rule_with_label(kSingleLine, "page break", page_width, LabelPlace::Right, first_column_),
+                          rule_with_label(kSingleLine, "page break", page_width,
+                                          LabelPlace::Right, first_column_, width),
                           ui::attribute(ui::USER_BREAK) | selected);
             continue;
         }
@@ -312,32 +360,36 @@ void Screen::draw_base() {
             int attributes = screen_attributes(char_format);
             if (editor_.selected(position)) attributes |= A_REVERSE;
             attrset(attributes);
-            const char32_t symbol = display_char(line_text[char_index], is_field(char_format));
+            const char32_t symbol = display_char(line_text[char_index], is_field(char_format), settings);
             const char32_t shown_char = with_capitals(symbol, char_format);
-            ui::text(text_top() + window_row, 1 + static_cast<int>(char_index - first_column_),
+            ui::text(view.text_top + window_row, view.text_left + static_cast<int>(char_index - first_column_),
                      to_utf8(std::u32string(1, shown_char)), 1);
         }
-        // A selected paragraph mark shows as a reversed blank after the text.
-        if (line.last && editor_.selected({line.paragraph, document[line.paragraph].size()}) &&
+        // Paragraph marks occupy the existing end position, never a new layout cell.
+        // The pilcrow is CP437 screen glyph 20; it is never inserted into the document.
+        const bool paragraph_selected = editor_.selected({line.paragraph, document[line.paragraph].size()});
+        if (line.last && (settings.paragraph_marks || paragraph_selected) &&
             line_text.size() >= first_column_ && line_text.size() - first_column_ < static_cast<size_t>(width)) {
-            attrset(ui::attribute(ui::TEXT) | A_REVERSE);
-            mvaddch(text_top() + window_row, 1 + static_cast<int>(line_text.size() - first_column_), ' ');
+            attrset(ui::attribute(ui::TEXT) | (paragraph_selected ? A_REVERSE : A_NORMAL));
+            ui::text(view.text_top + window_row,
+                     view.text_left + static_cast<int>(line_text.size() - first_column_),
+                     settings.paragraph_marks ? "¶" : " ", 1);
         }
     }
 
     // Scroll bars: right border (vertical) and bottom border (horizontal).
     attrset(ui::attribute(ui::FRAME));
-    if (height >= 3) {
+    if (settings.vertical_scroll && height >= 3) {
         int track = height - 2;
-        mvaddch(text_top(), COLS - 1, ACS_UARROW);
-        mvaddch(text_top() + height - 1, COLS - 1, ACS_DARROW);
-        mvvline(text_top() + 1, COLS - 1, ACS_CKBOARD, track);
+        mvaddch(view.text_top, COLS - 1, ACS_UARROW);
+        mvaddch(view.text_top + height - 1, COLS - 1, ACS_DARROW);
+        mvvline(view.text_top + 1, COLS - 1, ACS_CKBOARD, track);
         size_t total = std::max<size_t>(rows.size(), 1);
         int thumb = static_cast<int>(cursor_row * static_cast<size_t>(track) / total);
-        mvaddch(text_top() + 1 + std::min(thumb, track - 1), COLS - 1, ' ' | A_REVERSE);
+        mvaddch(view.text_top + 1 + std::min(thumb, track - 1), COLS - 1, ' ' | A_REVERSE);
     }
-    if (COLS >= 6) {
-        int bar_row = text_top() + height;
+    if (settings.horizontal_scroll && COLS >= 6) {
+        int bar_row = view.window_bottom;
         int track = COLS - 4;
         mvaddch(bar_row, 1, ACS_LARROW);
         mvaddch(bar_row, COLS - 2, ACS_RARROW);
@@ -347,36 +399,46 @@ void Screen::draw_base() {
         mvaddch(bar_row, 2 + std::min(thumb, track - 1), ' ' | A_REVERSE);
     }
 
-    // Status bar and help line.
-    ui::fill(LINES - 2, 0, 2, COLS, ui::STATUS);
-    attrset(ui::attribute(ui::STATUS));
-    std::string position_text = "Pg" + std::to_string(editor_.page_number()) + " Li" + std::to_string(editor_.line_on_page()) +
-                        " Co" + std::to_string(editor_.column());
-    ui::text(LINES - 2, 0, position_text);
-    const std::string program = COLS >= 60 ? "Electric Platen" : "EP";
-    if (COLS > 40) ui::text(LINES - 2, (COLS - 10) / 2, "<F1=Help>");
-    ui::text(LINES - 2, std::max(COLS - ui::width_of(program) - 1, ui::width_of(position_text) + 1), program);
-    std::string help = !help_override_.empty() ? help_override_
-                     : !message_.empty()       ? message_
-                                               : "Esc or F10 for menus. Alt+letter opens a menu.";
-    ui::text(LINES - 1, 0, help, COLS);
+    // A hidden message bar overlays the final row only while there is something to report.
+    if (settings.status_bar) {
+        ui::fill(view.status_row, 0, 1, COLS, ui::STATUS);
+        attrset(ui::attribute(ui::STATUS));
+        std::string position_text = "Pg" + std::to_string(editor_.page_number());
+        if (settings.line_numbers) position_text += " Li" + std::to_string(editor_.line_on_page());
+        position_text += " Co" + std::to_string(editor_.column());
+        ui::text(view.status_row, 0, position_text, COLS);
+        const std::string program = COLS >= 60 ? "Electric Platen" : "EP";
+        if (COLS > 40) ui::text(view.status_row, (COLS - 10) / 2, "<F1=Help>");
+        ui::text(view.status_row,
+                 std::max(COLS - ui::width_of(program) - 1, ui::width_of(position_text) + 1), program);
+    }
+    const std::string help = !help_override_.empty() ? help_override_
+                           : !message_.empty() ? message_
+                           : settings.message_bar ? "Esc or F10 for menus. Alt+letter opens a menu." : "";
+    if (settings.message_bar || !help.empty()) {
+        ui::fill(view.message_row, 0, 1, COLS, ui::MESSAGE);
+        attrset(ui::attribute(ui::MESSAGE));
+        ui::text(view.message_row, 0, help, COLS);
+    }
     attrset(A_NORMAL);
 }
 
 void Screen::draw() {
     draw_base();
+    const auto view = geometry();
     const auto rows = rows_for(editor_.layout());
     size_t cursor_row = 0;
     for (size_t row_index = 0; row_index < rows.size(); ++row_index)
         if (!rows[row_index].page_break && rows[row_index].index == editor_.line()) { cursor_row = row_index; break; }
     curs_set(1);
-    move(text_top() + static_cast<int>(cursor_row - first_row_), 1 + static_cast<int>(editor_.column() - 1 - first_column_));
+    move(view.text_top + static_cast<int>(cursor_row - first_row_),
+         view.text_left + static_cast<int>(editor_.column() - 1 - first_column_));
     refresh();
 }
 
 void Screen::handle_key(int status, wint_t key) {
     message_.clear();
-    const size_t screen_rows = static_cast<size_t>(std::max(text_height() - 1, 1));
+    const size_t screen_rows = static_cast<size_t>(std::max(geometry().text_height - 1, 1));
     if (status == KEY_CODE_YES) {
         // Shift with a movement key selects; a movement key alone drops the
         // selection. KEY_SR and KEY_SF are what curses calls Shift+Up and Shift+Down.
@@ -451,18 +513,25 @@ void Screen::handle_key(int status, wint_t key) {
 }
 
 void Screen::open_menu(int menu) {
+    menu_bar_ = ui::MenuBar(menus(settings_.view));
+    menu_active_ = true;
     int id = menu_bar_.run(menu, [this] { help_override_.clear(); draw_base(); },
                        [this](const std::string& help_text) {
-                           attrset(ui::attribute(ui::STATUS));
-                           mvhline(LINES - 1, 0, ' ', COLS);
-                           ui::text(LINES - 1, 0, help_text, COLS);
+                           attrset(ui::attribute(ui::MESSAGE));
+                           mvhline(geometry().message_row, 0, ' ', COLS);
+                           ui::text(geometry().message_row, 0, help_text, COLS);
                            attrset(A_NORMAL);
                        });
+    menu_active_ = false;
     if (id) command(id);
 }
 
 void Screen::command(int id) {
     switch (id) {
+        case RULER: settings_.view.ruler = !settings_.view.ruler; save_settings(); break;
+        case RIBBON: settings_.view.ribbon = !settings_.view.ribbon; save_settings(); break;
+        case STATUS_BAR: settings_.view.status_bar = !settings_.view.status_bar; save_settings(); break;
+        case PREFERENCES: preferences_dialog(); break;
         case NEW:
             if (confirm_discard()) {
                 editor_.clear();
@@ -480,6 +549,27 @@ void Screen::command(int id) {
         case PAGE_BREAK: editor_.page_break(); break;
         case PRINTER_SETUP: printer_dialog(); break;
         default: break;
+    }
+}
+
+// Cancel discards the draft, including any check boxes changed by shortcuts.
+void Screen::preferences_dialog() {
+    auto draft = settings_.view;
+    // Colors commits independently, even when the surrounding check boxes are cancelled.
+    if (!ui::preferences_dialog(redraw(), draft, settings_.palette, [this] { save_settings(); })) return;
+    if (draft == settings_.view) return;
+    settings_.view = draft;
+    save_settings();
+}
+
+// The same safe file replacement used for documents prevents partial preferences.
+void Screen::save_settings() {
+    try {
+        if (settings_path_.empty()) throw std::runtime_error("No preferences file location is available");
+        std::filesystem::create_directories(std::filesystem::path(settings_path_).parent_path());
+        write_file(settings_path_, format_settings(settings_));
+    } catch (const std::exception& error) {
+        message(std::string("Cannot save preferences: ") + error.what());
     }
 }
 

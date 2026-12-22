@@ -24,7 +24,8 @@ int main(int argc, char** argv) {
         return 2;
     }
     try {
-        ep::Screen screen(argc == 2 ? argv[1] : "", (std::filesystem::path(argv[0]).parent_path() / "printers").string());
+        ep::Screen screen(argc == 2 ? argv[1] : "",
+                          (std::filesystem::path(argv[0]).parent_path() / "printers").string(), argv[0]);
         return screen.run();
     } catch (const std::exception& error) {
         std::fprintf(stderr, "ep: %s\n", error.what());

@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "core/document.hpp"
+#include "core/settings.hpp"
 
 namespace ep {
 
@@ -49,6 +50,12 @@ private:
 // that also exist in DOS code page 437; fields (page number, date...) show
 // as a bullet. Everything else is drawn as itself.
 char32_t display_char(char32_t character, bool special_field);
+
+// Apply display preferences to one cell without changing the stored character's width.
+char32_t display_char(char32_t character, bool special_field, const ViewSettings& settings);
+
+// A fixed-pitch ruler in page coordinates; callers clip it with the document scroll offset.
+std::u32string ruler_text(int columns);
 
 // Lines of one paragraph at a given width: break after the last space that
 // fits (spaces may hang past the edge), or split a word longer than a line. A

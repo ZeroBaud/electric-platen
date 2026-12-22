@@ -7,15 +7,25 @@
 #include "core/editor.hpp"
 #include "core/printer.hpp"
 #include "ui/tui.hpp"
+#include "ui/view.hpp"
 
 namespace ep {
 
 class Screen {
 public:
-    explicit Screen(std::string start_file, std::string printer_folder);
+    explicit Screen(std::string start_file, std::string printer_folder, const std::string& program_path);
     int run();
 
 private:
+    // Apply the Preferences draft only on OK and save accepted changes.
+    void preferences_dialog();
+    // Save through the safe writer, reporting failure without losing the live choices.
+    void save_settings();
+    // Compute the one shared rectangle for drawing, movement and cursor placement.
+    ui::ViewGeometry geometry() const;
+    SettingsFile settings_;       // original lines preserve future settings on save
+    std::string settings_path_;    // chosen once by the UI for this platform
+    bool menu_active_ = false;     // reveal a hidden menu only while it is in use
     void draw_base();            // everything except placing the cursor
     void draw();                 // draw_base, cursor, refresh
     void handle_key(int status, wint_t key);
