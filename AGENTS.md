@@ -2,7 +2,7 @@
 
 Read README.md and docs/design.md before working. If a `local/` folder exists, read `local/AGENTS.md` too: it holds the maintainer's machine setup and rules, and wins over this file. `local/` is never published or committed.
 
-- Roadmap items 1-3 are built (editor core, Word 5.5-style screen, Word for DOS files); see the roadmap in docs/design.md. Build only the item you were given; ask the maintainer before anything extra.
+- Roadmap items 1-4 are built (editor core, Word 5.5-style screen, Word for DOS files, character formatting and fonts); see the roadmap in docs/design.md. Build only the item you were given; ask the maintainer before anything extra.
 - Written from scratch. Copy only the style of Word 5.5 for DOS (menu bar, pull-down menus, dialogs, blue window), never Microsoft code, names, art, help text or printer-file contents.
 - Must run on Linux, Windows and MS-DOS (design: "Platforms"). `src/core` uses only standard C++: no POSIX or Linux calls, no new libraries. Screen code goes through curses calls that PDCurses also has; anything ncurses-only stays behind the screen layer. Everything drawn on screen must exist in DOS code page 437.
 - Design for many printers, as a 1980s word processor had to (design: "Printing"). The print engine is generic; each printer is a description file (data). The editor never builds printer codes.

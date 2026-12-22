@@ -4,6 +4,7 @@
 #include <clocale>
 #include <cstdio>
 #include <exception>
+#include <filesystem>
 #include <string>
 
 #include "ui/screen.hpp"
@@ -23,10 +24,10 @@ int main(int argc, char** argv) {
         return 2;
     }
     try {
-        ep::Screen screen(argc == 2 ? argv[1] : "");
+        ep::Screen screen(argc == 2 ? argv[1] : "", (std::filesystem::path(argv[0]).parent_path() / "printers").string());
         return screen.run();
-    } catch (const std::exception& e) {
-        std::fprintf(stderr, "ep: %s\n", e.what());
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "ep: %s\n", error.what());
         return 1;
     }
 }

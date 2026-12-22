@@ -17,7 +17,7 @@ struct PageSetup {
 };
 
 struct Line {
-    size_t para;       // paragraph it comes from
+    size_t paragraph;       // paragraph it comes from
     size_t start;      // first character
     size_t length;     // characters, including spaces it ends with
     bool last;         // last line of its paragraph
@@ -28,27 +28,27 @@ public:
     void build(const Document& doc, const PageSetup& page);
 
     const std::vector<Line>& lines() const { return lines_; }
-    int body_lines() const { return body_; }
+    int body_lines() const { return body_lines_; }
 
-    size_t line_of(Position p) const;           // line holding a position
-    size_t column_of(Position p) const;         // column on that line
-    Position at(size_t line, size_t column) const;  // nearest position
-    size_t page_of(size_t line) const { return line / static_cast<size_t>(body_) + 1; }
-    size_t line_on_page(size_t line) const { return line % static_cast<size_t>(body_) + 1; }
+    size_t line_of(Position position) const;           // line holding a position
+    size_t column_of(Position position) const;         // column on that line
+    Position position_at(size_t line, size_t column) const;  // nearest position
+    size_t page_of(size_t line) const { return line / static_cast<size_t>(body_lines_) + 1; }
+    size_t line_on_page(size_t line) const { return line % static_cast<size_t>(body_lines_) + 1; }
     size_t pages() const;
 
 private:
     std::vector<Line> lines_;
-    int body_ = 54;
+    int body_lines_ = 54;
 };
 
 // How a character is drawn on screen. Word's control characters get symbols
 // that also exist in DOS code page 437; fields (page number, date...) show
 // as a bullet. Everything else is drawn as itself.
-char32_t display_char(char32_t c, bool special_field);
+char32_t display_char(char32_t character, bool special_field);
 
 // Lines of one paragraph at a given width: break after the last space that
 // fits (spaces may hang past the edge), or split a word longer than a line.
-std::vector<Line> wrap(const std::u32string& text, size_t para, size_t width);
+std::vector<Line> wrap(const std::u32string& text, size_t paragraph, size_t width);
 
 }  // namespace ep

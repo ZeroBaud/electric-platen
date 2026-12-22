@@ -6,8 +6,8 @@
 
 namespace ep {
 
-int supported_code_page(int cp);                  // 850 stays 850; anything else is 437
-char32_t decode_byte(unsigned char b, int cp);
-std::optional<unsigned char> encode_char(char32_t c, int cp);   // nothing if not in the code page
+int supported_code_page(int code_page);                  // 850 stays 850; anything else is 437
+char32_t decode_byte(unsigned char byte, int code_page);
+std::optional<unsigned char> encode_char(char32_t character, int code_page);   // nothing if not in the code page
 
 }  // namespace ep

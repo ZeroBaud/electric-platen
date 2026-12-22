@@ -5,13 +5,14 @@
 #include <string>
 
 #include "core/editor.hpp"
+#include "core/printer.hpp"
 #include "ui/tui.hpp"
 
 namespace ep {
 
 class Screen {
 public:
-    explicit Screen(std::string start_file);
+    explicit Screen(std::string start_file, std::string printer_folder);
     int run();
 
 private:
@@ -24,13 +25,18 @@ private:
     void do_open();
     bool do_save(bool ask_name); // true if saved
     void about();
-    void message(const std::string& text) { message_ = text; }
+    void character_dialog();     // Format > Character
+    void printer_dialog();       // File > Printer Setup
+    void message(const std::string& text) { message_ = text; }   // shown on the help line until the next key
     ui::Redraw redraw() { return [this] { draw_base(); }; }
 
-    Editor ed_;
-    ui::MenuBar menu_;
-    size_t top_ = 0;     // first window row shown (rows include page-break lines)
-    size_t left_ = 0;    // first column shown, for windows narrower than a line
+    PrinterDescription printer_;     // the printer whose fonts are offered
+    std::string printer_folder_;     // where the .epf files are
+
+    Editor editor_;
+    ui::MenuBar menu_bar_;
+    size_t first_row_ = 0;     // first window row shown (rows include page-break lines)
+    size_t first_column_ = 0;    // first column shown, for windows narrower than a line
     std::string message_;
     std::string help_override_;   // help line while a menu is open
     bool quit_ = false;

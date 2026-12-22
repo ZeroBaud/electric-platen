@@ -48,22 +48,23 @@ constexpr std::array<char16_t, 128> kCp850 = {
     0x00B0, 0x00A8, 0x00B7, 0x00B9, 0x00B3, 0x00B2, 0x25A0, 0x00A0,
 };
 
-const std::array<char16_t, 128>& table(int cp) { return cp == 850 ? kCp850 : kCp437; }
+// The characters for bytes 128 to 255 of a code page.
+const std::array<char16_t, 128>& upper_half_of(int code_page) { return code_page == 850 ? kCp850 : kCp437; }
 
 }  // namespace
 
-int supported_code_page(int cp) { return cp == 850 ? 850 : 437; }
+int supported_code_page(int code_page) { return code_page == 850 ? 850 : 437; }
 
-char32_t decode_byte(unsigned char b, int cp) {
-    return b < 128 ? char32_t(b) : char32_t(table(cp)[b - 128]);
+char32_t decode_byte(unsigned char byte, int code_page) {
+    return byte < 128 ? char32_t(byte) : char32_t(upper_half_of(code_page)[byte - 128]);
 }
 
-std::optional<unsigned char> encode_char(char32_t c, int cp) {
-    if (c < 128) return static_cast<unsigned char>(c);
-    const auto& t = table(cp);
-    auto it = std::find(t.begin(), t.end(), static_cast<char16_t>(c));
-    if (c > 0xFFFF || it == t.end()) return std::nullopt;
-    return static_cast<unsigned char>(128 + (it - t.begin()));
+std::optional<unsigned char> encode_char(char32_t character, int code_page) {
+    if (character < 128) return static_cast<unsigned char>(character);
+    const auto& upper_half = upper_half_of(code_page);
+    auto found = std::find(upper_half.begin(), upper_half.end(), static_cast<char16_t>(character));
+    if (character > 0xFFFF || found == upper_half.end()) return std::nullopt;
+    return static_cast<unsigned char>(128 + (found - upper_half.begin()));
 }
 
 }  // namespace ep

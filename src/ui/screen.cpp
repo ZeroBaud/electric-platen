@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "core/utf8.hpp"
+#include "core/textio.hpp"
 
 namespace ep {
 
@@ -18,7 +19,7 @@ constexpr int kEsc = 27;
 
 enum Command {
     // Working now
-    NEW = 1, OPEN, SAVE, SAVE_AS, EXIT, ABOUT,
+    NEW = 1, OPEN, SAVE, SAVE_AS, EXIT, ABOUT, PRINTER_SETUP,
     // Shown greyed out until they are built
     PRINT, PRINT_PREVIEW, UNDO, CUT, COPY, PASTE, SEARCH, REPLACE, PAGE_BREAK,
     CHARACTER, PARAGRAPH, MARGINS, SPELLING, WORD_COUNT, LAYOUT,
@@ -35,6 +36,7 @@ std::vector<ui::Menu> menus() {
             {"", 0, ""},
             {"&Print...", PRINT, "Prints the document", false},
             {"Print Pre&view", PRINT_PREVIEW, "Shows the pages as they will print", false},
+            {"Printer Set&up...", PRINTER_SETUP, "Selects a printer font description"},
             {"", 0, ""},
             {"E&xit", EXIT, "Leaves Electric Platen"},
         }},
@@ -55,7 +57,7 @@ std::vector<ui::Menu> menus() {
             {"&Page Break", PAGE_BREAK, "Starts a new page here", false},
         }},
         {"F&ormat", {
-            {"&Character...", CHARACTER, "Font, size, bold, italic, underline", false},
+            {"&Character...", CHARACTER, "Font, size, bold, italic, underline"},
             {"&Paragraph...", PARAGRAPH, "Indents, alignment, spacing", false},
             {"&Margins...", MARGINS, "Page size and margins", false},
         }},
@@ -69,6 +71,7 @@ std::vector<ui::Menu> menus() {
     };
 }
 
+// One row of the document window: a line of text, or the rule drawn between pages.
 struct Row {
     bool page_break;
     size_t index;  // line index, or the page number that starts here
@@ -78,9 +81,9 @@ std::vector<Row> rows_for(const Layout& layout) {
     std::vector<Row> rows;
     const auto& lines = layout.lines();
     rows.reserve(lines.size() + lines.size() / 40 + 1);
-    for (size_t i = 0; i < lines.size(); ++i) {
-        if (i > 0 && layout.line_on_page(i) == 1) rows.push_back({true, layout.page_of(i)});
-        rows.push_back({false, i});
+    for (size_t line_index = 0; line_index < lines.size(); ++line_index) {
+        if (line_index > 0 && layout.line_on_page(line_index) == 1) rows.push_back({true, layout.page_of(line_index)});
+        rows.push_back({false, line_index});
     }
     return rows;
 }
@@ -95,29 +98,76 @@ int text_top() { return 3; }
 int text_height() { return std::max(LINES - 6, 1); }
 int text_width() { return std::max(COLS - 2, 1); }
 
+// The terminal attributes that come closest to a character's formatting.
+int screen_attributes(const FormatBytes& char_format) {
+    auto has = [&](CharacterField field) { return character_value(char_format, field) != 0; };
+    int attributes = ui::attribute(ui::TEXT);
+    if (has(CharacterField::Bold)) attributes |= A_BOLD;
+    if (has(CharacterField::Italic)) {
+#ifdef A_ITALIC
+        attributes |= (termattrs() & A_ITALIC) ? A_ITALIC : A_UNDERLINE;
+#else
+        attributes |= A_UNDERLINE;
+#endif
+    }
+    if (has(CharacterField::Underline) || has(CharacterField::DoubleUnderline) || has(CharacterField::Strike))
+        attributes |= A_UNDERLINE;
+    // A terminal can't draw smaller, raised or lowered letters, so those are
+    // dimmed. So is hidden text, which stays visible to be edited.
+    if (has(CharacterField::Hidden) || has(CharacterField::SmallCapitals) || has(CharacterField::Baseline))
+        attributes |= A_DIM;
+    return attributes;
+}
+
+// Text formatted as capitals shows as capitals; the document keeps the letters typed.
+char32_t with_capitals(char32_t character, const FormatBytes& char_format) {
+    const bool capitals = character_value(char_format, CharacterField::Capitals) ||
+                          character_value(char_format, CharacterField::SmallCapitals);
+    return capitals && character >= U'a' && character <= U'z' ? character - (U'a' - U'A') : character;
+}
 }  // namespace
 
-Screen::Screen(std::string start_file) : menu_(menus()) {
+Screen::Screen(std::string start_file, std::string printer_folder) :
+    printer_folder_(std::move(printer_folder)), menu_bar_(menus()) {
+    // Start with a built-in copy of the TTY description, in case its file is missing.
+    printer_ = parse_printer("ep-printer-fonts 1\nname \"TTY\"\nfont 0 \"Fixed 10 cpi\" 10 24\n");
+    if (!std::filesystem::is_directory(printer_folder_)) printer_folder_ = "printers";
+    try {
+        printer_ = parse_printer(read_file((std::filesystem::path(printer_folder_) / "tty.epf").string()));
+    } catch (const std::exception& error) {
+        message(error.what());
+    }
     if (start_file.empty()) return;
     if (std::filesystem::exists(start_file)) {
         try {
-            message(ed_.load(start_file));
-        } catch (const std::exception& e) {
-            message(e.what());
+            message(editor_.load(start_file));
+        } catch (const std::exception& error) {
+            message(error.what());
         }
     } else {
-        ed_.set_filename(start_file);  // created on first save
+        editor_.set_filename(start_file);  // created on first save
         message("New file " + base_name(start_file));
     }
 }
 
 int Screen::run() {
+#ifdef NCURSES_VERSION
     set_escdelay(25);
+#endif
     initscr();
     ui::init_theme();
     raw();     // Ctrl-S and Ctrl-Q reach the editor instead of freezing the screen
     noecho();
     keypad(stdscr, TRUE);
+#ifdef NCURSES_VERSION
+    // xterm's Shift+vertical arrows are not standard terminfo cursor keys.
+    define_key("\033[1;2A", KEY_SR);
+    define_key("\033[1;2B", KEY_SF);
+    define_key("\033[1;2C", KEY_SRIGHT);
+    define_key("\033[1;2D", KEY_SLEFT);
+    define_key("\033[1;2H", KEY_SHOME);
+    define_key("\033[1;2F", KEY_SEND);
+#endif
     while (!quit_) {
         draw();
         wint_t key = 0;
@@ -130,55 +180,85 @@ int Screen::run() {
 }
 
 void Screen::draw_base() {
-    const Layout& layout = ed_.layout();
+    const Layout& layout = editor_.layout();
     const auto rows = rows_for(layout);
     const int height = text_height();
     const int width = text_width();
 
     // Keep the cursor's row and column inside the window.
-    const size_t cursor_line = ed_.line();
+    const size_t cursor_line = editor_.line();
     size_t cursor_row = 0;
-    for (size_t r = 0; r < rows.size(); ++r)
-        if (!rows[r].page_break && rows[r].index == cursor_line) { cursor_row = r; break; }
-    if (cursor_row < top_) top_ = cursor_row;
-    if (cursor_row >= top_ + static_cast<size_t>(height)) top_ = cursor_row - static_cast<size_t>(height) + 1;
-    const size_t cursor_col = ed_.column() - 1;
-    if (cursor_col < left_) left_ = cursor_col;
-    if (cursor_col >= left_ + static_cast<size_t>(width) - 1) left_ = cursor_col - static_cast<size_t>(width) + 2;
+    for (size_t row_index = 0; row_index < rows.size(); ++row_index)
+        if (!rows[row_index].page_break && rows[row_index].index == cursor_line) { cursor_row = row_index; break; }
+    if (cursor_row < first_row_) first_row_ = cursor_row;
+    if (cursor_row >= first_row_ + static_cast<size_t>(height)) first_row_ = cursor_row - static_cast<size_t>(height) + 1;
+    const size_t cursor_col = editor_.column() - 1;
+    if (cursor_col < first_column_) first_column_ = cursor_col;
+    if (cursor_col >= first_column_ + static_cast<size_t>(width) - 1)
+        first_column_ = cursor_col - static_cast<size_t>(width) + 2;
 
     // Menu bar and ribbon.
-    menu_.draw();
+    menu_bar_.draw();
     ui::fill(1, 0, 1, COLS, ui::MENU);
-    attrset(ui::attr(ui::MENU));
-    ui::text(1, 1, "Style:[Normal]  Font:[Pica 10 cpi]", COLS - 14);
-    attrset(ui::attr(ui::MENU) | A_DIM);   // dim until character styles are built
-    if (COLS > 50) ui::text(1, COLS - 12, "Bld Ital Ul");
+    attrset(ui::attribute(ui::MENU));
+    const FormatBytes current_format = editor_.current_format();
+    ui::text(1, 1, "Font:[" + font_label(printer_, current_format) + "] " + size_label(current_format),
+             COLS >= 36 ? COLS - 14 : COLS - 2);
+    if (COLS >= 36) {
+        // Bold, italic and underline indicators at the right, lit when on.
+        const CharacterField fields[] = {CharacterField::Bold, CharacterField::Italic, CharacterField::Underline};
+        const char* labels[] = {"Bld", "Ital", "Ul"};
+        const int columns_from_right[] = {12, 8, 3};
+        for (int indicator = 0; indicator < 3; ++indicator) {
+            bool is_on = character_value(current_format, fields[indicator]);
+            if (fields[indicator] == CharacterField::Underline)
+                is_on = is_on || character_value(current_format, CharacterField::DoubleUnderline);
+            attrset(ui::attribute(ui::MENU) | (is_on ? A_REVERSE | A_BOLD : A_DIM));
+            ui::text(1, COLS - columns_from_right[indicator], labels[indicator]);
+        }
+    }
 
     // Document window.
-    std::string title = base_name(ed_.filename()) + (ed_.modified() ? " *" : "");
+    std::string title = base_name(editor_.filename()) + (editor_.modified() ? " *" : "");
     ui::box(2, 0, height + 2, COLS, ui::FRAME, title);
-    const auto& doc = ed_.document();
-    const size_t page_width = static_cast<size_t>(ed_.page().columns);
-    for (int y = 0; y < height && top_ + static_cast<size_t>(y) < rows.size(); ++y) {
-        const Row& row = rows[top_ + static_cast<size_t>(y)];
+    const auto& document = editor_.document();
+    const size_t page_width = static_cast<size_t>(editor_.page().columns);
+    for (int window_row = 0; window_row < height && first_row_ + static_cast<size_t>(window_row) < rows.size();
+         ++window_row) {
+        const Row& row = rows[first_row_ + static_cast<size_t>(window_row)];
         if (row.page_break) {
             std::string label = " page " + std::to_string(row.index) + " ";
             std::string rule(std::max(page_width, label.size() + 3), '-');
             rule.replace(rule.size() - label.size() - 3, label.size(), label);
-            attrset(ui::attr(ui::BREAK));
-            if (left_ < rule.size()) ui::text(text_top() + y, 1, rule.substr(left_), width);
+            attrset(ui::attribute(ui::BREAK));
+            if (first_column_ < rule.size()) ui::text(text_top() + window_row, 1, rule.substr(first_column_), width);
             continue;
         }
         const Line& line = layout.lines()[row.index];
-        std::u32string t = doc[line.para].substr(line.start, line.length);
-        for (size_t i = 0; i < t.size(); ++i)
-            t[i] = display_char(t[i], is_special(doc.char_props(line.para, line.start + i)));
-        attrset(ui::attr(ui::TEXT));
-        if (left_ < t.size()) ui::text(text_top() + y, 1, to_utf8(t.substr(left_)), width);
+        std::u32string line_text = document[line.paragraph].substr(line.start, line.length);
+        // Drawn one character at a time, as each can have its own formatting.
+        for (size_t char_index = first_column_;
+             char_index < line_text.size() && char_index - first_column_ < static_cast<size_t>(width); ++char_index) {
+            const Position position{line.paragraph, line.start + char_index};
+            const FormatBytes& char_format = document.char_format(position.paragraph, position.offset);
+            int attributes = screen_attributes(char_format);
+            if (editor_.selected(position)) attributes |= A_REVERSE;
+            attrset(attributes);
+            const char32_t symbol = display_char(line_text[char_index], is_field(char_format));
+            const char32_t shown_char = with_capitals(symbol, char_format);
+            ui::text(text_top() + window_row, 1 + static_cast<int>(char_index - first_column_),
+                     to_utf8(std::u32string(1, shown_char)), 1);
+        }
+        // A selected paragraph mark shows as a reversed blank after the text.
+        if (line.last && editor_.selected({line.paragraph, document[line.paragraph].size()}) &&
+            line_text.size() >= first_column_ && line_text.size() - first_column_ < static_cast<size_t>(width)) {
+            attrset(ui::attribute(ui::TEXT) | A_REVERSE);
+            mvaddch(text_top() + window_row, 1 + static_cast<int>(line_text.size() - first_column_), ' ');
+        }
     }
 
     // Scroll bars: right border (vertical) and bottom border (horizontal).
-    attrset(ui::attr(ui::FRAME));
+    attrset(ui::attribute(ui::FRAME));
     if (height >= 3) {
         int track = height - 2;
         mvaddch(text_top(), COLS - 1, ACS_UARROW);
@@ -189,25 +269,25 @@ void Screen::draw_base() {
         mvaddch(text_top() + 1 + std::min(thumb, track - 1), COLS - 1, ' ' | A_REVERSE);
     }
     if (COLS >= 6) {
-        int y = text_top() + height;
+        int bar_row = text_top() + height;
         int track = COLS - 4;
-        mvaddch(y, 1, ACS_LARROW);
-        mvaddch(y, COLS - 2, ACS_RARROW);
-        mvhline(y, 2, ACS_CKBOARD, track);
+        mvaddch(bar_row, 1, ACS_LARROW);
+        mvaddch(bar_row, COLS - 2, ACS_RARROW);
+        mvhline(bar_row, 2, ACS_CKBOARD, track);
         size_t span = std::max(page_width, static_cast<size_t>(1));
         int thumb = static_cast<int>(std::min(cursor_col, span) * static_cast<size_t>(track) / (span + 1));
-        mvaddch(y, 2 + std::min(thumb, track - 1), ' ' | A_REVERSE);
+        mvaddch(bar_row, 2 + std::min(thumb, track - 1), ' ' | A_REVERSE);
     }
 
     // Status bar and help line.
     ui::fill(LINES - 2, 0, 2, COLS, ui::STATUS);
-    attrset(ui::attr(ui::STATUS));
-    std::string where = "Pg" + std::to_string(ed_.page_number()) + " Li" + std::to_string(ed_.line_on_page()) +
-                        " Co" + std::to_string(ed_.column());
-    ui::text(LINES - 2, 0, where);
+    attrset(ui::attribute(ui::STATUS));
+    std::string position_text = "Pg" + std::to_string(editor_.page_number()) + " Li" + std::to_string(editor_.line_on_page()) +
+                        " Co" + std::to_string(editor_.column());
+    ui::text(LINES - 2, 0, position_text);
     const std::string program = COLS >= 60 ? "Electric Platen" : "EP";
     if (COLS > 40) ui::text(LINES - 2, (COLS - 10) / 2, "<F1=Help>");
-    ui::text(LINES - 2, std::max(COLS - ui::width_of(program) - 1, ui::width_of(where) + 1), program);
+    ui::text(LINES - 2, std::max(COLS - ui::width_of(program) - 1, ui::width_of(position_text) + 1), program);
     std::string help = !help_override_.empty() ? help_override_
                      : !message_.empty()       ? message_
                                                : "Esc or F10 for menus. Alt+letter opens a menu.";
@@ -217,12 +297,12 @@ void Screen::draw_base() {
 
 void Screen::draw() {
     draw_base();
-    const auto rows = rows_for(ed_.layout());
+    const auto rows = rows_for(editor_.layout());
     size_t cursor_row = 0;
-    for (size_t r = 0; r < rows.size(); ++r)
-        if (!rows[r].page_break && rows[r].index == ed_.line()) { cursor_row = r; break; }
+    for (size_t row_index = 0; row_index < rows.size(); ++row_index)
+        if (!rows[row_index].page_break && rows[row_index].index == editor_.line()) { cursor_row = row_index; break; }
     curs_set(1);
-    move(text_top() + static_cast<int>(cursor_row - top_), 1 + static_cast<int>(ed_.column() - 1 - left_));
+    move(text_top() + static_cast<int>(cursor_row - first_row_), 1 + static_cast<int>(editor_.column() - 1 - first_column_));
     refresh();
 }
 
@@ -230,18 +310,31 @@ void Screen::handle_key(int status, wint_t key) {
     message_.clear();
     const size_t screen_rows = static_cast<size_t>(std::max(text_height() - 1, 1));
     if (status == KEY_CODE_YES) {
+        // Shift with a movement key selects; a movement key alone drops the
+        // selection. KEY_SR and KEY_SF are what curses calls Shift+Up and Shift+Down.
+        const bool shifted = key == KEY_SLEFT || key == KEY_SRIGHT || key == KEY_SR || key == KEY_SF ||
+                             key == KEY_SHOME || key == KEY_SEND;
+        const bool plain_move = key == KEY_LEFT || key == KEY_RIGHT || key == KEY_UP || key == KEY_DOWN ||
+                                key == KEY_HOME || key == KEY_END || key == KEY_PPAGE || key == KEY_NPAGE;
+        if (shifted || plain_move) editor_.select(shifted);
         switch (key) {
-            case KEY_LEFT: ed_.left(); break;
-            case KEY_RIGHT: ed_.right(); break;
-            case KEY_UP: ed_.up(); break;
-            case KEY_DOWN: ed_.down(); break;
-            case KEY_HOME: ed_.line_start(); break;
-            case KEY_END: ed_.line_end(); break;
-            case KEY_PPAGE: ed_.page_up(screen_rows); break;
-            case KEY_NPAGE: ed_.page_down(screen_rows); break;
-            case KEY_BACKSPACE: ed_.backspace(); break;
-            case KEY_DC: ed_.del(); break;
-            case KEY_ENTER: ed_.enter(); break;
+            case KEY_SLEFT: editor_.left(); break;
+            case KEY_SRIGHT: editor_.right(); break;
+            case KEY_SR: editor_.up(); break;
+            case KEY_SF: editor_.down(); break;
+            case KEY_SHOME: editor_.line_start(); break;
+            case KEY_SEND: editor_.line_end(); break;
+            case KEY_LEFT: editor_.left(); break;
+            case KEY_RIGHT: editor_.right(); break;
+            case KEY_UP: editor_.up(); break;
+            case KEY_DOWN: editor_.down(); break;
+            case KEY_HOME: editor_.line_start(); break;
+            case KEY_END: editor_.line_end(); break;
+            case KEY_PPAGE: editor_.page_up(screen_rows); break;
+            case KEY_NPAGE: editor_.page_down(screen_rows); break;
+            case KEY_BACKSPACE: editor_.backspace(); break;
+            case KEY_DC: editor_.delete_char(); break;
+            case KEY_ENTER: editor_.enter(); break;
             case KEY_F(10): open_menu(-1); break;
             case KEY_F(1): about(); break;
             default: break;
@@ -252,34 +345,34 @@ void Screen::handle_key(int status, wint_t key) {
         case kEsc: {
             // Alt+letter arrives as Esc then the letter; Esc alone selects the bar.
             timeout(50);
-            wint_t next = 0;
-            int s = get_wch(&next);
+            wint_t next_key = 0;
+            int next_status = get_wch(&next_key);
             timeout(-1);
-            int m = (s == OK) ? menu_.menu_for_key(static_cast<wchar_t>(next)) : -1;
-            if (s == OK && m < 0 && next >= 32) {
+            int menu_index = (next_status == OK) ? menu_bar_.menu_for_key(static_cast<wchar_t>(next_key)) : -1;
+            if (next_status == OK && menu_index < 0 && next_key >= 32) {
                 beep();   // Alt plus a letter no menu uses
                 break;
             }
-            open_menu(m);
+            open_menu(menu_index);
             break;
         }
         case L'\r':
-        case L'\n': ed_.enter(); break;
+        case L'\n': editor_.enter(); break;
         case 127:
-        case 8: ed_.backspace(); break;
-        case L'\t': ed_.type(U"    "); break;  // real tabs come with paragraph formatting
+        case 8: editor_.backspace(); break;
+        case L'\t': editor_.type(U"    "); break;  // real tabs come with paragraph formatting
         default:
-            if (key >= 32) ed_.type(static_cast<char32_t>(key));
+            if (key >= 32) editor_.type(static_cast<char32_t>(key));
             break;
     }
 }
 
 void Screen::open_menu(int menu) {
-    int id = menu_.run(menu, [this] { help_override_.clear(); draw_base(); },
-                       [this](const std::string& h) {
-                           attrset(ui::attr(ui::STATUS));
+    int id = menu_bar_.run(menu, [this] { help_override_.clear(); draw_base(); },
+                       [this](const std::string& help_text) {
+                           attrset(ui::attribute(ui::STATUS));
                            mvhline(LINES - 1, 0, ' ', COLS);
-                           ui::text(LINES - 1, 0, h, COLS);
+                           ui::text(LINES - 1, 0, help_text, COLS);
                            attrset(A_NORMAL);
                        });
     if (id) command(id);
@@ -289,26 +382,28 @@ void Screen::command(int id) {
     switch (id) {
         case NEW:
             if (confirm_discard()) {
-                ed_.clear();
-                top_ = left_ = 0;
+                editor_.clear();
+                first_row_ = first_column_ = 0;
             }
             break;
         case OPEN: do_open(); break;
-        case SAVE: do_save(ed_.filename().empty()); break;
+        case SAVE: do_save(editor_.filename().empty()); break;
         case SAVE_AS: do_save(true); break;
         case EXIT:
             if (confirm_discard()) quit_ = true;
             break;
         case ABOUT: about(); break;
+        case CHARACTER: character_dialog(); break;
+        case PRINTER_SETUP: printer_dialog(); break;
         default: break;
     }
 }
 
 bool Screen::confirm_discard() {
-    if (!ed_.modified()) return true;
+    if (!editor_.modified()) return true;
     int choice = ui::ask(redraw(), "Electric Platen",
-                         {"Save changes to " + base_name(ed_.filename()) + "?"}, {"Yes", "No", "Cancel"});
-    if (choice == 0) return do_save(ed_.filename().empty());
+                         {"Save changes to " + base_name(editor_.filename()) + "?"}, {"Yes", "No", "Cancel"});
+    if (choice == 0) return do_save(editor_.filename().empty());
     return choice == 1;
 }
 
@@ -317,39 +412,131 @@ void Screen::do_open() {
     auto path = ui::file_dialog(redraw(), "Open", "", true);
     if (!path) return;
     try {
-        std::string note = ed_.load(*path);
-        top_ = left_ = 0;
+        std::string note = editor_.load(*path);
+        first_row_ = first_column_ = 0;
         message(note.empty() ? "Opened " + base_name(*path) : note);
-    } catch (const std::exception& e) {
-        ui::ask(redraw(), "Open", {e.what()}, {"OK"});
+    } catch (const std::exception& error) {
+        ui::ask(redraw(), "Open", {error.what()}, {"OK"});
     }
 }
 
 bool Screen::do_save(bool ask_name) {
     // Save keeps the document's format; Save As offers a choice, suggested by
     // the name (.DOC is a Word document, anything else plain text).
-    std::string path = ed_.filename();
-    Editor::Format format = ed_.format();
+    std::string path = editor_.filename();
+    Editor::FileFormat file_format = editor_.file_format();
     if (ask_name || path.empty()) {
-        ui::FormatChoice choice{{"Word document", "Plain text"}, format == Editor::Format::Word ? 0 : 1,
-                                [](const std::string& name) { return Editor::format_for(name) == Editor::Format::Word ? 0 : 1; }};
+        ui::FormatChoice choice{{"Word document", "Plain text"}, file_format == Editor::FileFormat::Word ? 0 : 1,
+                                [](const std::string& name) {
+                                    return Editor::file_format_for(name) == Editor::FileFormat::Word ? 0 : 1;
+                                }};
         auto chosen = ui::file_dialog(redraw(), "Save As", path, false, &choice);
         if (!chosen) return false;
         path = *chosen;
-        format = choice.chosen == 0 ? Editor::Format::Word : Editor::Format::Text;
-        if (path != ed_.filename() && std::filesystem::exists(path) &&
+        file_format = choice.chosen == 0 ? Editor::FileFormat::Word : Editor::FileFormat::Text;
+        if (path != editor_.filename() && std::filesystem::exists(path) &&
             ui::ask(redraw(), "Save As", {base_name(path) + " already exists.", "Replace it?"}, {"Yes", "No"}, 1) != 0)
             return false;
     }
     try {
-        std::string note = ed_.save(path, format);
+        std::string note = editor_.save(path, file_format);
         message(note.empty() ? "Saved " + base_name(path) +
-                                   (ed_.format() == Editor::Format::Word ? " (Word document)" : " (text)")
+                                   (editor_.file_format() == Editor::FileFormat::Word ? " (Word document)" : " (text)")
                              : note);
         return true;
-    } catch (const std::exception& e) {
-        ui::ask(redraw(), "Save", {e.what()}, {"OK"});
+    } catch (const std::exception& error) {
+        ui::ask(redraw(), "Save", {error.what()}, {"OK"});
         return false;
+    }
+}
+
+void Screen::character_dialog() {
+    using Field = CharacterField;
+    struct LabelledField { Field field; const char* label; };
+    const std::vector<LabelledField> fields = {
+        {Field::Bold, "Bold"}, {Field::Italic, "Italic"}, {Field::Underline, "Underline"},
+        {Field::DoubleUnderline, "Double underline"}, {Field::Strike, "Strikethrough"},
+        {Field::SmallCapitals, "Small capitals"}, {Field::Capitals, "All capitals"}, {Field::Hidden, "Hidden"},
+        {Field::Baseline, "Position"}, {Field::Font, "Font"}, {Field::Size, "Size"},
+    };
+    const FormatBytes format = editor_.current_format();
+    auto index_of = [](const std::vector<int>& values, int wanted) {
+        return static_cast<int>(std::find(values.begin(), values.end(), wanted) - values.begin());
+    };
+
+    // What the font and position options stand for, in the order shown. If the
+    // text has a font or position not on the list, it is added at the end, so
+    // that opening the dialog never loses it.
+    const int current_font = character_value(format, Field::Font);
+    std::vector<int> font_codes;
+    for (const auto& font : printer_.fonts) font_codes.push_back(font.code);
+    if (std::find(font_codes.begin(), font_codes.end(), current_font) == font_codes.end())
+        font_codes.push_back(current_font);
+
+    const int current_baseline = character_value(format, Field::Baseline);
+    std::vector<int> baselines = {0, 6, -6};   // half points
+    const bool custom_baseline = std::find(baselines.begin(), baselines.end(), current_baseline) == baselines.end();
+    if (custom_baseline) baselines.push_back(current_baseline);
+
+    std::vector<ui::ChoiceRow> rows;
+    for (const auto& [field, label] : fields) {
+        ui::ChoiceRow row{label, {"Off", "On"}, character_value(format, field)};
+        if (field == Field::Capitals || field == Field::SmallCapitals) {
+            row.exclusive_group = 1;   // only one kind of capitals at a time
+        } else if (field == Field::Baseline) {
+            row.options = {"Normal", "Superscript (+3 pt)", "Subscript (-3 pt)"};
+            if (custom_baseline) row.options.push_back("Custom " + std::to_string(current_baseline) + " half points");
+            row.chosen = index_of(baselines, current_baseline);
+        } else if (field == Field::Font) {
+            row.options.clear();
+            for (int font_code : font_codes)
+                row.options.push_back(font_label(printer_, character_change(format, Field::Font, font_code)));
+            row.chosen = index_of(font_codes, current_font);
+        } else if (field == Field::Size) {
+            // Option 0 is 1 half point, option 1 is 2, and so on.
+            row.options.clear();
+            for (int half_points = 1; half_points <= 255; ++half_points)
+                row.options.push_back(size_label(character_change(format, Field::Size, half_points)));
+            row.chosen = std::clamp(character_value(format, Field::Size) - 1, 0, 254);
+        }
+        rows.push_back(std::move(row));
+    }
+    if (!ui::choice_dialog(redraw(), "Format Character", rows)) return;
+
+    // Apply only what was changed, so a selection of mixed text keeps the rest.
+    for (size_t row_index = 0; row_index < rows.size(); ++row_index) {
+        if (!rows[row_index].changed) continue;
+        const Field field = fields[row_index].field;
+        int new_value = rows[row_index].chosen;
+        if (field == Field::Font) new_value = font_codes[static_cast<size_t>(new_value)];
+        if (field == Field::Baseline) new_value = baselines[static_cast<size_t>(new_value)];
+        if (field == Field::Size) new_value += 1;
+        editor_.format_character(field, new_value);
+    }
+    message("Character format applied; only changed fields affect the selection");
+}
+
+void Screen::printer_dialog() {
+    try {
+        std::vector<std::filesystem::path> paths;
+        for (const auto& entry : std::filesystem::directory_iterator(printer_folder_))
+            if (entry.is_regular_file() && entry.path().extension() == ".epf") paths.push_back(entry.path());
+        std::sort(paths.begin(), paths.end());
+        std::vector<PrinterDescription> printers;
+        ui::ChoiceRow row{"Printer", {}, 0};
+        for (const auto& path : paths) {
+            printers.push_back(parse_printer(read_file(path.string())));
+            row.options.push_back(printers.back().name);
+            if (printers.back().name == printer_.name) row.chosen = static_cast<int>(printers.size() - 1);
+        }
+        if (printers.empty()) throw std::runtime_error("No printer font descriptions found");
+        std::vector<ui::ChoiceRow> rows{row};
+        if (ui::choice_dialog(redraw(), "Printer Setup", rows)) {
+            printer_ = printers[static_cast<size_t>(rows[0].chosen)];
+            message("Printer fonts: " + printer_.name);
+        }
+    } catch (const std::exception& error) {
+        ui::ask(redraw(), "Printer Setup", {error.what()}, {"OK"});
     }
 }
 

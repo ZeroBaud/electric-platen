@@ -42,3 +42,55 @@ Not yet tested: whether Word 5.5 itself opens Electric Platen's files. They
 follow the Write layout and the patterns of Word's own files, and read back
 identically, but only Word (or another independent reader, such as libwps's
 `wps2text`) can confirm it.
+
+## Short and empty CHP records (milestone 4)
+
+Census of the eight binary samples, reading character FOD pages from
+`ceil(fcMac/128)` to `pnPara`, then each count byte at `4 + bfprop`.
+Counts below are FOD entries, not character counts. `bfprop=FFFF` is counted
+as length zero. Every length-zero entry here is `bfprop=FFFF`; none is
+an explicit FPROP with count zero. Sample identities/checksums are in
+[the sample manifest](../../../tests/samples/word55/SHA256SUMS).
+
+| Sample | CHP lengths: number of entries |
+|---|---|
+| CHARTEST | 0:1 |
+| LETTER | 3:4, 4:1 |
+| MEMO | 0:7, 1:1, 2:1, 4:6 |
+| NEWS | 0:6, 1:4, 2:4, 3:29, 4:15 |
+| OCTOBER | 0:1 |
+| REPORT | 0:1, 2:2, 3:6, 4:3 |
+| TYPOS | 0:1, 4:1 |
+| WINNERS | 0:1 |
+
+Concrete bytes (hex, starting at CHP byte 0): MEMO has `00`, `00 01`,
+empty records, `00 00 18 80` (hidden) and `01 00 18 40` (styled special
+field). REPORT has `00 02`, `00 22`, empty records, and explicit
+`00 40 14` / `00 41 14`. NEWS mixes `00 20`, `00 22`, `00 40` with
+explicit sizes including `00 40 14`; hidden runs explicitly store
+`00 00 18 80`. LETTER always stores size `14` (20 half points):
+`00 40 14`, `00 42 14`, `00 40 14 40`. Thus LETTER's 10-point size is
+explicit, and short records are not safely expanded with LETTER's size.
+No sample CHP extends to byte 5: baseline shifts are unexercised.
+
+Decision: these are **prefixes**, not deltas from the preceding run. The cited
+Write chapter 8.3, printed pp. 111–112, defines a prefix sufficient to include
+all differences from the default; omitted byte 2 is 24 half points, other
+omitted bytes are zero. The Word samples corroborate the prefix shape and
+explicit 24-half-point extended records. Word's `FFFF` sentinel supplies
+default runs without an FPROP; it does not establish a zero-count FPROP
+exception to Write's stated minimum length of one. Empty internal properties
+(the representation of `FFFF`) use the same base. Electric Platen uses this rule when decoding fields or extending a
+short CHP to edit a later byte. It keeps the original prefix unchanged for
+untouched fields/runs and preserves all unrelated bits, including `0x40` in
+byte 3 and style bytes. Tests pin the sample observations and expansion rule.
+
+Evidence limit: bytes alone cannot prove how Word renders implicit size 24,
+or resolve formatting inherited from an external `.STY` (CHP byte 0).
+The rule above is the documented base interpretation supported by the
+samples, not a claim of an independent Word rendering check. Neither empty
+nor short records justify assuming that every document uses LETTER's 20.
+Style-sheet resolution remains unimplemented. Baseline, strikethrough and
+double underline use the cited OFV field definitions, with no sample or
+paper validation. Double-width character encoding is not established by these
+sources and is left unimplemented.

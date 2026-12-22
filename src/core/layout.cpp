@@ -4,85 +4,89 @@
 
 namespace ep {
 
-char32_t display_char(char32_t c, bool special_field) {
+char32_t display_char(char32_t character, bool special_field) {
     if (special_field) return U'\u2022';         // bullet
-    switch (c) {
+    switch (character) {
         case 9: return U'\u2192';                 // tab: right arrow
         case 11: return U'\u2193';                // new line: down arrow
         case 12: return U'\u2261';                // page or section break: triple bar
         case 14: return U'\u2551';                // column break: double bar
         case 31: return U'-';                     // soft hyphen
-        default: return c < 32 || c == 127 ? U'\u00B7' : c;   // other controls: middle dot
+        default: return character < 32 || character == 127 ? U'\u00B7' : character;   // other controls: middle dot
     }
 }
 
-std::vector<Line> wrap(const std::u32string& text, size_t para, size_t width) {
-    std::vector<Line> out;
+std::vector<Line> wrap(const std::u32string& text, size_t paragraph, size_t width) {
+    std::vector<Line> lines;
     width = std::max<size_t>(width, 1);
     size_t start = 0;
-    const size_t n = text.size();
+    const size_t text_length = text.size();
     while (true) {
         // A new-line character (Shift+Enter in Word) ends the line after it.
-        size_t limit = std::min(n, start + width);
-        size_t forced = start;
-        while (forced < limit && text[forced] != U'\v') ++forced;
-        if (forced < limit) {
-            out.push_back({para, start, forced + 1 - start, false});
-            start = forced + 1;
+        // new_line_at ends up at that character, or at `limit` if there is none.
+        size_t limit = std::min(text_length, start + width);
+        size_t new_line_at = start;
+        while (new_line_at < limit && text[new_line_at] != U'\v') ++new_line_at;
+        if (new_line_at < limit) {
+            lines.push_back({paragraph, start, new_line_at + 1 - start, false});
+            start = new_line_at + 1;
             continue;
         }
-        if (n - start <= width) {
-            out.push_back({para, start, n - start, true});
+        if (text_length - start <= width) {
+            lines.push_back({paragraph, start, text_length - start, true});
             break;
         }
         // Last space at or before the edge; the line ends after it and any
         // spaces that follow (they hang past the edge, as in Word).
         size_t end = 0;
-        for (size_t k = start + width; ; --k) {
-            if (text[k] == U' ') { end = k + 1; break; }
-            if (k == start) break;
+        for (size_t candidate = start + width; ; --candidate) {
+            if (text[candidate] == U' ') { end = candidate + 1; break; }
+            if (candidate == start) break;
         }
         if (end == 0) end = start + width;  // a word longer than the line
-        while (end < n && text[end] == U' ') ++end;
-        if (end >= n) {
-            out.push_back({para, start, n - start, true});
+        while (end < text_length && text[end] == U' ') ++end;
+        if (end >= text_length) {
+            lines.push_back({paragraph, start, text_length - start, true});
             break;
         }
-        out.push_back({para, start, end - start, false});
+        lines.push_back({paragraph, start, end - start, false});
         start = end;
     }
-    return out;
+    return lines;
 }
 
 void Layout::build(const Document& doc, const PageSetup& page) {
     lines_.clear();
-    body_ = std::max(page.body_lines(), 1);
-    for (size_t p = 0; p < doc.size(); ++p) {
-        auto part = wrap(doc[p], p, static_cast<size_t>(std::max(page.columns, 1)));
-        lines_.insert(lines_.end(), part.begin(), part.end());
+    body_lines_ = std::max(page.body_lines(), 1);
+    for (size_t paragraph_index = 0; paragraph_index < doc.size(); ++paragraph_index) {
+        auto paragraph_lines = wrap(doc[paragraph_index], paragraph_index,
+                                    static_cast<size_t>(std::max(page.columns, 1)));
+        lines_.insert(lines_.end(), paragraph_lines.begin(), paragraph_lines.end());
     }
 }
 
-size_t Layout::line_of(Position p) const {
+size_t Layout::line_of(Position position) const {
     // A position on a wrap boundary belongs to the next line, except at the
     // end of a paragraph.
-    auto it = std::upper_bound(lines_.begin(), lines_.end(), p, [](Position pos, const Line& l) {
-        return pos.para < l.para || (pos.para == l.para && pos.offset < l.start);
+    // Find the first line that starts after the position; the one before holds it.
+    auto next_line = std::upper_bound(lines_.begin(), lines_.end(), position, [](Position wanted, const Line& candidate) {
+        return wanted.paragraph < candidate.paragraph ||
+               (wanted.paragraph == candidate.paragraph && wanted.offset < candidate.start);
     });
-    size_t i = static_cast<size_t>(it - lines_.begin());
-    return i == 0 ? 0 : i - 1;
+    size_t next_index = static_cast<size_t>(next_line - lines_.begin());
+    return next_index == 0 ? 0 : next_index - 1;
 }
 
-size_t Layout::column_of(Position p) const {
-    return p.offset - lines_[line_of(p)].start;
+size_t Layout::column_of(Position position) const {
+    return position.offset - lines_[line_of(position)].start;
 }
 
-Position Layout::at(size_t line, size_t column) const {
+Position Layout::position_at(size_t line, size_t column) const {
     line = std::min(line, lines_.size() - 1);
-    const Line& l = lines_[line];
+    const Line& target_line = lines_[line];
     // A wrapped line's end belongs to the next line: stop one short of it.
-    size_t limit = l.last || l.length == 0 ? l.length : l.length - 1;
-    return {l.para, l.start + std::min(column, limit)};
+    size_t last_column = target_line.last || target_line.length == 0 ? target_line.length : target_line.length - 1;
+    return {target_line.paragraph, target_line.start + std::min(column, last_column)};
 }
 
 size_t Layout::pages() const {

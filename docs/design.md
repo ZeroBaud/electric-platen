@@ -64,8 +64,8 @@ Modelled on Word for DOS 5.5:
 
 The document is a list of paragraphs. Every character and paragraph also
 carries its formatting exactly as Word for DOS stores it, so formatting read
-from a file survives editing and saving even before it can be shown or
-changed.
+from a file survives editing and saving. Character formatting can also be
+changed through Format Character.
 
 **Word for DOS (`.DOC`).** Word 1.0 to 5.5 share one layout with Microsoft
 Write: a header, the text, then 128-byte pages of character and paragraph
@@ -153,12 +153,35 @@ they are used only as a checklist, never as a source of codes.
 
 - The Format Character dialog lists the fonts of the selected printer.
 - The screen shows every font in the same terminal cells; the ribbon names
-  the font. Wrapping and page breaks use the font's real widths.
-- A font the printer doesn't have is replaced by the closest one, with a
-  note; print preview shows the result.
-- Open question: Word for DOS stores a printer-relative font number, not a
-  font name. The likely answer: each printer description numbers its fonts as
-  Word did, documents keep Word's numbers, and the screen shows the name.
+  the font and size. The editor still wraps in terminal cells; physical font
+  widths and printer pagination belong to the printing engine.
+- The planned print engine will substitute the closest available font with
+  a note, and print preview will show the result.
+- Font identity is Word's printer-relative font code (`ftc`, 0–63), kept in
+  the document unchanged. Each printer description assigns those codes to
+  its fonts; the screen resolves names through the selected description.
+  Selecting a printer never rewrites document formatting. Unknown numbers
+  are shown as `Unknown font N`; substitution is for the printing engine.
+- File > Printer Setup selects a fonts-only `.epf` description, default TTY.
+  See [the description format](../printers/README.md). TTY's single nominal
+  fixed-cell font is an editor convention, not a verified Word driver mapping.
+  Hardware font mappings and selection codes await cited evidence.
+- Shift+arrows and Shift+Home/End extend a selection (reverse video).
+  Format > Character edits the selection, or sets formatting for subsequent
+  typing. Unchanged dialog fields preserve mixed formatting. There are no
+  character-formatting shortcut keys.
+- Format Character provides bold, italic, underline, double underline,
+  strikethrough, small/all capitals, hidden, superscript/subscript, font and
+  half-point size. The preset baseline shifts are +3/-3 points (editor
+  choices, not claims about Word's defaults); custom imported shifts survive.
+  Bold/italic/underline use terminal attributes; italic falls back to underline
+  when unavailable. Double underline and strike use underline;
+  small capitals use uppercase and dim, raised/lowered text uses dim, and
+  hidden text remains visible but dim. These are fixed-cell approximations;
+  the exact properties are saved in Word files. Plain text saves text only.
+- Double width has no verified Word CHP mapping in the available sources or
+  samples; no new bit or printer code is invented for it. Named style-sheet
+  editing and physical rendering remain outside this milestone.
 
 ## Markdown
 
@@ -179,9 +202,11 @@ src/core/     no terminal code; tested on its own
   editor      cursor, movement, editing commands, open and save
   textio      plain text, file reading and safe saving
   worddoc     Word for DOS read and write
+  character   CHP field changes that preserve unrelated bits
+  printer     fonts-only description reader and font labels
 src/ui/       curses screen: menus, dialogs, document window
 tests/        tests (a small built-in runner; no test library needed)
-printers/     printer descriptions (to come)
+printers/     printer font descriptions (printing fields to come)
 ```
 
 ## Roadmap
@@ -191,11 +216,12 @@ Done:
 1. Editor core: typing, movement, word wrap, page breaks, plain text.
 2. Word 5.5-style screen: menus, dialogs, document window, status line.
 3. Word for DOS files, with formatting kept.
+4. Character formatting and fonts: selection, Format Character, terminal
+   attributes, live ribbon, printer font descriptions and Printer Setup.
+   Double-width mapping remains unverified (see Fonts).
 
 Next:
 
-4. Styles and fonts: selection; bold, italic, underline and the rest, shown
-   on screen; a Format Character dialog; fonts from the printer description.
 5. Printing engine: the description format, fallbacks, print preview, and
    the first descriptions.
 6. More printers, starting with Epson FX.
@@ -205,6 +231,16 @@ Next:
 10. Later: headers, footers and page numbers; paragraph formatting on screen
     (indents, centring); page setup and summary information in Word files;
     Windows and DOS builds.
+
+To do (not yet placed in the order above):
+
+- Keyboard shortcuts for character formatting: bold, italic, underline and
+  the rest. Which keys is still open (see Open questions).
+- Colour for formatting the screen can't show. Bold and underline stay as
+  they are now. Anything else gets a colour, so it stands out from normal
+  text: italic is coloured text, bold italic is bold text plus a colour,
+  double underline is underlined text plus a colour, and so on for the other
+  kinds and combinations.
 
 ## Open questions
 

@@ -25,13 +25,14 @@ enum Pair : short {
 };
 
 void init_theme();
-int attr(Pair p);   // the attribute to use for a pair
+int attribute(Pair pair);   // the attribute to use for a pair
 
 // Draw helpers. Text is UTF-8.
-void fill(int y, int x, int h, int w, Pair p);
-void box(int y, int x, int h, int w, Pair p, const std::string& title = "");
-void text(int y, int x, const std::string& utf8, int max_width = -1);
-int width_of(const std::string& utf8);
+// `row` and `column` are where the top left corner goes; both count from 0.
+void fill(int row, int column, int height, int width, Pair pair);
+void box(int row, int column, int height, int width, Pair pair, const std::string& title = "");
+void text(int row, int column, const std::string& utf8_text, int max_width = -1);
+int width_of(const std::string& utf8_text);
 
 // --- Menus -------------------------------------------------------------------
 
@@ -59,9 +60,12 @@ public:
     int menu_for_key(wchar_t letter) const;   // Alt+letter -> menu index, or -1
 
 private:
+    // Shows one menu until a command is chosen (returned) or it is left (0).
+    // menu_step is then how many menus to move along, or 0 to close the menu.
+    // `item` is the item highlighted; -1 picks the first.
     int pull_down(int menu, int& item, const std::function<void()>& redraw,
-                  const std::function<void(const std::string&)>& help, int& move);
-    int x_of(int menu) const;
+                  const std::function<void(const std::string&)>& help, int& menu_step);
+    int column_of(int menu) const;
     std::vector<Menu> menus_;
 };
 
@@ -72,6 +76,19 @@ using Redraw = std::function<void()>;
 // Buttons in a row; returns the chosen index, or -1 on Esc.
 int ask(const Redraw& redraw, const std::string& title, const std::vector<std::string>& lines,
         const std::vector<std::string>& buttons, int focus = 0);
+
+// One line of a choice dialog: a label and the option chosen for it.
+struct ChoiceRow {
+    std::string label;
+    std::vector<std::string> options;
+    int chosen = 0;            // index into options
+    bool changed = false;      // set once the user has changed this row
+    int exclusive_group = 0;   // not 0: choosing here resets the group's other rows
+};
+// A form that scrolls if it doesn't fit. Tab and Up/Down move between rows,
+// Left/Right/Space change a value, Enter accepts. Returns false on Cancel or
+// Esc; `rows` holds the choices.
+bool choice_dialog(const Redraw& redraw, const std::string& title, std::vector<ChoiceRow>& rows);
 
 // A choice of file format shown in the dialog (Save As). `suggest` picks an
 // option from the typed name until the user sets one by hand.

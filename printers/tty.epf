@@ -1,0 +1,6 @@
+# Electric Platen's generic terminal-cell convention, not a hardware claim.
+# Code 0 is this description's default; it is not a verified Word TTY mapping.
+# No printer control codes. Pitch/size are nominal editor metadata.
+ep-printer-fonts 1
+name "TTY"
+font 0 "Fixed 10 cpi" 10 24

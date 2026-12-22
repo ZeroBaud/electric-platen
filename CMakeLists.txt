@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 # The one place the version is set (the maintainer chooses it).
-project(electric_platen VERSION 0.0.2 LANGUAGES CXX)
+project(electric_platen VERSION 0.0.3 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -12,6 +12,8 @@ add_compile_options(-Wall -Wextra -Wpedantic)
 
 # The editing core: no terminal code, so it can be tested on its own.
 add_library(ep_core STATIC
+  src/core/character.cpp
+  src/core/printer.cpp
   src/core/utf8.cpp
   src/core/document.cpp
   src/core/layout.cpp
@@ -35,3 +37,5 @@ add_executable(ep_tests tests/tests.cpp)
 target_link_libraries(ep_tests PRIVATE ep_core)
 target_compile_definitions(ep_tests PRIVATE EP_SAMPLES="${CMAKE_SOURCE_DIR}/var/samples/word55")
 add_test(NAME core COMMAND ep_tests)
+
+file(COPY printers DESTINATION "${CMAKE_BINARY_DIR}")

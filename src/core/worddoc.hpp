@@ -32,7 +32,7 @@ bool is_word_file(std::string_view bytes);
 Document parse_word(std::string_view bytes, WordInfo& info);
 
 // `unencodable` counts characters not in the code page (written as '?').
-std::string format_word(const Document& doc, const WordInfo& info, size_t& unencodable);
+std::string format_word(const Document& document, const WordInfo& info, size_t& unencodable);
 
 // Word's control characters inside paragraphs (libwps DosWord.cpp).
 constexpr char32_t kTab = 9;
@@ -41,8 +41,9 @@ constexpr char32_t kPageBreak = 12;    // section or page break; ends a paragrap
 constexpr char32_t kColumnBreak = 14;
 constexpr char32_t kSoftHyphen = 31;
 
-// CHP byte 3 bit 6: the character is a field (1 page number, 2 date, 3 time,
-// 4 annotation and 5 footnote references, ...), not literal text.
-bool is_special(const Props& chp);
+// Whether a character is a field (1 page number, 2 date, 3 time, 4 annotation
+// and 5 footnote references, ...) and not literal text. The file marks them
+// with bit 6 of byte 3 of the character's formatting.
+bool is_field(const FormatBytes& char_format);
 
 }  // namespace ep

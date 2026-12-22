@@ -2,103 +2,163 @@
 
 #include <algorithm>
 
+#include "core/character.hpp"
+
 namespace ep {
 
-Document::Document() : paras_(1), fmt_(1), mark_(1, 0), papi_(1, 0) {}
+Document::Document() : paragraphs_(1), char_format_ids_(1), mark_format_ids_(1, 0), para_format_ids_(1, 0) {}
 
-Document::Document(std::vector<std::u32string> paras) : paras_(std::move(paras)) {
-    if (paras_.empty()) paras_.emplace_back();
-    for (const auto& p : paras_) fmt_.emplace_back(p.size(), 0);
-    mark_.assign(paras_.size(), 0);
-    papi_.assign(paras_.size(), 0);
+Document::Document(std::vector<std::u32string> paragraphs) : paragraphs_(std::move(paragraphs)) {
+    if (paragraphs_.empty()) paragraphs_.emplace_back();
+    for (const auto& paragraph : paragraphs_) char_format_ids_.emplace_back(paragraph.size(), 0);
+    mark_format_ids_.assign(paragraphs_.size(), 0);
+    para_format_ids_.assign(paragraphs_.size(), 0);
 }
 
-Document::Document(std::vector<ParagraphData> paras) {
-    if (paras.empty()) paras.emplace_back();
-    for (auto& p : paras) {
-        std::vector<uint32_t> f(p.text.size(), 0);
-        for (size_t i = 0; i < p.chars.size() && i < f.size(); ++i) f[i] = intern(chp_, p.chars[i]);
-        fmt_.push_back(std::move(f));
-        mark_.push_back(intern(chp_, p.mark));
-        papi_.push_back(intern(pap_, p.pap));
-        paras_.push_back(std::move(p.text));
+Document::Document(std::vector<ParagraphData> paragraphs) {
+    if (paragraphs.empty()) paragraphs.emplace_back();
+    for (auto& paragraph : paragraphs) {
+        std::vector<uint32_t> format_ids(paragraph.text.size(), 0);
+        const size_t formatted_count = std::min(paragraph.char_formats.size(), format_ids.size());
+        for (size_t char_index = 0; char_index < formatted_count; ++char_index)
+            format_ids[char_index] = find_or_add(char_formats_, paragraph.char_formats[char_index]);
+        char_format_ids_.push_back(std::move(format_ids));
+        mark_format_ids_.push_back(find_or_add(char_formats_, paragraph.mark_format));
+        para_format_ids_.push_back(find_or_add(para_formats_, paragraph.para_format));
+        paragraphs_.push_back(std::move(paragraph.text));
     }
 }
 
-uint32_t Document::intern(std::vector<Props>& table, const Props& p) {
-    auto it = std::find(table.begin(), table.end(), p);
-    if (it != table.end()) return static_cast<uint32_t>(it - table.begin());
-    table.push_back(p);
-    return static_cast<uint32_t>(table.size() - 1);
+uint32_t Document::find_or_add(std::vector<FormatBytes>& formats, const FormatBytes& format) {
+    auto found = std::find(formats.begin(), formats.end(), format);
+    if (found != formats.end()) return static_cast<uint32_t>(found - formats.begin());
+    formats.push_back(format);
+    return static_cast<uint32_t>(formats.size() - 1);
 }
 
-Position Document::clamp(Position p) const {
-    p.para = std::min(p.para, paras_.size() - 1);
-    p.offset = std::min(p.offset, paras_[p.para].size());
-    return p;
+Position Document::clamp(Position position) const {
+    position.paragraph = std::min(position.paragraph, paragraphs_.size() - 1);
+    position.offset = std::min(position.offset, paragraphs_[position.paragraph].size());
+    return position;
 }
 
-Position Document::insert(Position at, std::u32string_view text) {
-    at = clamp(at);
-    auto& f = fmt_[at.para];
-    uint32_t style = at.offset > 0 ? f[at.offset - 1] : !f.empty() ? f[0] : mark_[at.para];
-    paras_[at.para].insert(at.offset, text);
-    f.insert(f.begin() + static_cast<std::ptrdiff_t>(at.offset), text.size(), style);
-    return {at.para, at.offset + text.size()};
+Position Document::insert(Position position, std::u32string_view text) {
+    position = clamp(position);
+    // Take the formatting of the character before; at the start of a paragraph,
+    // of the character after; in an empty paragraph, of the paragraph mark.
+    auto& format_ids = char_format_ids_[position.paragraph];
+    const uint32_t neighbour_id = position.offset > 0    ? format_ids[position.offset - 1]
+                                : !format_ids.empty() ? format_ids[0]
+                                                      : mark_format_ids_[position.paragraph];
+    // Text next to a field, such as the date, is still ordinary text.
+    const uint32_t format_id = find_or_add(char_formats_, without_field_mark(char_formats_[neighbour_id]));
+    paragraphs_[position.paragraph].insert(position.offset, text);
+    format_ids.insert(format_ids.begin() + static_cast<std::ptrdiff_t>(position.offset), text.size(), format_id);
+    return {position.paragraph, position.offset + text.size()};
 }
 
-Position Document::split(Position at) {
+void Document::set_mark_format(Position position, const FormatBytes& format) {
+    mark_format_ids_[clamp(position).paragraph] = find_or_add(char_formats_, format);
+}
+
+Position Document::insert_formatted(Position position, std::u32string_view text, const FormatBytes& format) {
+    position = clamp(position);
+    const Position end = insert(position, text);
+    // insert() copied a neighbour's formatting: replace it with the one given.
+    const uint32_t format_id = find_or_add(char_formats_, format);
+    const auto paragraph_ids = char_format_ids_[position.paragraph].begin();
+    std::fill(paragraph_ids + static_cast<std::ptrdiff_t>(position.offset),
+              paragraph_ids + static_cast<std::ptrdiff_t>(end.offset), format_id);
+    return end;
+}
+
+void Document::format_range(Position first, Position last,
+                            const std::function<FormatBytes(const FormatBytes&)>& change) {
+    first = clamp(first);
+    last = clamp(last);
+    if (last < first) std::swap(first, last);
+    for (size_t paragraph = first.paragraph; paragraph <= last.paragraph; ++paragraph) {
+        // Only the first and last paragraphs can be partly in the range.
+        const size_t range_start = paragraph == first.paragraph ? first.offset : 0;
+        const size_t range_end = paragraph == last.paragraph ? last.offset : paragraphs_[paragraph].size();
+        for (size_t char_index = range_start; char_index < range_end; ++char_index) {
+            uint32_t& format_id = char_format_ids_[paragraph][char_index];
+            const FormatBytes changed = change(char_formats_[format_id]);
+            format_id = find_or_add(char_formats_, changed);
+        }
+        // The mark is in the range if the range goes on into the next paragraph.
+        if (paragraph < last.paragraph) {
+            const FormatBytes changed = change(char_formats_[mark_format_ids_[paragraph]]);
+            mark_format_ids_[paragraph] = find_or_add(char_formats_, changed);
+        }
+    }
+}
+
+Position Document::erase_range(Position first, Position last) {
+    first = clamp(first);
+    last = clamp(last);
+    if (last < first) std::swap(first, last);
+    // Backspace from the end, so paragraphs join by the same rules as typing.
+    while (last != first) last = erase_before(last);
+    return first;
+}
+
+Position Document::split(Position position) {
     // Both halves keep the paragraph's properties and mark, as in Word.
-    at = clamp(at);
-    const auto cut = static_cast<std::ptrdiff_t>(at.offset);
-    const auto next = static_cast<std::ptrdiff_t>(at.para) + 1;
-    std::u32string tail = paras_[at.para].substr(at.offset);
-    paras_[at.para].erase(at.offset);
-    std::vector<uint32_t> tail_fmt(fmt_[at.para].begin() + cut, fmt_[at.para].end());
-    fmt_[at.para].erase(fmt_[at.para].begin() + cut, fmt_[at.para].end());
-    paras_.insert(paras_.begin() + next, std::move(tail));
-    fmt_.insert(fmt_.begin() + next, std::move(tail_fmt));
-    mark_.insert(mark_.begin() + next, mark_[at.para]);
-    papi_.insert(papi_.begin() + next, papi_[at.para]);
-    return {at.para + 1, 0};
+    position = clamp(position);
+    const auto split_at = static_cast<std::ptrdiff_t>(position.offset);
+    const auto next_paragraph = static_cast<std::ptrdiff_t>(position.paragraph) + 1;
+    std::u32string tail = paragraphs_[position.paragraph].substr(position.offset);
+    paragraphs_[position.paragraph].erase(position.offset);
+    auto& format_ids = char_format_ids_[position.paragraph];
+    std::vector<uint32_t> tail_format_ids(format_ids.begin() + split_at, format_ids.end());
+    format_ids.erase(format_ids.begin() + split_at, format_ids.end());
+    paragraphs_.insert(paragraphs_.begin() + next_paragraph, std::move(tail));
+    char_format_ids_.insert(char_format_ids_.begin() + next_paragraph, std::move(tail_format_ids));
+    mark_format_ids_.insert(mark_format_ids_.begin() + next_paragraph, mark_format_ids_[position.paragraph]);
+    para_format_ids_.insert(para_format_ids_.begin() + next_paragraph, para_format_ids_[position.paragraph]);
+    return {position.paragraph + 1, 0};
 }
 
-void Document::join(size_t para) {
+void Document::join(size_t paragraph) {
     // Deleting a paragraph mark: the joined paragraph takes the formatting of
     // the mark that remains, the second one, as Word does.
-    const auto next = static_cast<std::ptrdiff_t>(para) + 1;
-    paras_[para] += paras_[para + 1];
-    fmt_[para].insert(fmt_[para].end(), fmt_[para + 1].begin(), fmt_[para + 1].end());
-    mark_[para] = mark_[para + 1];
-    papi_[para] = papi_[para + 1];
-    paras_.erase(paras_.begin() + next);
-    fmt_.erase(fmt_.begin() + next);
-    mark_.erase(mark_.begin() + next);
-    papi_.erase(papi_.begin() + next);
+    const auto next_paragraph = static_cast<std::ptrdiff_t>(paragraph) + 1;
+    paragraphs_[paragraph] += paragraphs_[paragraph + 1];
+    const auto& next_format_ids = char_format_ids_[paragraph + 1];
+    char_format_ids_[paragraph].insert(char_format_ids_[paragraph].end(), next_format_ids.begin(), next_format_ids.end());
+    mark_format_ids_[paragraph] = mark_format_ids_[paragraph + 1];
+    para_format_ids_[paragraph] = para_format_ids_[paragraph + 1];
+    paragraphs_.erase(paragraphs_.begin() + next_paragraph);
+    char_format_ids_.erase(char_format_ids_.begin() + next_paragraph);
+    mark_format_ids_.erase(mark_format_ids_.begin() + next_paragraph);
+    para_format_ids_.erase(para_format_ids_.begin() + next_paragraph);
 }
 
-Position Document::erase_before(Position at) {
-    at = clamp(at);
-    if (at.offset > 0) {
-        paras_[at.para].erase(at.offset - 1, 1);
-        fmt_[at.para].erase(fmt_[at.para].begin() + static_cast<std::ptrdiff_t>(at.offset) - 1);
-        return {at.para, at.offset - 1};
+Position Document::erase_before(Position position) {
+    position = clamp(position);
+    if (position.offset > 0) {
+        paragraphs_[position.paragraph].erase(position.offset - 1, 1);
+        auto& format_ids = char_format_ids_[position.paragraph];
+        format_ids.erase(format_ids.begin() + static_cast<std::ptrdiff_t>(position.offset) - 1);
+        return {position.paragraph, position.offset - 1};
     }
-    if (at.para == 0) return at;
-    size_t where = paras_[at.para - 1].size();
-    join(at.para - 1);
-    return {at.para - 1, where};
+    if (position.paragraph == 0) return position;
+    size_t join_offset = paragraphs_[position.paragraph - 1].size();
+    join(position.paragraph - 1);
+    return {position.paragraph - 1, join_offset};
 }
 
-Position Document::erase_at(Position at) {
-    at = clamp(at);
-    if (at.offset < paras_[at.para].size()) {
-        paras_[at.para].erase(at.offset, 1);
-        fmt_[at.para].erase(fmt_[at.para].begin() + static_cast<std::ptrdiff_t>(at.offset));
-    } else if (at.para + 1 < paras_.size()) {
-        join(at.para);
+Position Document::erase_at(Position position) {
+    position = clamp(position);
+    if (position.offset < paragraphs_[position.paragraph].size()) {
+        paragraphs_[position.paragraph].erase(position.offset, 1);
+        auto& format_ids = char_format_ids_[position.paragraph];
+        format_ids.erase(format_ids.begin() + static_cast<std::ptrdiff_t>(position.offset));
+    } else if (position.paragraph + 1 < paragraphs_.size()) {
+        join(position.paragraph);
     }
-    return at;
+    return position;
 }
 
 }  // namespace ep

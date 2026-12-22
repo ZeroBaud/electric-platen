@@ -1,8 +1,10 @@
 #pragma once
 // Editing commands on a document, with the cursor kept on the laid-out lines.
 // No terminal code here: the screen calls these.
+#include <optional>
 #include <string>
 
+#include "core/character.hpp"
 #include "core/document.hpp"
 #include "core/layout.hpp"
 #include "core/worddoc.hpp"
@@ -13,19 +15,33 @@ class Editor {
 public:
     Editor() { relayout(); }
 
-    const Document& document() const { return doc_; }
+    const Document& document() const { return document_; }
     const Layout& layout() const { return layout_; }
     const PageSetup& page() const { return page_; }
     Position cursor() const { return cursor_; }
     bool modified() const { return modified_; }
     const std::string& filename() const { return filename_; }
 
-    // Editing
-    void type(char32_t c);
+    // Editing. With a selection, each of these replaces or deletes it.
+    void type(char32_t character);
     void type(std::u32string_view text);
     void enter();
     void backspace();
-    void del();
+    void delete_char();            // the Delete key: the character at the cursor
+
+    // Selection: from where it was started to the cursor, in either direction.
+    // Call select() before each movement: true starts or extends a selection,
+    // false drops it.
+    void select(bool extend);
+    bool selected(Position position) const;
+    bool has_selection() const { return selection_start_ && *selection_start_ != cursor_; }
+
+    // Character formatting. current_format() is what text typed next gets
+    // and what the ribbon shows.
+    // format_character() changes the selection or, if there is none, the text
+    // typed next.
+    FormatBytes current_format() const;
+    void format_character(CharacterField field, int value);
 
     // Movement
     void left();
@@ -43,13 +59,13 @@ public:
     // text. Saving writes the format given; Save keeps the document's own
     // format, Save As lets the user choose (suggested by format_for). Both
     // return a note for the user, or "" if there is nothing to say.
-    enum class Format { Word, Text };
+    enum class FileFormat { Word, Text };
     void clear();
-    void set_filename(const std::string& path) { filename_ = path; format_ = format_for(path); }
+    void set_filename(const std::string& path) { filename_ = path; file_format_ = file_format_for(path); }
     std::string load(const std::string& path);                  // throws std::runtime_error
-    std::string save(const std::string& path, Format format);   // throws std::runtime_error
-    Format format() const { return format_; }
-    static Format format_for(const std::string& path);   // .DOC is Word; any other name plain text
+    std::string save(const std::string& path, FileFormat file_format);   // throws std::runtime_error
+    FileFormat file_format() const { return file_format_; }
+    static FileFormat file_format_for(const std::string& path);   // .DOC is Word; any other name plain text
 
     // Where the cursor is, for the status line (all 1-based).
     size_t page_number() const { return layout_.page_of(line()) ; }
@@ -62,15 +78,19 @@ private:
     void moved();                  // cursor moved by a non-vertical command
     void vertical(long delta);     // move by lines, keeping the column
 
-    Document doc_;
+    bool erase_selection();        // true if there was one
+
+    std::optional<Position> selection_start_;       // where Shift was first used, if selecting
+    std::optional<FormatBytes> pending_format_;     // for the text typed next; dropped on moving
+    Document document_;
     PageSetup page_;
     Layout layout_;
     Position cursor_;
     size_t goal_column_ = 0;       // column kept while moving up and down
     bool modified_ = false;
     std::string filename_;
-    Format format_ = Format::Word;
-    WordInfo word_;
+    FileFormat file_format_ = FileFormat::Word;
+    WordInfo word_info_;           // what to keep from the Word file that was opened
 };
 
 }  // namespace ep

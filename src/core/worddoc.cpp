@@ -11,232 +11,279 @@ namespace ep {
 
 namespace {
 
-constexpr size_t kPage = 128;
+// A Word file is made of 128-byte pages: a header page, the text, pages of
+// character formatting, then pages of paragraph formatting.
+constexpr size_t kPageSize = 128;
 
-// Header offsets (bytes). Write ch. 8.1 gives them in 16-bit words.
-constexpr size_t kIdent = 0, kDty = 2, kTool = 4, kFcMac = 14, kPnPara = 18, kPnFntb = 20, kPnSep = 22,
-                 kPnSetb = 24, kPnPgtb = 26, kPnSumd = 28;
-// Word-for-DOS-only fields (Old File Viewer, checked against the samples).
-constexpr size_t kStyleSheet = 0x1E, kStyleSheetEnd = 0x60, kWritePnMac = 0x60, kPrinter = 0x62,
-                 kPrinterEnd = 0x6A, kPnMac = 0x6A, kVersion = 0x74, kCodePage = 0x7E;
+// Where each field sits in the header, in bytes. The name the format documents
+// use is given beside it. (Write ch. 8.1 counts in 16-bit words, not bytes.)
+constexpr size_t kIdentField = 0;               // wIdent: marks the file as Word or Write
+constexpr size_t kFileTypeField = 2;            // dty
+constexpr size_t kToolField = 4;                // wTool
+constexpr size_t kTextEndField = 14;            // fcMac: position just past the text
+// Page numbers of what follows the text and character formatting.
+constexpr size_t kParaFormatPageField = 18;     // pnPara: paragraph formatting
+constexpr size_t kFootnotePageField = 20;       // pnFntb: footnote table
+constexpr size_t kSectionPageField = 22;        // pnSep: section properties
+constexpr size_t kSectionTablePageField = 24;   // pnSetb: section table
+constexpr size_t kPageTablePageField = 26;      // pnPgtb: page table
+constexpr size_t kSummaryPageField = 28;        // pnSumd: summary information
+// Fields only Word for DOS has (Old File Viewer, checked against the samples).
+constexpr size_t kStyleSheet = 0x1E;            // style sheet file name
+constexpr size_t kStyleSheetEnd = 0x60;
+constexpr size_t kWritePageCountField = 0x60;   // pnMac in a Write file; zero in Word's
+constexpr size_t kPrinterField = 0x62;          // printer driver name
+constexpr size_t kPrinterEnd = 0x6A;
+constexpr size_t kPageCountField = 0x6A;        // pnMac: number of pages in the file
+constexpr size_t kVersionField = 0x74;
+constexpr size_t kCodePageField = 0x7E;
 
 constexpr uint16_t kWordIdent = 0xBE31, kWordIdentOle = 0xBE32, kWordTool = 0xAB00;
 constexpr unsigned char kVersion55 = 7;   // what Word 5.5 writes in all its samples
 
-uint16_t u16(std::string_view b, size_t o) {
-    return static_cast<uint16_t>(static_cast<unsigned char>(b[o]) | static_cast<unsigned char>(b[o + 1]) << 8);
+// Numbers in the file are stored low byte first.
+uint16_t read_u16(std::string_view bytes, size_t offset) {
+    return static_cast<uint16_t>(static_cast<unsigned char>(bytes[offset]) |
+                                 static_cast<unsigned char>(bytes[offset + 1]) << 8);
 }
-uint32_t u32(std::string_view b, size_t o) { return u16(b, o) | static_cast<uint32_t>(u16(b, o + 2)) << 16; }
-void put16(std::string& b, size_t o, uint16_t v) {
-    b[o] = static_cast<char>(v & 0xFF);
-    b[o + 1] = static_cast<char>(v >> 8);
+uint32_t read_u32(std::string_view bytes, size_t offset) {
+    return read_u16(bytes, offset) | static_cast<uint32_t>(read_u16(bytes, offset + 2)) << 16;
 }
-void put32(std::string& b, size_t o, uint32_t v) {
-    put16(b, o, static_cast<uint16_t>(v & 0xFFFF));
-    put16(b, o + 2, static_cast<uint16_t>(v >> 16));
+void put16(std::string& bytes, size_t offset, uint16_t value) {
+    bytes[offset] = static_cast<char>(value & 0xFF);
+    bytes[offset + 1] = static_cast<char>(value >> 8);
+}
+void put32(std::string& bytes, size_t offset, uint32_t value) {
+    put16(bytes, offset, static_cast<uint16_t>(value & 0xFFFF));
+    put16(bytes, offset + 2, static_cast<uint16_t>(value >> 16));
 }
 
 [[noreturn]] void damaged(const std::string& why) { throw std::runtime_error("Damaged Word file: " + why); }
 
-// One formatting run: covers the bytes up to (not including) fc_lim.
+// A run: a stretch of text with the same formatting. It starts where the run
+// before it ends. Positions count bytes from the start of the file (the
+// format documents call a position "fc", and run_end "fcLim").
 struct Run {
-    uint32_t fc_lim;
-    Props props;
+    uint32_t run_end;     // the first position after the run
+    FormatBytes format;
 };
 
-// Reads the FOD pages in [first, last): each page is fcFirst, then FODs
-// (fcLim u32, bfprop u16) from byte 4, FPROPs (count byte then bytes) at
-// 4 + bfprop, and the FOD count in byte 127. bfprop 0xFFFF means default
-// (not in the Write chapter; used by Word's own files).
-std::vector<Run> read_fods(std::string_view b, size_t first, size_t last, uint32_t until) {
+// Reads the runs in the formatting pages from first_page up to, not including,
+// last_page, stopping once they reach stop_at. Each page ("FOD page") holds:
+//   bytes 0-3    position of the first text it covers
+//   from byte 4  the runs, 6 bytes each ("FOD"): run_end (4 bytes), then where
+//                its formatting is (2 bytes, "bfprop"), counted from byte 4;
+//                0xFFFF means default formatting (not in the Write chapter,
+//                but used by Word's own files)
+//   then         the formatting ("FPROP"): a length byte, then that many bytes
+//   byte 127     how many runs the page holds
+std::vector<Run> read_format_pages(std::string_view bytes, size_t first_page, size_t last_page, uint32_t stop_at) {
     std::vector<Run> runs;
-    for (size_t pn = first; pn < last && (pn + 1) * kPage <= b.size(); ++pn) {
-        std::string_view page = b.substr(pn * kPage, kPage);
-        size_t count = static_cast<unsigned char>(page[127]);
-        if (4 + count * 6 > 127) damaged("formatting page " + std::to_string(pn));
-        for (size_t i = 0; i < count; ++i) {
-            uint32_t fc_lim = u32(page, 4 + 6 * i);
-            uint16_t bfprop = u16(page, 8 + 6 * i);
-            Props props;
-            if (bfprop != 0xFFFF) {
-                size_t at = 4 + static_cast<size_t>(bfprop);
-                if (at >= 127) damaged("formatting entry on page " + std::to_string(pn));
-                size_t len = static_cast<unsigned char>(page[at]);
-                if (at + 1 + len > 127) damaged("formatting entry on page " + std::to_string(pn));
-                props.assign(page.substr(at + 1, len));
+    const size_t whole_pages = bytes.size() / kPageSize;
+    for (size_t page_number = first_page; page_number < std::min(last_page, whole_pages); ++page_number) {
+        std::string_view page = bytes.substr(page_number * kPageSize, kPageSize);
+        size_t run_count = static_cast<unsigned char>(page[127]);
+        if (4 + run_count * 6 > 127) damaged("formatting page " + std::to_string(page_number));
+        for (size_t run_index = 0; run_index < run_count; ++run_index) {
+            uint32_t run_end = read_u32(page, 4 + 6 * run_index);
+            uint16_t format_offset = read_u16(page, 8 + 6 * run_index);
+            FormatBytes format;
+            if (format_offset != 0xFFFF) {
+                size_t length_at = 4 + static_cast<size_t>(format_offset);
+                if (length_at >= 127) damaged("formatting entry on page " + std::to_string(page_number));
+                size_t length = static_cast<unsigned char>(page[length_at]);
+                if (length_at + 1 + length > 127) damaged("formatting entry on page " + std::to_string(page_number));
+                format.assign(page.substr(length_at + 1, length));
             }
-            if (!runs.empty() && fc_lim <= runs.back().fc_lim) damaged("formatting out of order");
-            runs.push_back({fc_lim, std::move(props)});
+            if (!runs.empty() && run_end <= runs.back().run_end) damaged("formatting out of order");
+            runs.push_back({run_end, std::move(format)});
         }
-        if (!runs.empty() && runs.back().fc_lim >= until) break;
+        if (!runs.empty() && runs.back().run_end >= stop_at) break;
     }
     return runs;
 }
 
-const Props& props_at(const std::vector<Run>& runs, uint32_t fc) {
-    static const Props none;
-    auto it = std::upper_bound(runs.begin(), runs.end(), fc, [](uint32_t f, const Run& r) { return f < r.fc_lim; });
-    return it == runs.end() ? none : it->props;
+// The formatting that covers a position in the file.
+const FormatBytes& format_at(const std::vector<Run>& runs, uint32_t file_position) {
+    static const FormatBytes default_format;
+    auto found = std::upper_bound(runs.begin(), runs.end(), file_position,
+                                  [](uint32_t wanted, const Run& run) { return wanted < run.run_end; });
+    return found == runs.end() ? default_format : found->format;
 }
 
-// Packs runs into FOD pages, sharing identical FPROPs within a page.
-void write_fods(std::string& out, const std::vector<Run>& runs, uint32_t fc_first) {
-    size_t i = 0;
+// Adds formatting pages holding `runs` to the end of `output`, in the layout
+// read_format_pages describes. Runs fill a page from the top and formatting
+// from the bottom, until they meet; identical formatting is stored once per
+// page.
+void write_format_pages(std::string& output, const std::vector<Run>& runs, uint32_t page_text_start) {
+    size_t run_index = 0;
     do {
-        std::string page(kPage, '\0');
-        put32(page, 0, fc_first);
-        std::vector<std::pair<Props, size_t>> placed;   // props and their bfprop
-        size_t count = 0, low = 4, high = 127;          // FODs grow up, FPROPs down
-        while (i < runs.size()) {
-            const Run& r = runs[i];
-            size_t bfprop = 0xFFFF;
-            size_t need = 6;
-            auto found = std::find_if(placed.begin(), placed.end(), [&](const auto& p) { return p.first == r.props; });
-            if (!r.props.empty() && found == placed.end()) need += 1 + r.props.size();
-            if (low + need > high) break;
-            if (!r.props.empty()) {
-                if (found != placed.end()) {
-                    bfprop = found->second;
+        std::string page(kPageSize, '\0');
+        put32(page, 0, page_text_start);
+        std::vector<std::pair<FormatBytes, size_t>> stored_formats;   // each with its offset
+        size_t run_count = 0;
+        size_t next_run_at = 4;       // moves down the page
+        size_t formats_start = 127;   // moves up the page
+        while (run_index < runs.size()) {
+            const Run& run = runs[run_index];
+            size_t format_offset = 0xFFFF;
+            size_t space_needed = 6;
+            auto found = std::find_if(stored_formats.begin(), stored_formats.end(),
+                                      [&](const auto& stored) { return stored.first == run.format; });
+            if (!run.format.empty() && found == stored_formats.end()) space_needed += 1 + run.format.size();
+            if (next_run_at + space_needed > formats_start) break;
+            if (!run.format.empty()) {
+                if (found != stored_formats.end()) {
+                    format_offset = found->second;
                 } else {
-                    high -= 1 + r.props.size();
-                    page[high] = static_cast<char>(r.props.size());
-                    page.replace(high + 1, r.props.size(), r.props);
-                    bfprop = high - 4;
-                    placed.emplace_back(r.props, bfprop);
+                    formats_start -= 1 + run.format.size();
+                    page[formats_start] = static_cast<char>(run.format.size());
+                    page.replace(formats_start + 1, run.format.size(), run.format);
+                    format_offset = formats_start - 4;
+                    stored_formats.emplace_back(run.format, format_offset);
                 }
             }
-            put32(page, low, r.fc_lim);
-            put16(page, low + 4, static_cast<uint16_t>(bfprop));
-            low += 6;
-            ++count;
-            fc_first = r.fc_lim;
-            ++i;
+            put32(page, next_run_at, run.run_end);
+            put16(page, next_run_at + 4, static_cast<uint16_t>(format_offset));
+            next_run_at += 6;
+            ++run_count;
+            page_text_start = run.run_end;
+            ++run_index;
         }
-        if (count == 0 && i < runs.size()) throw std::runtime_error("Formatting too large to save");
-        page[127] = static_cast<char>(count);
-        out += page;
-    } while (i < runs.size());
+        if (run_count == 0 && run_index < runs.size()) throw std::runtime_error("Formatting too large to save");
+        page[127] = static_cast<char>(run_count);
+        output += page;
+    } while (run_index < runs.size());
 }
 
 }  // namespace
 
-bool is_word_file(std::string_view b) {
-    if (b.size() < kPage) return false;
-    uint16_t ident = u16(b, kIdent);
-    return (ident == kWordIdent || ident == kWordIdentOle) && u16(b, kDty) == 0 && u16(b, kTool) == kWordTool;
+bool is_word_file(std::string_view bytes) {
+    if (bytes.size() < kPageSize) return false;
+    uint16_t ident = read_u16(bytes, kIdentField);
+    return (ident == kWordIdent || ident == kWordIdentOle) && read_u16(bytes, kFileTypeField) == 0 &&
+           read_u16(bytes, kToolField) == kWordTool;
 }
 
-bool is_special(const Props& chp) { return chp.size() > 3 && (static_cast<unsigned char>(chp[3]) & 0x40); }
+bool is_field(const FormatBytes& char_format) {
+    return char_format.size() > 3 && (static_cast<unsigned char>(char_format[3]) & 0x40);
+}
 
-Document parse_word(std::string_view b, WordInfo& info) {
-    if (!is_word_file(b)) damaged("not a Word document");
+Document parse_word(std::string_view bytes, WordInfo& info) {
+    if (!is_word_file(bytes)) damaged("not a Word document");
     // Write chapter 8.1: a non-zero word at byte 96 means Write, not Word.
-    if (u16(b, kWritePnMac) != 0) throw std::runtime_error("Microsoft Write files can't be opened yet");
+    if (read_u16(bytes, kWritePageCountField) != 0) throw std::runtime_error("Microsoft Write files can't be opened yet");
 
-    const uint32_t fc_mac = u32(b, kFcMac);
-    if (fc_mac < kPage || fc_mac > b.size()) damaged("text length");
-    const size_t pn_char = (fc_mac + kPage - 1) / kPage;   // Write ch. 8.1
-    const size_t pn_para = u16(b, kPnPara);
-    const size_t pn_fntb = u16(b, kPnFntb);
-    if (pn_para < pn_char || pn_para * kPage >= b.size()) damaged("paragraph table position");
+    const uint32_t text_end = read_u32(bytes, kTextEndField);
+    if (text_end < kPageSize || text_end > bytes.size()) damaged("text length");
+    const size_t char_format_page = (text_end + kPageSize - 1) / kPageSize;   // Write ch. 8.1
+    const size_t para_format_page = read_u16(bytes, kParaFormatPageField);
+    const size_t footnote_page = read_u16(bytes, kFootnotePageField);
+    if (para_format_page < char_format_page || para_format_page * kPageSize >= bytes.size())
+        damaged("paragraph table position");
 
-    info.header.assign(b.substr(0, kPage));
-    info.code_page = supported_code_page(u16(b, kCodePage));
+    info.header.assign(bytes.substr(0, kPageSize));
+    info.code_page = supported_code_page(read_u16(bytes, kCodePageField));
     // Anything after the paragraph pages (footnotes, page setup, summary...).
-    info.has_extras = std::max<size_t>(u16(b, kPnMac), b.size() / kPage) > pn_fntb;
+    info.has_extras = std::max<size_t>(read_u16(bytes, kPageCountField), bytes.size() / kPageSize) > footnote_page;
 
-    const auto chars = read_fods(b, pn_char, pn_para, fc_mac);
-    const auto paras = read_fods(b, pn_para, std::max(pn_fntb, pn_para + 1), fc_mac + 1);
+    const auto char_runs = read_format_pages(bytes, char_format_page, para_format_page, text_end);
+    const auto para_runs = read_format_pages(bytes, para_format_page, std::max(footnote_page, para_format_page + 1),
+                                             text_end + 1);
 
     // Paragraphs end after CR LF or after a page/section break (FF). The
-    // last paragraph's mark isn't stored: Word's own files give it a FOD
-    // ending at fcMac + 1, one past the text.
-    std::vector<ParagraphData> out;
-    ParagraphData cur;
-    auto finish = [&](uint32_t fc_mark, Props mark) {
-        cur.pap = props_at(paras, fc_mark);
-        cur.mark = std::move(mark);
-        out.push_back(std::move(cur));
-        cur = ParagraphData();
+    // last paragraph's mark isn't stored: in Word's own files its run ends at
+    // text_end + 1, one past the text.
+    std::vector<ParagraphData> paragraphs;
+    ParagraphData current;
+    auto finish_paragraph = [&](uint32_t mark_position, FormatBytes mark_format) {
+        current.para_format = format_at(para_runs, mark_position);
+        current.mark_format = std::move(mark_format);
+        paragraphs.push_back(std::move(current));
+        current = ParagraphData();
     };
-    for (uint32_t fc = kPage; fc < fc_mac; ++fc) {
-        unsigned char c = static_cast<unsigned char>(b[fc]);
-        if (c == 13 && fc + 1 < fc_mac && b[fc + 1] == '\n') {
-            finish(fc + 1, props_at(chars, fc));
-            ++fc;
+    for (uint32_t file_position = kPageSize; file_position < text_end; ++file_position) {
+        unsigned char byte = static_cast<unsigned char>(bytes[file_position]);
+        if (byte == 13 && file_position + 1 < text_end && bytes[file_position + 1] == '\n') {
+            finish_paragraph(file_position + 1, format_at(char_runs, file_position));
+            ++file_position;
             continue;
         }
-        cur.text.push_back(decode_byte(c, info.code_page));
-        cur.chars.push_back(props_at(chars, fc));
-        if (c == kPageBreak) finish(fc, Props());
+        current.text.push_back(decode_byte(byte, info.code_page));
+        current.char_formats.push_back(format_at(char_runs, file_position));
+        if (byte == kPageBreak) finish_paragraph(file_position, FormatBytes());
     }
-    finish(fc_mac, Props());
-    return Document(std::move(out));
+    finish_paragraph(text_end, FormatBytes());
+    return Document(std::move(paragraphs));
 }
 
-std::string format_word(const Document& doc, const WordInfo& info, size_t& unencodable) {
+std::string format_word(const Document& document, const WordInfo& info, size_t& unencodable) {
     unencodable = 0;
-    const int cp = info.header.size() == kPage ? info.code_page : 437;
+    const int code_page = info.header.size() == kPageSize ? info.code_page : 437;
 
     // Text and the runs of character and paragraph formatting.
     std::string text;
-    std::vector<Run> chars, paras;
-    auto add_char = [&](unsigned char byte, const Props& p) {
+    std::vector<Run> char_runs, para_runs;
+    auto add_char = [&](unsigned char byte, const FormatBytes& format) {
         text.push_back(static_cast<char>(byte));
-        uint32_t fc_lim = static_cast<uint32_t>(kPage + text.size());
-        if (!chars.empty() && chars.back().props == p) chars.back().fc_lim = fc_lim;
-        else chars.push_back({fc_lim, p});
+        uint32_t run_end = static_cast<uint32_t>(kPageSize + text.size());
+        if (!char_runs.empty() && char_runs.back().format == format) char_runs.back().run_end = run_end;
+        else char_runs.push_back({run_end, format});
     };
-    for (size_t p = 0; p < doc.size(); ++p) {
-        const auto& t = doc[p];
-        const bool last = p + 1 == doc.size();
-        for (size_t i = 0; i < t.size(); ++i) {
-            auto byte = encode_char(t[i], cp);
-            if (!byte) ++unencodable;
-            add_char(byte.value_or('?'), doc.char_props(p, i));
+    for (size_t paragraph_index = 0; paragraph_index < document.size(); ++paragraph_index) {
+        const auto& paragraph_text = document[paragraph_index];
+        const bool is_last = paragraph_index + 1 == document.size();
+        for (size_t char_index = 0; char_index < paragraph_text.size(); ++char_index) {
+            auto encoded = encode_char(paragraph_text[char_index], code_page);
+            if (!encoded) ++unencodable;
+            add_char(encoded.value_or('?'), document.char_format(paragraph_index, char_index));
             // A page break always ends a paragraph in Word, even one typed mid-paragraph.
-            if (t[i] == kPageBreak)
-                paras.push_back({static_cast<uint32_t>(kPage + text.size()), doc.para_props(p)});
+            if (paragraph_text[char_index] == kPageBreak)
+                para_runs.push_back({static_cast<uint32_t>(kPageSize + text.size()), document.para_format(paragraph_index)});
         }
-        if (last) break;
-        if (!t.empty() && t.back() == kPageBreak) continue;   // the break is the mark
-        add_char('\r', doc.mark_props(p));
-        add_char('\n', doc.mark_props(p));
-        paras.push_back({static_cast<uint32_t>(kPage + text.size()), doc.para_props(p)});
+        if (is_last) break;
+        if (!paragraph_text.empty() && paragraph_text.back() == kPageBreak) continue;   // the break is the mark
+        add_char('\r', document.mark_format(paragraph_index));
+        add_char('\n', document.mark_format(paragraph_index));
+        para_runs.push_back({static_cast<uint32_t>(kPageSize + text.size()), document.para_format(paragraph_index)});
     }
-    const uint32_t fc_mac = static_cast<uint32_t>(kPage + text.size());
-    paras.push_back({fc_mac + 1, doc.para_props(doc.size() - 1)});
+    const uint32_t text_end = static_cast<uint32_t>(kPageSize + text.size());
+    para_runs.push_back({text_end + 1, document.para_format(document.size() - 1)});
 
     // Header: the original's identity fields (style sheet, printer, version,
     // code page) are kept; page pointers are written fresh. Fields whose
     // meaning is unknown are left zero rather than copied stale.
-    std::string out(kPage, '\0');
-    put16(out, kIdent, kWordIdent);
-    put16(out, kTool, kWordTool);
-    out[kVersion] = static_cast<char>(kVersion55);
-    put16(out, kCodePage, static_cast<uint16_t>(cp));
-    if (info.header.size() == kPage) {
-        out.replace(kStyleSheet, kStyleSheetEnd - kStyleSheet, info.header.substr(kStyleSheet, kStyleSheetEnd - kStyleSheet));
-        out.replace(kPrinter, kPrinterEnd - kPrinter, info.header.substr(kPrinter, kPrinterEnd - kPrinter));
-        out[kVersion] = info.header[kVersion];
-        put16(out, kCodePage, u16(info.header, kCodePage));
+    std::string output(kPageSize, '\0');
+    put16(output, kIdentField, kWordIdent);
+    put16(output, kToolField, kWordTool);
+    output[kVersionField] = static_cast<char>(kVersion55);
+    put16(output, kCodePageField, static_cast<uint16_t>(code_page));
+    if (info.header.size() == kPageSize) {
+        output.replace(kStyleSheet, kStyleSheetEnd - kStyleSheet,
+                       info.header.substr(kStyleSheet, kStyleSheetEnd - kStyleSheet));
+        output.replace(kPrinterField, kPrinterEnd - kPrinterField,
+                       info.header.substr(kPrinterField, kPrinterEnd - kPrinterField));
+        output[kVersionField] = info.header[kVersionField];
+        put16(output, kCodePageField, read_u16(info.header, kCodePageField));
     }
-    put32(out, kFcMac, fc_mac);
+    put32(output, kTextEndField, text_end);
 
-    out += text;
-    out.resize((out.size() + kPage - 1) / kPage * kPage, '\0');
-    write_fods(out, chars, kPage);
-    const size_t pn_para = out.size() / kPage;
-    write_fods(out, paras, kPage);
-    const size_t pn_end = out.size() / kPage;
-    if (pn_end > 0xFFFF) throw std::runtime_error("Document too large to save");
+    output += text;
+    output.resize((output.size() + kPageSize - 1) / kPageSize * kPageSize, '\0');
+    write_format_pages(output, char_runs, kPageSize);
+    const size_t para_format_page = output.size() / kPageSize;
+    write_format_pages(output, para_runs, kPageSize);
+    const size_t end_page = output.size() / kPageSize;
+    if (end_page > 0xFFFF) throw std::runtime_error("Document too large to save");
 
     // No footnotes, bookmarks, sections, page table or summary: every pointer
     // to them names the end of the file, which the Write chapter defines as
     // "none".
-    put16(out, kPnPara, static_cast<uint16_t>(pn_para));
-    for (size_t o : {kPnFntb, kPnSep, kPnSetb, kPnPgtb, kPnSumd, kPnMac}) put16(out, o, static_cast<uint16_t>(pn_end));
-    return out;
+    put16(output, kParaFormatPageField, static_cast<uint16_t>(para_format_page));
+    for (size_t field : {kFootnotePageField, kSectionPageField, kSectionTablePageField, kPageTablePageField,
+                         kSummaryPageField, kPageCountField})
+        put16(output, field, static_cast<uint16_t>(end_page));
+    return output;
 }
 
 }  // namespace ep

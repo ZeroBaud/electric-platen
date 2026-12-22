@@ -10,12 +10,12 @@
 namespace ep {
 
 Document parse_text(std::string_view bytes);
-std::string format_text(const Document& doc);
+std::string format_text(const Document& document);
 
 std::string read_file(const std::string& path);                          // throws std::runtime_error
 void write_file(const std::string& path, std::string_view bytes);         // throws; never leaves half a file
 
 Document read_text_file(const std::string& path);                  // throws std::runtime_error
-void write_text_file(const std::string& path, const Document& doc);  // throws std::runtime_error
+void write_text_file(const std::string& path, const Document& document);  // throws std::runtime_error
 
 }  // namespace ep
