@@ -33,6 +33,8 @@ private:
     PrinterDescription printer_;     // the printer whose fonts are offered
     std::string printer_folder_;     // where the .epf files are
 
+    std::string starting_folder_; // fallback captured before any file dialog
+    std::string last_folder_;     // shared by Open and Save As for this session
     Editor editor_;
     ui::MenuBar menu_bar_;
     size_t first_row_ = 0;     // first window row shown (rows include page-break lines)

@@ -17,8 +17,8 @@ For building and using it, see the [README](../README.md).
   new ones open in Word for DOS.
 - The same program runs on Linux, Windows and MS-DOS.
 
-Not aims: later Word formats (Word for Windows `.doc`, `.docx`), pictures,
-a mouse-driven graphical interface.
+Not aims: later Word formats (Word for Windows `.doc`, `.docx`), a
+mouse-driven graphical interface.
 
 ## Platforms
 
@@ -30,10 +30,10 @@ a mouse-driven graphical interface.
   can show it.
 - Printing will go to the printer port on DOS, the print spooler on Windows
   and CUPS on Linux.
-- Which DOS PCs is still open (see Open questions). A 386 or newer, built
-  with DJGPP (GCC for 32-bit DOS), keeps the current code; 8088 and 286 PCs
-  would need a 16-bit compiler and a much bigger rewrite. Either way, it must
-  be confirmed that the DOS compiler's library has everything the code uses
+- MS-DOS means a 386 or newer, built with DJGPP (GCC for 32-bit DOS), which
+  keeps the current code. 8088 and 286 PCs are not supported: they would need
+  a 16-bit compiler and a much bigger rewrite. It must still be confirmed
+  that the DOS compiler's library has everything the code uses
   (`std::filesystem` in particular).
 
 ## Screen
@@ -57,7 +57,13 @@ Modelled on Word for DOS 5.5:
   keyboard over SSH). Commands not built yet are shown greyed out, so the
   menus already have their final shape.
 - Dialog boxes for Open (with a file list), Save As, Exit and About.
-- Page breaks are drawn as a rule with the page number.
+- Automatic page boundaries are cyan solid rules labelled "page N" near the
+  right end. User page breaks are yellow solid rules labelled "page break".
+  Section breaks are green double rules, centred around "Section 2: 4 columns"
+  (or "1 column"); a final break with nothing following says "End of section N".
+  Each explicit break occupies its own line, even inside a paragraph, and
+  reverses when selected. Section labels stay visible on narrow screens and
+  when scrolled sideways. The rule characters exist in DOS code page 437.
 - Only the style is copied: no Microsoft names, text or artwork.
 
 ## Documents and files
@@ -73,7 +79,9 @@ formatting. The sources, and every place where they disagree with real Word
 5.5 files, are in [reference/word-doc-format](reference/word-doc-format/README.md).
 Currently kept: text, character formatting, paragraph formatting, the header's
 style-sheet name, printer name and code page. Not kept yet: page setup,
-summary information, footnotes and bookmarks. They contain text positions
+summary information, footnotes and bookmarks. Section breaks and column counts
+are read for display; saving writes those breaks as character 12 (page breaks),
+without section properties or a section table. Those tables contain text positions
 that must be rebuilt after editing; the user is warned when a file has them.
 
 **Plain text.** Read as UTF-8, or as DOS code page 437 when not valid UTF-8.
@@ -83,11 +91,27 @@ Written as UTF-8.
 document's format. Save As suggests Word for names ending `.DOC` and plain
 text otherwise, and the user can change it.
 
+User page breaks start the following text on line 1 of the next numbered page.
+The break rule belongs to the page it ends and does not consume a body line.
+Section breaks currently do the same; same-page sections await page formatting.
+Insert > Page Break replaces selected text and ends the paragraph, keeping the
+typing format. Backspace and Delete remove it as one character. ncurses does not
+provide a distinct Ctrl+Enter key here, so no shortcut is assigned.
+Word files keep inserted breaks. Plain text writes character 12, but opening
+plain text still drops it.
+
+Open remembers the last folder browsed in Open or Save As, including cancelled
+dialogs, for the current run only. A startup file or a typed file path also sets
+that folder. Save As uses the document's folder when named, or the remembered
+folder when unnamed. An unavailable remembered folder falls back to the startup
+folder.
+
 **Testing.** The tests use the 13 sample documents from Microsoft's free Word
 5.5 download, which are not included in this repository
 ([how to get them](../tests/samples/word55/README.md)). Saving an unchanged
 sample reproduces Word's text byte for byte and reads back with identical
-formatting. Whether Word itself opens Electric Platen's files has not been
+character and paragraph formatting; section identity and properties are not saved.
+Whether Word itself opens Electric Platen's files has not been
 tested.
 
 ## Printing
@@ -168,16 +192,23 @@ they are used only as a checklist, never as a source of codes.
   Hardware font mappings and selection codes await cited evidence.
 - Shift+arrows and Shift+Home/End extend a selection (reverse video).
   Format > Character edits the selection, or sets formatting for subsequent
-  typing. Unchanged dialog fields preserve mixed formatting. There are no
-  character-formatting shortcut keys.
+  typing. Unchanged dialog fields preserve mixed formatting. Ctrl+B toggles
+  bold, Ctrl+T italic, Ctrl+U underline, Ctrl+D double underline and Ctrl+K
+  strikethrough. Ctrl+I remains Tab. A shortcut turns its attribute off when
+  the whole selection has it, otherwise on for all, keeping the selection.
+  Without a selection it toggles the format for subsequent typing.
 - Format Character provides bold, italic, underline, double underline,
   strikethrough, small/all capitals, hidden, superscript/subscript, font and
   half-point size. The preset baseline shifts are +3/-3 points (editor
   choices, not claims about Word's defaults); custom imported shifts survive.
-  Bold/italic/underline use terminal attributes; italic falls back to underline
-  when unavailable. Double underline and strike use underline;
-  small capitals use uppercase and dim, raised/lowered text uses dim, and
-  hidden text remains visible but dim. These are fixed-cell approximations;
+  Bold and underline keep their terminal attributes. On blue, italic is
+  yellow (also italic where supported), double underline is underlined green,
+  strike is red, small capitals and raised/lowered text are cyan, and hidden
+  text is black. Two or more of these groups use magenta. Small capitals
+  still show as capitals; all capitals alone needs no colour. Selection stays
+  reverse video. Without colour, italic falls back to underline when needed,
+  strike uses underline, and small capitals, raised/lowered and hidden text
+  use dim. These are fixed-cell approximations;
   the exact properties are saved in Word files. Plain text saves text only.
 - Double width has no verified Word CHP mapping in the available sources or
   samples; no new bit or printer code is invented for it. Named style-sheet
@@ -218,6 +249,7 @@ Done:
 3. Word for DOS files, with formatting kept.
 4. Character formatting and fonts: selection, Format Character, terminal
    attributes, live ribbon, printer font descriptions and Printer Setup.
+   Formatting colours and five character shortcut keys are also built.
    Double-width mapping remains unverified (see Fonts).
 
 Next:
@@ -234,19 +266,29 @@ Next:
 
 To do (not yet placed in the order above):
 
-- Keyboard shortcuts for character formatting: bold, italic, underline and
-  the rest. Which keys is still open (see Open questions).
-- Colour for formatting the screen can't show. Bold and underline stay as
-  they are now. Anything else gets a colour, so it stands out from normal
-  text: italic is coloured text, bold italic is bold text plus a colour,
-  double underline is underlined text plus a colour, and so on for the other
-  kinds and combinations.
+- A settings dialog where the colour scheme and the keyboard shortcuts can be
+  changed.
+- Ctrl+I for italic where the system can tell it from Tab (Windows and DOS).
+  In a terminal the two are the same key, so Ctrl+T stays.
+- Pictures. Word 5.5 keeps only a link in the text (`.G.`, then the file
+  name, width, height and kind). Aim for something better than Word's plain
+  link line; how it should look and work is still to be decided.
+- Page formatting: margins, headers and footers, starting from a standard
+  page that is then adjusted to what the printer can do.
+- Section options (Format > Section): page numbers continue or start at a
+  chosen number; the section starts on the same page or a new one; number of
+  columns; its own margins, header and footer, or those of the section before.
+  Includes laying out columns and keeping sections when saving Word files.
+- Electric Platen's own file format, for what Word 5.5 files can't hold. `.EPD`
+  extends the Word 5.5 format: the same layout, with the additions (pictures,
+  characters Word lacks) in an extra block that has its own version number.
+  `.EPZ` is the same file, compressed. Saving as Word 5.5 first lists what
+  would be lost. Word 5.5 stays the default format for now; `.EPD` is meant to
+  take over later. To test: whether Word 5.5 opens an `.EPD` and ignores the
+  extra block.
 
 ## Open questions
 
-- Which DOS PCs to support: 386 and newer only, or 8088 and 286 PCs too.
-- Shortcut keys for character formatting, given that some keys don't reach
-  programs over SSH or on phone keyboards.
 - Which Word 5.5 features beyond the basics are worth having: style sheets,
   the ruler, multiple windows, glossary, footnotes.
 - The default for a new document: a 10-pitch font with 1-inch margins,

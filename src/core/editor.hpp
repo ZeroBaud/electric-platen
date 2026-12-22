@@ -26,6 +26,8 @@ public:
     void type(char32_t character);
     void type(std::u32string_view text);
     void enter();
+    // Insert a formatted page break and move to the following paragraph.
+    void page_break();
     void backspace();
     void delete_char();            // the Delete key: the character at the cursor
 
@@ -42,6 +44,9 @@ public:
     // typed next.
     FormatBytes current_format() const;
     void format_character(CharacterField field, int value);
+    // Turns an on/off attribute off if the whole selection has it, otherwise on
+    // for all of it. With no selection, flips it for the text typed next.
+    void toggle_character(CharacterField field);
 
     // Movement
     void left();

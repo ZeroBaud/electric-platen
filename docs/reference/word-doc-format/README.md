@@ -29,7 +29,7 @@ Checked 2026-12-21 against all 8 Word binary samples.
 | Last paragraph FOD | Write ch. 8.3: last FOD's fcLim equals fcMac | All 8 end it at **fcMac + 1**: the final paragraph mark isn't stored | Reads both; writes fcMac + 1 like Word |
 | Default formatting | Write chapter doesn't mention it | FODs with bfprop **0xFFFF** mean default | Reads and writes 0xFFFF |
 | Paragraph ends | Write: CR LF only | CR LF, **or a form feed (12)** that ends a section or page; libwps agrees | Both |
-| Byte 22 | Write: pnSep. OFV: pnBkmk (bookmarks) | In NEWS and WINNERS the page there holds page-setup records (11 x 8.5 in), and the section table points to it, as in Write | Not read yet; recorded |
+| Byte 22 | Write: pnSep. OFV: pnBkmk (bookmarks) | In NEWS and WINNERS the page there holds page-setup records (11 x 8.5 in), and the section table points to it, as in Write | Reads section properties for break labels; not kept on saving |
 | Bytes 0x76-0x7D | Not described | Look like more page numbers (e.g. 14, 14, 0, 15 in LETTER) | Written as zero, not copied stale |
 | Bytes 0x6C-0x73 | Not described | Same in every sample (`c0 00 d2 3a d0 02 00 00`, NEWS `40 00 ...`) | Written as zero |
 | Summary block | OFV: title, author, keywords, dates | Also holds the text length (937 in LETTER = fcMac - 128) | Not kept yet |
@@ -94,3 +94,46 @@ Style-sheet resolution remains unimplemented. Baseline, strikethrough and
 double underline use the cited OFV field definitions, with no sample or
 paper validation. Double-width character encoding is not established by these
 sources and is left unimplemented.
+
+## Section breaks and column counts
+
+Checked against NEWS, OCTOBER and WINNERS from the Word 5.5 sample manifest.
+Write ch. 8.3.3, printed pp. 113–114, describes the section table (SETB):
+two 16-bit words, `csed` (entry count) and `csedMax` (undefined capacity),
+then ten-byte section descriptors (SEDs). SED bytes 0–3 are `cp`, the position
+immediately after the section, relative to the text starting at file byte 128.
+Bytes 4–5 (`fn`) are unused here; bytes 6–9 (`fcSep`) point to a section
+property record (SEP), measured from the start of the file. SEP byte 0 is
+`cch`, the number of property bytes after it. The closing dummy SED has
+`fcSep = FFFFFFFF` and is included in `csed`.
+
+NEWS has five SEDs: four sections ending at text positions 46, 1401, 1461
+and 3199, followed by a dummy at 3200. Each real position follows a form
+feed (character 12); the last form feed is the last stored text byte.
+OCTOBER and WINNERS each have one real section ending at the final form
+feed (positions 4915 and 246), then a dummy at 4916 and 247 respectively.
+Thus a form feed matching a real SED is a section break; other form feeds
+remain user page breaks. An empty final paragraph is the implicit mark,
+not text after the last section break.
+
+[Old File Viewer](https://old-file-viewer.bobpritchett.com/docs/microsoft-word-dos-format#section-properties-sep)
+identifies SEP **byte 18** as the column count, beyond Write's first 16
+property bytes. This offset includes the length byte at 0. NEWS confirms
+values **1, 4, 1 and 2** in its four records, each with `cch = 30`.
+OCTOBER has `cch = 34` and one column; WINNERS has `cch = 16`, omitting
+the column field and using the single-column default. Internally the raw
+properties omit the length byte, so the column count is at index 17.
+A section's properties belong to its ending break; a label describing the
+following section therefore reads the next ending break's properties.
+
+Electric Platen **reads** the section table, distinguishes section breaks
+from user page breaks, and reads column counts for labels. It does not yet
+lay out newspaper columns or page dimensions. Damaged section counts,
+positions, lengths or pointers discard section metadata, leaving text,
+character formatting and paragraph formatting available.
+
+Section identity, section properties and the section table are **not kept
+on saving**. Both text and Word saving write section markers as character
+12, without counting them as unencodable characters. Word saving therefore
+reopens them as page breaks. No section table is written or copied with
+stale positions.

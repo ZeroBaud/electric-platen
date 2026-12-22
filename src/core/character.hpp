@@ -16,6 +16,12 @@ enum class CharacterField {
     Size,       // in half points: 24 is 12 point
 };
 
+// The text colour that marks formatting a terminal can't draw, such as italic.
+// Normal means the formatting already shows (bold, underline, all capitals).
+// Magenta means two or more kinds that each need a colour.
+enum class CharacterColour { Normal, Yellow, Green, Red, Cyan, Black, Magenta };
+CharacterColour character_colour(const FormatBytes& format);
+
 // One formatting byte. Word leaves out trailing bytes that hold the default,
 // so a byte past the end reads as its default value.
 unsigned format_byte(const FormatBytes& format, size_t byte_index);

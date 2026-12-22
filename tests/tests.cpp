@@ -306,6 +306,297 @@ bool same(const Document& first, const Document& second) {
 
 }  // namespace
 
+namespace {
+
+// Write a small little-endian field in a generated Word fixture.
+void section_test_field(std::string& bytes, size_t offset, uint32_t value, size_t width = 2) {
+    for (size_t byte = 0; byte < width; ++byte)
+        bytes[offset + byte] = static_cast<char>((value >> (8 * byte)) & 0xFF);
+}
+
+// Add four section records to our own writer's output, with NEWS's column
+// sequence but no Microsoft text or formatting. Each section ends in a FF.
+std::string section_test_file() {
+    WordInfo info;
+    size_t lost_count = 0;
+    std::vector<ParagraphData> paragraphs(5);
+    const std::u32string text = U"abcd";
+    for (size_t paragraph = 0; paragraph < 4; ++paragraph) {
+        paragraphs[paragraph].text = std::u32string(1, text[paragraph]) + U"\f";
+        // Non-default CHP and PAP make metadata-damage tests detect accidental
+        // loss of text formatting as well as accidental loss of text.
+        paragraphs[paragraph].char_formats.assign(2, character_change({}, CharacterField::Bold, 1));
+        paragraphs[paragraph].para_format = FormatBytes(1, static_cast<char>(paragraph + 1));
+    }
+    std::string bytes = format_word(Document(std::move(paragraphs)), info, lost_count);
+    const size_t format_start = bytes.size();
+    // SEP and SETB each occupy one 128-byte file page.
+    const size_t table_start = format_start + 128;
+    bytes.resize(table_start + 128, '\0');
+    section_test_field(bytes, 22, format_start / 128);  // pnSep: section properties
+    section_test_field(bytes, 24, table_start / 128);   // pnSetb: section table
+    section_test_field(bytes, 26, bytes.size() / 128);  // pnPgtb: no page table
+    section_test_field(bytes, 28, bytes.size() / 128);  // pnSumd: no summary
+    section_test_field(bytes, 0x6A, bytes.size() / 128); // pnMac: file pages
+    section_test_field(bytes, table_start, 5);         // csed: four sections and a dummy
+    section_test_field(bytes, table_start + 2, 5);     // csedMax: same in the samples
+    const int columns[] = {1, 4, 1, 2};
+    for (size_t section = 0; section < 4; ++section) {
+        // SEP byte 0 is cch, excluding itself; byte 18 is the column count.
+        // Eighteen property bytes plus their length byte occupy 19 bytes.
+        const size_t format_at = format_start + section * 19;
+        bytes[format_at] = 18;
+        bytes[format_at + 18] = static_cast<char>(columns[section]);
+        // SETB's four-byte header precedes ten-byte SEDs. cp is text-relative;
+        // fcSep at SED byte 6 is an absolute file offset.
+        const size_t entry_at = table_start + 4 + section * 10;
+        section_test_field(bytes, entry_at, (section + 1) * 2, 4);
+        section_test_field(bytes, entry_at + 6, format_at, 4);
+    }
+    // The dummy SED follows the implicit final paragraph mark (cp = text length + 1).
+    const size_t closing_entry = table_start + 4 + 4 * 10; // SETB header plus four real SEDs
+    section_test_field(bytes, closing_entry, 9, 4);
+    section_test_field(bytes, closing_entry + 6, 0xFFFFFFFF, 4); // fcSep sentinel
+    return bytes;
+}
+
+// Return section-break positions in document order, for numbering and sample checks.
+std::vector<Position> section_positions(const Document& document) {
+    std::vector<Position> positions;
+    for (size_t paragraph = 0; paragraph < document.size(); ++paragraph)
+        for (size_t offset = 0; offset < document[paragraph].size(); ++offset)
+            if (is_section_break(document[paragraph][offset])) positions.push_back({paragraph, offset});
+    return positions;
+}
+
+}  // namespace
+
+// Both kinds of explicit break occupy their own line at every paragraph position.
+TEST(wrap_isolates_page_and_section_breaks) {
+    for (char32_t character : {kPageBreak, kFirstSectionBreak}) {
+        const std::u32string rule(1, character);
+        for (size_t width : {size_t(1), size_t(3), size_t(65)}) {
+            CHECK(texts(rule + U"abc", width).front() == rule);
+            CHECK(texts(U"abc" + rule, width).back() == rule);
+            const auto middle = wrap(U"abc" + rule + U"def", 7, width);
+            size_t rule_count = 0;
+            for (const Line& line : middle) {
+                CHECK(line.paragraph == 7);
+                if (line.start == 3) {
+                    ++rule_count;
+                    CHECK(line.length == 1 && !line.last);
+                }
+            }
+            CHECK(rule_count == 1);
+            const auto ending = wrap(U"abc" + rule, 0, width);
+            CHECK(ending.back().start == 3 && ending.back().length == 1 && ending.back().last);
+            CHECK(texts(rule + rule, width) == (std::vector<std::u32string>{rule, rule}));
+        }
+    }
+}
+
+// End may reach the following rule, while vertical motion must still visit each line.
+TEST(movement_and_deletion_around_breaks) {
+    for (char32_t character : {kPageBreak, kFirstSectionBreak}) {
+        Editor editor;
+        editor.type(U"abc" + std::u32string(1, character) + U"def");
+        editor.doc_start();
+        editor.line_end();
+        CHECK(editor.cursor() == (Position{0, 3}));
+        editor.line_start();
+        CHECK(editor.cursor() == (Position{0, 3}));
+        editor.up();
+        CHECK(editor.cursor() == (Position{0, 0}));
+        editor.down();
+        CHECK(editor.cursor() == (Position{0, 3}));
+        editor.down();
+        CHECK(editor.cursor() == (Position{0, 4}));
+        editor.up();
+        editor.delete_char();
+        CHECK(editor.document()[0] == U"abcdef");
+        editor.type(character);
+        editor.backspace();
+        CHECK(editor.document()[0] == U"abcdef");
+        editor.doc_start();
+        editor.type(character);
+        editor.doc_start();
+        editor.down();
+        CHECK(editor.cursor() == (Position{0, 1}));
+        editor.backspace();
+        CHECK(editor.document()[0] == U"abcdef");
+        editor.doc_end();
+        editor.type(character);
+        editor.line_start();
+        CHECK(editor.cursor() == (Position{0, 6}));
+        editor.line_end();
+        CHECK(editor.cursor() == (Position{0, 7}));
+        editor.backspace();
+        CHECK(editor.document()[0] == U"abcdef");
+    }
+}
+
+// End keeps its ordinary wrap behavior until it reaches the final text before a rule.
+TEST(wrapped_text_before_a_break_and_break_selection) {
+    Editor editor;
+    editor.type(std::u32string(70, U'a') + U"\fafter");
+    editor.doc_start();
+    editor.line_end();
+    CHECK(editor.cursor() == (Position{0, 64}));
+    editor.down();
+    CHECK(editor.cursor() == (Position{0, 69}));
+    editor.line_end();
+    CHECK(editor.cursor() == (Position{0, 70}));
+    editor.select(true);
+    editor.right();
+    CHECK(editor.selected({0, 70}));
+    CHECK(!editor.selected({0, 69}));
+    CHECK(!editor.selected({0, 71}));
+    editor.backspace();
+    CHECK(editor.document()[0] == std::u32string(70, U'a') + U"after");
+    editor.up();
+    CHECK(editor.line() == 0);
+}
+
+// A raw form feed without a matching SED stays a user page break.
+TEST(user_page_break_is_not_a_section) {
+    WordInfo info;
+    size_t lost_count = 0;
+    const Document document = parse_word(format_word(Document({U"before\fafter"}), info, lost_count), info);
+    CHECK(document[0] == U"before\f");
+    CHECK(document[1] == U"after");
+    CHECK(section_positions(document).empty());
+    CHECK(lost_count == 0);
+}
+
+// Imported properties belong to the ending break; section numbers follow current text order.
+TEST(section_numbers_and_columns_survive_edits) {
+    WordInfo info;
+    Document document = parse_word(section_test_file(), info);
+    auto positions = section_positions(document);
+    CHECK(positions.size() == 4);
+    if (positions.size() != 4) return;
+    const int following_columns[] = {4, 1, 2, 1};
+    for (size_t section = 0; section < positions.size(); ++section) {
+        const SectionStart following = document.section_after(positions[section]);
+        CHECK(following.number == section + 2);
+        CHECK(following.columns == following_columns[section]);
+        CHECK(following.is_empty == (section == 3));
+    }
+    document.erase_at(positions[0]);
+    positions = section_positions(document);
+    CHECK(document.section_after(positions[0]).number == 2);
+    CHECK(document.section_after(positions[0]).columns == 1);
+    document.split({1, 1});  // Move a break to a new paragraph without changing its identity.
+    positions = section_positions(document);
+    CHECK(document.section_after(positions[0]).number == 2);
+    CHECK(document.section_after(positions[1]).columns == 2);
+    document.erase_before({2, 0});  // Join the split paragraph again.
+    positions = section_positions(document);
+    CHECK(positions.front() == (Position{1, 1}));
+    CHECK(document.section_after(positions.back()).number == 4);
+    // Text after a final break in the same paragraph must suppress the ending label.
+    document.insert({3, 2}, U"tail");
+    CHECK(!document.section_after(positions.back()).is_empty);
+}
+
+// Both file writers retain form feeds without counting section markers as lost characters.
+TEST(section_breaks_save_as_form_feeds) {
+    WordInfo info;
+    const Document document = parse_word(section_test_file(), info);
+    CHECK(format_text(document) == "a\f\nb\f\nc\f\nd\f\n\n");
+    size_t lost_count = 99;
+    const std::string saved = format_word(document, info, lost_count);
+    CHECK(lost_count == 0);
+    CHECK(saved.substr(128, text_end_of(saved) - 128) == "a\fb\fc\fd\f");
+    CHECK(section_positions(parse_word(saved, info)).empty());
+}
+
+// Bad metadata must discard all sections, keeping text and both kinds of formatting intact.
+TEST(damaged_section_tables_only_lose_sections) {
+    const std::string original = section_test_file();
+    const size_t table_at = original.size() - 128;
+    const size_t format_at = table_at - 128; // SEP is the file page immediately before SETB.
+    const size_t second_entry = table_at + 4 + 10; // SETB header plus the first SED
+    const size_t closing_entry = table_at + 4 + 4 * 10; // Four real SEDs precede the dummy.
+    std::string without_sections = original;
+    section_test_field(without_sections, 24, original.size() / 128); // pnSetb = pnPgtb
+    WordInfo info;
+    const Document expected = parse_word(without_sections, info);
+    // Each case changes one count, text position, property length or file pointer.
+    // Damage the second entry too, so accepting a valid prefix cannot pass.
+    const std::vector<std::string> damaged_files = [&] {
+        std::vector<std::string> files;
+        // Construct independently damaged files while keeping the fixture unchanged.
+        auto damaged_field = [&](size_t offset, uint32_t value, size_t width = 2) {
+            std::string damaged = original;
+            section_test_field(damaged, offset, value, width);
+            files.push_back(std::move(damaged));
+        };
+        damaged_field(table_at, 0);
+        damaged_field(table_at, 1);
+        damaged_field(table_at, 3);             // A plausible count omits the real closing dummy.
+        damaged_field(table_at, 65535);
+        damaged_field(second_entry, 0, 4);      // Second SED cp goes backwards.
+        damaged_field(second_entry, 3, 4);      // cp lies in text but does not follow a form feed.
+        damaged_field(second_entry, 100, 4);    // cp beyond the document.
+        damaged_field(second_entry, 0xFFFFFFFF, 4); // cp must not overflow into a matching position.
+        damaged_field(format_at + 19, 255, 1);   // SEP cch runs into SETB.
+        damaged_field(format_at + 19, 0, 1);     // SEP cch must include at least one property byte.
+        damaged_field(second_entry + 6, 1, 4);     // fcSep points into the header.
+        damaged_field(second_entry + 6, table_at, 4); // fcSep points into SETB.
+        damaged_field(second_entry + 6, original.size() + 1, 4);
+        damaged_field(second_entry + 6, 0xFFFFFFFF, 4); // Dummy in the middle of the table.
+        damaged_field(closing_entry + 6, format_at, 4); // Missing closing dummy.
+        damaged_field(22, 1);                   // pnSep overlaps the text/formatting area.
+        damaged_field(24, 65535);               // pnSetb outside the file.
+        damaged_field(26, 65535);               // pnPgtb outside the file.
+        damaged_field(26, table_at / 128 - 1);   // pnPgtb before pnSetb.
+        files.push_back(original.substr(0, table_at + 10)); // Truncated SETB, but text/formatting survive.
+        return files;
+    }();
+    for (const auto& damaged : damaged_files) {
+        const Document opened = parse_word(damaged, info);
+        CHECK(section_positions(opened).empty());
+        CHECK(same(opened, expected));
+    }
+}
+
+// NEWS has four sections, with column counts 1, 4, 1 and 2 in its SEP records.
+TEST(word_news_section_numbers_and_columns) {
+    NEEDS_SAMPLES
+    WordInfo info;
+    const Document document = parse_word(sample("NEWS"), info);
+    const auto positions = section_positions(document);
+    CHECK(positions.size() == 4);
+    if (positions.size() != 4) return;
+    const int columns[] = {1, 4, 1, 2};
+    for (size_t section = 0; section < positions.size(); ++section) {
+        const Position position = positions[section];
+        // FormatBytes omits SEP's length byte: record byte 18 has index 17 here.
+        CHECK(document.section_format(document[position.paragraph][position.offset]).at(17) == columns[section]);
+        const SectionStart following = document.section_after(position);
+        CHECK(following.number == section + 2);
+        if (section + 1 < positions.size()) CHECK(following.columns == columns[section + 1]);
+        CHECK(following.is_empty == (section == 3));
+    }
+}
+
+// These samples' final form feed really ends a section, with no text following it.
+TEST(word_october_and_winners_end_in_section_breaks) {
+    NEEDS_SAMPLES
+    for (const auto& name : {"OCTOBER", "WINNERS"}) {
+        WordInfo info;
+        const Document document = parse_word(sample(name), info);
+        const auto positions = section_positions(document);
+        CHECK(positions.size() == 1);
+        if (positions.size() != 1) continue;
+        CHECK(document.section_after(positions.front()).is_empty);
+        CHECK(document.section_after(positions.front()).number == 2);
+        CHECK(document[document.size() - 2].back() == kFirstSectionBreak);
+        CHECK(document.paragraphs().back().empty());
+    }
+}
+
 TEST(dos_text_reads_as_code_page_437) {
     Document document = parse_text("\xC9\xCD\xBB caf\x82");   // box corner, line, corner; e-acute
     CHECK(document[0] == U"\u2554\u2550\u2557 caf\u00E9");
@@ -387,9 +678,22 @@ TEST(word_saved_formatting_reads_back_the_same) {
         size_t lost_count = 0;
         WordInfo reopened_info;
         Document reopened = parse_word(format_word(document, info, lost_count), reopened_info);
-        CHECK(same(document, reopened));
+        // Sections are deliberately saved as page breaks until section tables
+        // can be rebuilt after editing. Normalize only this text comparison;
+        // all character, mark and paragraph formatting must still match exactly.
+        CHECK(document.size() == reopened.size());
+        if (document.size() != reopened.size()) continue;
+        for (size_t paragraph = 0; paragraph < document.size(); ++paragraph) {
+            CHECK(document[paragraph].size() == reopened[paragraph].size());
+            CHECK(document.para_format(paragraph) == reopened.para_format(paragraph));
+            CHECK(document.mark_format(paragraph) == reopened.mark_format(paragraph));
+            if (document[paragraph].size() != reopened[paragraph].size()) continue;
+            for (size_t offset = 0; offset < document[paragraph].size(); ++offset) {
+                CHECK(stored_char(document[paragraph][offset]) == reopened[paragraph][offset]);
+                CHECK(document.char_format(paragraph, offset) == reopened.char_format(paragraph, offset));
+            }
+        }
         CHECK(!reopened_info.has_extras);
-        if (!same(document, reopened)) std::printf("  in %s\n", sample_name);
     }
 }
 
@@ -932,6 +1236,77 @@ TEST(word_samples_contain_short_formatting) {
     CHECK(found_empty && found_short_bold && found_hidden);
 }
 
+TEST(formatting_colours_follow_groups) {
+    using Colour = CharacterColour;
+    CHECK(character_colour({}) == Colour::Normal);
+    for (CharacterField field : {CharacterField::Bold, CharacterField::Underline, CharacterField::Capitals})
+        CHECK(character_colour(character_change({}, field, 1)) == Colour::Normal);
+    struct Example { CharacterField field; int value; Colour colour; };
+    const Example examples[] = {
+        {CharacterField::Italic, 1, Colour::Yellow}, {CharacterField::DoubleUnderline, 1, Colour::Green},
+        {CharacterField::Strike, 1, Colour::Red}, {CharacterField::SmallCapitals, 1, Colour::Cyan},
+        {CharacterField::Baseline, 6, Colour::Cyan}, {CharacterField::Baseline, -6, Colour::Cyan},
+        {CharacterField::Hidden, 1, Colour::Black},
+    };
+    for (const auto& example : examples) {
+        auto format = character_change({}, example.field, example.value);
+        CHECK(character_colour(format) == example.colour);
+        format = character_change(format, CharacterField::Bold, 1);
+        format = character_change(format, CharacterField::Underline, 1);
+        CHECK(character_colour(format) == example.colour);
+        for (const auto& other : examples) {
+            const bool same_group = example.colour == other.colour;
+            CHECK(character_colour(character_change(format, other.field, other.value)) ==
+                  (same_group ? example.colour : Colour::Magenta));
+        }
+    }
+}
+
+TEST(formatting_toggles_pending_and_mixed_selection) {
+    for (CharacterField field : {CharacterField::Bold, CharacterField::Italic, CharacterField::Underline,
+                                 CharacterField::DoubleUnderline, CharacterField::Strike}) {
+        Editor editor;
+        editor.format_character(CharacterField::Font, 17);
+        editor.toggle_character(field);
+        CHECK(character_value(editor.current_format(), field));
+        CHECK(!editor.modified());
+        editor.type(U"a");
+        editor.toggle_character(field);
+        editor.type(U"b");
+        CHECK(character_value(editor.document().char_format(0, 0), field));
+        CHECK(!character_value(editor.document().char_format(0, 1), field));
+        editor.select(true);
+        editor.doc_start();
+        editor.toggle_character(field);
+        CHECK(editor.has_selection());
+        for (size_t offset = 0; offset < 2; ++offset) {
+            CHECK(character_value(editor.document().char_format(0, offset), field));
+            CHECK(character_value(editor.document().char_format(0, offset), CharacterField::Font) == 17);
+        }
+        editor.toggle_character(field);
+        CHECK(editor.has_selection());
+        for (size_t offset = 0; offset < 2; ++offset)
+            CHECK(!character_value(editor.document().char_format(0, offset), field));
+    }
+}
+
+TEST(formatting_toggle_includes_marks_and_preserves_fields) {
+    const FormatBytes bold = character_change({}, CharacterField::Bold, 1);
+    const FormatBytes field_format = character_change(FormatBytes("\0\0\x18\x40", 4), CharacterField::Bold, 1);
+    Editor editor;
+    load_editor_document(editor, {{U"a", {bold}, {}, {}}, {U"\x01", {field_format}, {}, {}}});
+    editor.select(true);
+    editor.doc_end();
+    editor.toggle_character(CharacterField::Bold);
+    CHECK(character_value(editor.document().mark_format(0), CharacterField::Bold));
+    CHECK(is_field(editor.document().char_format(1, 0)));
+    editor.toggle_character(CharacterField::Bold);
+    CHECK(!character_value(editor.document().mark_format(0), CharacterField::Bold));
+    CHECK(!character_value(editor.document().char_format(1, 0), CharacterField::Bold));
+    CHECK(is_field(editor.document().char_format(1, 0)));
+    CHECK(editor.has_selection());
+}
+
 int main() {
     size_t skips = 0;
     for (const auto& test : registry()) {
@@ -947,4 +1322,80 @@ int main() {
                     skips, samples_dir().c_str());
     std::printf("\n");
     return failures ? 1 : 0;
+}
+
+// Explicit rules end the current page without consuming its body capacity.
+TEST(explicit_break_pagination) {
+    Layout layout;
+    const PageSetup setup;
+    layout.build(Document({U"\f\ftext"}), setup);
+    CHECK(layout.page_of(0) == 1);
+    CHECK(layout.page_of(1) == 2);
+    CHECK(layout.page_of(2) == 3);
+    CHECK(layout.line_on_page(2) == 1);
+    CHECK(!layout.lines()[2].automatic_page);
+    layout.build(Document({U"text\f"}), setup);
+    CHECK(layout.pages() == 1);
+    // A full page followed by a rule must not produce an intervening blank page.
+    std::vector<std::u32string> paragraphs(54, U"text");
+    paragraphs.back() += U'\f';
+    paragraphs.push_back(U"next");
+    layout.build(Document(paragraphs), setup);
+    CHECK(layout.page_of(54) == 1);
+    CHECK(layout.page_of(55) == 2);
+    CHECK(layout.line_on_page(55) == 1);
+    CHECK(!layout.lines()[55].automatic_page);
+    // Thousands of paragraphs exercise the cached positions across many pages.
+    paragraphs.assign(10000, U"text");
+    paragraphs[60] += U'\f';
+    layout.build(Document(paragraphs), setup);
+    CHECK(layout.page_of(61) == 2);
+    CHECK(layout.page_of(62) == 3);
+    CHECK(layout.line_on_page(62) == 1);
+    // Two pages before the break, then 9,939 lines filling 185 further pages.
+    CHECK(layout.pages() == 187);
+    layout.build(Document({std::u32string(1, kFirstSectionBreak), U"next"}), setup);
+    CHECK(layout.page_of(1) == 2);
+}
+
+// Inserting a break replaces selection, keeps typing format, and round-trips in Word.
+TEST(insert_page_break_editing) {
+    Editor editor;
+    editor.type(U"beforeafter");
+    editor.doc_start();
+    for (size_t movement = 0; movement < 6; ++movement) editor.right();
+    editor.toggle_character(CharacterField::Bold);
+    editor.page_break();
+    CHECK(editor.document()[0] == U"before\f");
+    CHECK(editor.document()[1] == U"after");
+    CHECK((editor.cursor() == Position{1, 0}));
+    CHECK(character_value(editor.document().char_format(0, 6), CharacterField::Bold) == 1);
+    WordInfo info;
+    size_t lost_count = 0;
+    const Document reopened = parse_word(format_word(editor.document(), info, lost_count), info);
+    CHECK(reopened[0] == U"before\f");
+    CHECK(reopened[1] == U"after");
+    CHECK(character_value(reopened.char_format(0, 6), CharacterField::Bold) == 1);
+    editor.backspace();
+    CHECK(editor.document().size() == 1);
+    CHECK(editor.document()[0] == U"beforeafter");
+    editor.page_break();
+    editor.left();
+    editor.left();
+    editor.delete_char();
+    CHECK(editor.document().size() == 1);
+    CHECK(editor.document()[0] == U"beforeafter");
+    editor.doc_start();
+    editor.select(true);
+    editor.right();
+    editor.page_break();
+    CHECK(editor.document()[0] == U"\f");
+    CHECK(editor.document()[1] == U"eforeafter");
+    editor.doc_end();
+    editor.page_break();
+    CHECK(editor.page_number() == 3);
+    CHECK(editor.line_on_page() == 1);
+    const std::string plain_text = format_text(editor.document());
+    CHECK(plain_text.find('\f') != std::string::npos);
+    CHECK(parse_text(plain_text)[0].find(U'\f') == std::u32string::npos);
 }

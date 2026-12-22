@@ -17,10 +17,14 @@ enum Pair : short {
     MENU_KEY,       // a menu's hot letter
     TEXT,           // document window: white on blue
     FRAME,          // window border and title: white on blue, bold
-    BREAK,          // page-break line: cyan on blue
+    BREAK,          // line where the text fills a page: cyan on blue
+    USER_BREAK,     // page break put in by the user: yellow on blue
+    SECTION_BREAK,  // section break: green on blue
     STATUS,         // status bar, help line and ribbon: black on cyan
     DIALOG,         // dialog box: black on white
     FIELD,          // text field in a dialog: white on blue
+    // Document text whose formatting needs a colour (see CharacterColour), on blue.
+    FORMAT_YELLOW, FORMAT_GREEN, FORMAT_RED, FORMAT_CYAN, FORMAT_BLACK, FORMAT_MAGENTA,
     BUTTON_SEL,     // focused button or list item: white on black
 };
 
@@ -101,8 +105,10 @@ struct FormatChoice {
 // File name with a list of files and folders in the field's folder (Open), or
 // a plain field (Save As), optionally with a format choice. Returns the path,
 // or nothing on Cancel; the chosen format is left in `format`.
+// last_folder remembers browsing even on Cancel; starting_folder is its fallback.
 std::optional<std::string> file_dialog(const Redraw& redraw, const std::string& title,
                                        const std::string& initial, bool with_list,
-                                       FormatChoice* format = nullptr);
+                                       FormatChoice* format = nullptr, std::string* last_folder = nullptr,
+                                       const std::string& starting_folder = "");
 
 }  // namespace ep::ui

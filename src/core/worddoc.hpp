@@ -10,7 +10,8 @@
 //  - Word 5.5's own sample files, which settle what the sources leave open.
 //
 // The text, character formatting and paragraph formatting are read and
-// written. Page setup (sections), summary information, bookmarks and
+// written. Section breaks are read, to show them, but saved as page breaks.
+// Page setup (sections), summary information, bookmarks and
 // footnotes are not kept yet: they hold text positions that Electric Platen can't
 // yet rebuild safely after editing.
 #include <string>
@@ -37,7 +38,8 @@ std::string format_word(const Document& document, const WordInfo& info, size_t& 
 // Word's control characters inside paragraphs (libwps DosWord.cpp).
 constexpr char32_t kTab = 9;
 constexpr char32_t kNewLine = 11;      // Shift+Enter: new line, same paragraph
-constexpr char32_t kPageBreak = 12;    // section or page break; ends a paragraph
+// Character 12 is a page or section break and ends a paragraph: see kPageBreak
+// in document.hpp.
 constexpr char32_t kColumnBreak = 14;
 constexpr char32_t kSoftHyphen = 31;
 

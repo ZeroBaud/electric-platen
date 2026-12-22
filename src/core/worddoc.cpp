@@ -103,6 +103,61 @@ std::vector<Run> read_format_pages(std::string_view bytes, size_t first_page, si
     return runs;
 }
 
+// A section of the document: where it ends, and its formatting.
+struct Section {
+    uint32_t section_end;   // the first position after the break that ends it
+    FormatBytes format;
+};
+
+// Reads the list of sections ("SETB"): a count, a second count that isn't
+// needed, then 10 bytes for each section ("SED"):
+//   bytes 0-3    where it ends, counted from the start of the text
+//   bytes 4-5    not used
+//   bytes 6-9    where its formatting ("SEP") is in the file: a length byte,
+//                then that many bytes; 0xFFFFFFFF in the closing entry, which
+//                isn't a section
+// Damage here loses the whole section table, never text or its formatting:
+// trusting a valid prefix would mislabel sections after a damaged entry.
+std::vector<Section> read_sections(std::string_view bytes) {
+    // Each section descriptor (SED) occupies five 16-bit words.
+    constexpr size_t kEntrySize = 10;
+    // The final dummy SED has no section properties (fcSep = FFFFFFFF).
+    constexpr uint32_t kNoFormat = 0xFFFFFFFF;
+    std::vector<Section> sections;
+    const size_t format_start = read_u16(bytes, kSectionPageField) * kPageSize;
+    const size_t table_at = read_u16(bytes, kSectionTablePageField) * kPageSize;
+    const size_t table_end = read_u16(bytes, kPageTablePageField) * kPageSize;
+    const uint32_t text_length = read_u32(bytes, kTextEndField) - kPageSize;
+    if (table_at == table_end) return sections;  // pnSetb = pnPgtb means no table
+    if (format_start < kPageSize + text_length || format_start >= table_at ||
+        table_end > bytes.size() || table_at > table_end || table_end - table_at < 4) return {};
+    // SETB starts with csed and csedMax (two words); csed includes the dummy.
+    const size_t section_count = read_u16(bytes, table_at);
+    if (section_count < 2 || section_count > (table_end - table_at - 4) / kEntrySize) return {};
+    uint32_t previous_end = 0;
+    for (size_t section_index = 0; section_index < section_count; ++section_index) {
+        const size_t entry_at = table_at + 4 + section_index * kEntrySize;
+        const uint32_t section_end = read_u32(bytes, entry_at);  // cp: relative to text, not the file
+        const uint32_t format_at = read_u32(bytes, entry_at + 6);  // fcSep: SED's fourth word
+        if (section_end <= previous_end) return {};
+        if (section_index + 1 == section_count) {
+            // Samples put the dummy after the implicit final paragraph mark.
+            if (format_at != kNoFormat || section_end > text_length + 1) return {};
+            break;
+        }
+        if (section_end > text_length || format_at < format_start || format_at >= table_at) return {};
+        // An interior section must end at a form feed, not at an arbitrary
+        // character. A final section may instead end with the document itself.
+        if (section_end < text_length && bytes[kPageSize + section_end - 1] != kPageBreak) return {};
+        const size_t length = static_cast<unsigned char>(bytes[format_at]);  // SEP cch excludes itself
+        if (length == 0 || length > table_at - format_at - 1) return {};
+        sections.push_back({section_end + static_cast<uint32_t>(kPageSize),
+                            FormatBytes(bytes.substr(format_at + 1, length))});
+        previous_end = section_end;
+    }
+    return sections;
+}
+
 // The formatting that covers a position in the file.
 const FormatBytes& format_at(const std::vector<Run>& runs, uint32_t file_position) {
     static const FormatBytes default_format;
@@ -191,6 +246,9 @@ Document parse_word(std::string_view bytes, WordInfo& info) {
     const auto para_runs = read_format_pages(bytes, para_format_page, std::max(footnote_page, para_format_page + 1),
                                              text_end + 1);
 
+    const auto sections = read_sections(bytes);
+    std::vector<FormatBytes> section_formats;
+
     // Paragraphs end after CR LF or after a page/section break (FF). The
     // last paragraph's mark isn't stored: in Word's own files its run ends at
     // text_end + 1, one past the text.
@@ -209,12 +267,25 @@ Document parse_word(std::string_view bytes, WordInfo& info) {
             ++file_position;
             continue;
         }
-        current.text.push_back(decode_byte(byte, info.code_page));
+        char32_t character = decode_byte(byte, info.code_page);
+        if (byte == kPageBreak) {
+            // It is a section break if a section ends right after it.
+            auto section = std::find_if(sections.begin(), sections.end(), [&](const Section& candidate) {
+                return candidate.section_end == file_position + 1;
+            });
+            if (section != sections.end()) {
+                character = kFirstSectionBreak + static_cast<char32_t>(section_formats.size());
+                section_formats.push_back(section->format);
+            }
+        }
+        current.text.push_back(character);
         current.char_formats.push_back(format_at(char_runs, file_position));
         if (byte == kPageBreak) finish_paragraph(file_position, FormatBytes());
     }
     finish_paragraph(text_end, FormatBytes());
-    return Document(std::move(paragraphs));
+    Document document(std::move(paragraphs));
+    document.set_section_formats(std::move(section_formats));
+    return document;
 }
 
 std::string format_word(const Document& document, const WordInfo& info, size_t& unencodable) {
@@ -234,15 +305,15 @@ std::string format_word(const Document& document, const WordInfo& info, size_t& 
         const auto& paragraph_text = document[paragraph_index];
         const bool is_last = paragraph_index + 1 == document.size();
         for (size_t char_index = 0; char_index < paragraph_text.size(); ++char_index) {
-            auto encoded = encode_char(paragraph_text[char_index], code_page);
+            auto encoded = encode_char(stored_char(paragraph_text[char_index]), code_page);
             if (!encoded) ++unencodable;
             add_char(encoded.value_or('?'), document.char_format(paragraph_index, char_index));
-            // A page break always ends a paragraph in Word, even one typed mid-paragraph.
-            if (paragraph_text[char_index] == kPageBreak)
+            // A break always ends a paragraph in Word, even one typed mid-paragraph.
+            if (is_break(paragraph_text[char_index]))
                 para_runs.push_back({static_cast<uint32_t>(kPageSize + text.size()), document.para_format(paragraph_index)});
         }
         if (is_last) break;
-        if (!paragraph_text.empty() && paragraph_text.back() == kPageBreak) continue;   // the break is the mark
+        if (!paragraph_text.empty() && is_break(paragraph_text.back())) continue;   // the break is the mark
         add_char('\r', document.mark_format(paragraph_index));
         add_char('\n', document.mark_format(paragraph_index));
         para_runs.push_back({static_cast<uint32_t>(kPageSize + text.size()), document.para_format(paragraph_index)});

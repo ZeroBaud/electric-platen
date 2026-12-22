@@ -54,7 +54,7 @@ std::vector<ui::Menu> menus() {
             {"&Layout", LAYOUT, "Shows the page as laid out by the printer", false},
         }},
         {"&Insert", {
-            {"&Page Break", PAGE_BREAK, "Starts a new page here", false},
+            {"&Page Break", PAGE_BREAK, "Starts a new page here", true},
         }},
         {"F&ormat", {
             {"&Character...", CHARACTER, "Font, size, bold, italic, underline"},
@@ -82,10 +82,39 @@ std::vector<Row> rows_for(const Layout& layout) {
     const auto& lines = layout.lines();
     rows.reserve(lines.size() + lines.size() / 40 + 1);
     for (size_t line_index = 0; line_index < lines.size(); ++line_index) {
-        if (line_index > 0 && layout.line_on_page(line_index) == 1) rows.push_back({true, layout.page_of(line_index)});
+        if (lines[line_index].automatic_page) rows.push_back({true, layout.page_of(line_index)});
         rows.push_back({false, line_index});
     }
     return rows;
+}
+
+// Where the label belongs: at the page's right end or centred in the visible part.
+enum class LabelPlace { Right, Middle };
+
+// Build a rule in page coordinates so clipping and sideways scrolling agree.
+std::u32string rule_with_label(char32_t line_char, const std::string& label_text, size_t page_width,
+                               LabelPlace place, size_t first_column) {
+    // Leave three rule cells after a label placed near the right end.
+    constexpr size_t kLineAfterLabel = 3;
+    const std::u32string label = from_utf8(" " + label_text + " ");
+    std::u32string rule(std::max(page_width, label.size() + kLineAfterLabel), line_char);
+    size_t label_at = rule.size() - label.size() - kLineAfterLabel;
+    if (place == LabelPlace::Middle) {
+        // Section labels must stay readable on a narrow, sideways-scrolled
+        // screen. Reserve enough rule even if the viewport is near the page end.
+        rule.resize(std::max(rule.size(), first_column + label.size()), line_char);
+        const size_t shown_width = std::min(rule.size() - first_column,
+                                           static_cast<size_t>(std::max(COLS - 2, 1)));
+        label_at = first_column + (shown_width > label.size() ? (shown_width - label.size()) / 2 : 0);
+    }
+    return rule.replace(label_at, label.size(), label);
+}
+
+// Describe the section that follows, or the section ending at the end of the document.
+std::string section_label(const SectionStart& section) {
+    if (section.is_empty) return "End of section " + std::to_string(section.number - 1);
+    return "Section " + std::to_string(section.number) + ": " + std::to_string(section.columns) +
+           (section.columns == 1 ? " column" : " columns");
 }
 
 std::string base_name(const std::string& path) {
@@ -101,20 +130,33 @@ int text_width() { return std::max(COLS - 2, 1); }
 // The terminal attributes that come closest to a character's formatting.
 int screen_attributes(const FormatBytes& char_format) {
     auto has = [&](CharacterField field) { return character_value(char_format, field) != 0; };
-    int attributes = ui::attribute(ui::TEXT);
+    ui::Pair pair = ui::TEXT;
+    if (has_colors()) {
+        switch (character_colour(char_format)) {
+            case CharacterColour::Normal: break;
+            case CharacterColour::Yellow: pair = ui::FORMAT_YELLOW; break;
+            case CharacterColour::Green: pair = ui::FORMAT_GREEN; break;
+            case CharacterColour::Red: pair = ui::FORMAT_RED; break;
+            case CharacterColour::Cyan: pair = ui::FORMAT_CYAN; break;
+            case CharacterColour::Black: pair = ui::FORMAT_BLACK; break;
+            case CharacterColour::Magenta: pair = ui::FORMAT_MAGENTA; break;
+        }
+    }
+    int attributes = ui::attribute(pair);
     if (has(CharacterField::Bold)) attributes |= A_BOLD;
     if (has(CharacterField::Italic)) {
 #ifdef A_ITALIC
-        attributes |= (termattrs() & A_ITALIC) ? A_ITALIC : A_UNDERLINE;
+        attributes |= (termattrs() & A_ITALIC) ? A_ITALIC : (has_colors() ? A_NORMAL : A_UNDERLINE);
 #else
-        attributes |= A_UNDERLINE;
+        if (!has_colors()) attributes |= A_UNDERLINE;
 #endif
     }
-    if (has(CharacterField::Underline) || has(CharacterField::DoubleUnderline) || has(CharacterField::Strike))
+    if (has(CharacterField::Underline) || has(CharacterField::DoubleUnderline) ||
+        (!has_colors() && has(CharacterField::Strike)))
         attributes |= A_UNDERLINE;
-    // A terminal can't draw smaller, raised or lowered letters, so those are
-    // dimmed. So is hidden text, which stays visible to be edited.
-    if (has(CharacterField::Hidden) || has(CharacterField::SmallCapitals) || has(CharacterField::Baseline))
+    // Without colour, keep the dim approximation for text the terminal can't draw.
+    if (!has_colors() && (has(CharacterField::Hidden) || has(CharacterField::SmallCapitals) ||
+                          has(CharacterField::Baseline)))
         attributes |= A_DIM;
     return attributes;
 }
@@ -129,6 +171,8 @@ char32_t with_capitals(char32_t character, const FormatBytes& char_format) {
 
 Screen::Screen(std::string start_file, std::string printer_folder) :
     printer_folder_(std::move(printer_folder)), menu_bar_(menus()) {
+    starting_folder_ = std::filesystem::current_path().string();
+    last_folder_ = starting_folder_;
     // Start with a built-in copy of the TTY description, in case its file is missing.
     printer_ = parse_printer("ep-printer-fonts 1\nname \"TTY\"\nfont 0 \"Fixed 10 cpi\" 10 24\n");
     if (!std::filesystem::is_directory(printer_folder_)) printer_folder_ = "printers";
@@ -141,11 +185,13 @@ Screen::Screen(std::string start_file, std::string printer_folder) :
     if (std::filesystem::exists(start_file)) {
         try {
             message(editor_.load(start_file));
+            last_folder_ = std::filesystem::absolute(start_file).parent_path().string();
         } catch (const std::exception& error) {
             message(error.what());
         }
     } else {
         editor_.set_filename(start_file);  // created on first save
+        last_folder_ = std::filesystem::absolute(start_file).parent_path().string();
         message("New file " + base_name(start_file));
     }
 }
@@ -223,19 +269,41 @@ void Screen::draw_base() {
     ui::box(2, 0, height + 2, COLS, ui::FRAME, title);
     const auto& document = editor_.document();
     const size_t page_width = static_cast<size_t>(editor_.page().columns);
+    // Rules have no formatting of their own; the colour says which kind it is.
+    constexpr char32_t kSingleLine = U'\u2500'; // CP437 horizontal line for page breaks
+    constexpr char32_t kDoubleLine = U'\u2550'; // CP437 double line for section breaks
+    // Clip page coordinates to the visible window without changing selection attributes.
+    auto draw_rule = [&](int window_row, const std::u32string& rule, int attributes) {
+        attrset(attributes);
+        if (first_column_ < rule.size())
+            ui::text(text_top() + window_row, 1, to_utf8(rule.substr(first_column_)), width);
+    };
     for (int window_row = 0; window_row < height && first_row_ + static_cast<size_t>(window_row) < rows.size();
          ++window_row) {
         const Row& row = rows[first_row_ + static_cast<size_t>(window_row)];
         if (row.page_break) {
-            std::string label = " page " + std::to_string(row.index) + " ";
-            std::string rule(std::max(page_width, label.size() + 3), '-');
-            rule.replace(rule.size() - label.size() - 3, label.size(), label);
-            attrset(ui::attribute(ui::BREAK));
-            if (first_column_ < rule.size()) ui::text(text_top() + window_row, 1, rule.substr(first_column_), width);
+            draw_rule(window_row,
+                      rule_with_label(kSingleLine, "page " + std::to_string(row.index), page_width,
+                                      LabelPlace::Right, first_column_),
+                      ui::attribute(ui::BREAK));
             continue;
         }
         const Line& line = layout.lines()[row.index];
         std::u32string line_text = document[line.paragraph].substr(line.start, line.length);
+        if (!line_text.empty() && is_break(line_text[0])) {
+            const Position position{line.paragraph, line.start};
+            const int selected = editor_.selected(position) ? A_REVERSE : A_NORMAL;
+            if (is_section_break(line_text[0]))
+                draw_rule(window_row,
+                          rule_with_label(kDoubleLine, section_label(document.section_after(position)), page_width,
+                                          LabelPlace::Middle, first_column_),
+                          ui::attribute(ui::SECTION_BREAK) | selected);
+            else
+                draw_rule(window_row,
+                          rule_with_label(kSingleLine, "page break", page_width, LabelPlace::Right, first_column_),
+                          ui::attribute(ui::USER_BREAK) | selected);
+            continue;
+        }
         // Drawn one character at a time, as each can have its own formatting.
         for (size_t char_index = first_column_;
              char_index < line_text.size() && char_index - first_column_ < static_cast<size_t>(width); ++char_index) {
@@ -341,6 +409,21 @@ void Screen::handle_key(int status, wint_t key) {
         }
         return;
     }
+    // Shortcut keys for formatting. Italic is Ctrl+T because a terminal sends
+    // the same code for Ctrl+I as for Tab.
+    struct FormattingKey { wint_t key; CharacterField field; };
+    // Ctrl+letter arrives as the letter's place in the alphabet: Ctrl+B is 2.
+    const FormattingKey formatting_keys[] = {
+        {L'B' - L'@', CharacterField::Bold}, {L'T' - L'@', CharacterField::Italic},
+        {L'U' - L'@', CharacterField::Underline}, {L'D' - L'@', CharacterField::DoubleUnderline},
+        {L'K' - L'@', CharacterField::Strike},
+    };
+    for (const auto& shortcut : formatting_keys) {
+        if (key == shortcut.key) {
+            editor_.toggle_character(shortcut.field);
+            return;
+        }
+    }
     switch (key) {
         case kEsc: {
             // Alt+letter arrives as Esc then the letter; Esc alone selects the bar.
@@ -394,6 +477,7 @@ void Screen::command(int id) {
             break;
         case ABOUT: about(); break;
         case CHARACTER: character_dialog(); break;
+        case PAGE_BREAK: editor_.page_break(); break;
         case PRINTER_SETUP: printer_dialog(); break;
         default: break;
     }
@@ -409,7 +493,7 @@ bool Screen::confirm_discard() {
 
 void Screen::do_open() {
     if (!confirm_discard()) return;
-    auto path = ui::file_dialog(redraw(), "Open", "", true);
+    auto path = ui::file_dialog(redraw(), "Open", "", true, nullptr, &last_folder_, starting_folder_);
     if (!path) return;
     try {
         std::string note = editor_.load(*path);
@@ -430,7 +514,7 @@ bool Screen::do_save(bool ask_name) {
                                 [](const std::string& name) {
                                     return Editor::file_format_for(name) == Editor::FileFormat::Word ? 0 : 1;
                                 }};
-        auto chosen = ui::file_dialog(redraw(), "Save As", path, false, &choice);
+        auto chosen = ui::file_dialog(redraw(), "Save As", path, false, &choice, &last_folder_, starting_folder_);
         if (!chosen) return false;
         path = *chosen;
         file_format = choice.chosen == 0 ? Editor::FileFormat::Word : Editor::FileFormat::Text;

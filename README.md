@@ -16,7 +16,7 @@ Pg1 Li1 Co15                <F1=Help>                Electric Platen
 Esc or F10 for menus. Alt+letter opens a menu.
 ```
 
-Version 0.0.3. Early days: editing, character formatting and files work; printing is next.
+Version 0.0.4. Early days: editing, character formatting and files work; printing is next.
 
 ## Features
 
@@ -63,6 +63,8 @@ build/ep --version
 | Alt+letter | Open a menu (Alt+F for File) |
 | Esc or F10 | Select the menu bar |
 | Tab, Enter, Esc | Move, choose, cancel in dialogs |
+| Ctrl+B, Ctrl+T | Toggle bold, italic |
+| Ctrl+U, Ctrl+D, Ctrl+K | Toggle underline, double underline, strikethrough |
 | F1 | About |
 
 **Save** keeps a file's format. **Save As** asks for Word document or plain
@@ -72,13 +74,41 @@ you can change it.
 Use **Format > Character** (Alt+O, C, or Esc and the menu arrows) to format
 selected text, or set the format for the next text typed. Tab moves between
 fields; Left/Right or Space changes a value; Enter applies; Esc cancels.
-Only fields changed in the dialog affect a selection. No formatting shortcut
-keys are assigned. **File > Printer Setup** chooses the font description.
+Only fields changed in the dialog affect a selection. Formatting shortcuts
+turn an attribute off if the whole selection has it, otherwise on for all.
+Without a selection they affect the text typed next. Ctrl+I remains Tab.
+**File > Printer Setup** chooses the font description.
 Save as Word to keep formatting; plain text cannot store it. Terminal cells
-approximate some attributes; see [Fonts](docs/design.md#fonts).
+approximate some attributes. On blue, italic is yellow, double underline green,
+strikethrough red, small capitals and raised/lowered text cyan, and hidden
+text black. Two or more of these groups use magenta. Bold and underline keep
+their attributes; terminals without colour keep the attribute approximations.
+See [Fonts](docs/design.md#fonts).
 
-Word's special characters are shown as symbols: tab →, new line ↓, page
-break ≡, column break ║, fields such as the date •.
+Automatic page boundaries are cyan solid lines labelled "page N". User page
+breaks are yellow solid lines labelled "page break". Section breaks are green
+double lines, with the next section's number and column count in the centre
+(or "End of section N" at the end of the document). Selected breaks appear
+in reverse video. Section information is read from Word files; saving writes
+section breaks as page breaks, without keeping section properties.
+
+Other special characters are shown as symbols: tab →, new line ↓, column
+break ║, fields such as the date •.
+
+User page breaks start the following text on line 1 of the next numbered page.
+The break rule belongs to the page it ends and does not consume a body line.
+Section breaks currently do the same; same-page sections await page formatting.
+Insert > Page Break replaces selected text and ends the paragraph, keeping the
+typing format. Backspace and Delete remove it as one character. ncurses does not
+provide a distinct Ctrl+Enter key here, so no shortcut is assigned.
+Word files keep inserted breaks. Plain text writes character 12, but opening
+plain text still drops it.
+
+Open remembers the last folder browsed in Open or Save As, including cancelled
+dialogs, for the current run only. A startup file or a typed file path also sets
+that folder. Save As uses the document's folder when named, or the remembered
+folder when unnamed. An unavailable remembered folder falls back to the startup
+folder.
 
 ## Credits
 

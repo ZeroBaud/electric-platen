@@ -25,6 +25,30 @@ struct Position {
 // properties) and "PAP" (paragraph properties).
 using FormatBytes = std::string;
 
+// Breaks. Word stores a page break and a section break as the same character
+// (12) and tells them apart with a list of sections at the end of the file. In
+// a Document a section break is a character of its own instead, so it moves and
+// is deleted with the text around it: kFirstSectionBreak plus the number of
+// its entry in Document::section_format(). These values lie just past the end
+// of Unicode, so no real character can be mistaken for one.
+// Word stores a form feed (character 12) for either explicit break.
+constexpr char32_t kPageBreak = 12;
+// First value beyond Unicode, reserved for a section-property index.
+constexpr char32_t kFirstSectionBreak = 0x110000;
+// Recognize an internal section marker, independent of its current text position.
+constexpr bool is_section_break(char32_t character) { return character >= kFirstSectionBreak; }
+// Recognize either explicit break that needs a rule of its own.
+constexpr bool is_break(char32_t character) { return character == kPageBreak || is_section_break(character); }
+// The character as files store it: both kinds of break are 12.
+constexpr char32_t stored_char(char32_t character) { return is_break(character) ? kPageBreak : character; }
+
+// The section that starts after a section break.
+struct SectionStart {
+    size_t number;      // counting from 1
+    int columns;        // newspaper columns
+    bool is_empty;      // the document ends here: nothing follows the break
+};
+
 // A paragraph as read from a file, before it goes into a Document.
 struct ParagraphData {
     std::u32string text;
@@ -49,6 +73,15 @@ public:
     }
     const FormatBytes& mark_format(size_t paragraph) const { return char_formats_[mark_format_ids_[paragraph]]; }
     const FormatBytes& para_format(size_t paragraph) const { return para_formats_[para_format_ids_[paragraph]]; }
+
+    // Sections. A section's formatting belongs to the break that ends it, as in
+    // Word: the bytes are the file's "SEP" (section properties).
+    // Keep the imported properties indexed by the internal section markers.
+    void set_section_formats(std::vector<FormatBytes> formats) { section_formats_ = std::move(formats); }
+    // Find the properties for a marker; unknown markers use defaults.
+    const FormatBytes& section_format(char32_t section_break) const;
+    // What starts after the section break at `position`.
+    SectionStart section_after(Position position) const;
 
     // Applies `change` to every character from `first` up to, not including,
     // `last`, and to the paragraph marks between them. Either may come first.
@@ -85,6 +118,7 @@ private:
     std::vector<uint32_t> para_format_ids_;                // [paragraph], into para_formats_
     std::vector<FormatBytes> char_formats_{FormatBytes()};   // index 0 is the default
     std::vector<FormatBytes> para_formats_{FormatBytes()};   // index 0 is the default
+    std::vector<FormatBytes> section_formats_;               // see kFirstSectionBreak
 };
 
 }  // namespace ep

@@ -9,7 +9,6 @@ char32_t display_char(char32_t character, bool special_field) {
     switch (character) {
         case 9: return U'\u2192';                 // tab: right arrow
         case 11: return U'\u2193';                // new line: down arrow
-        case 12: return U'\u2261';                // page or section break: triple bar
         case 14: return U'\u2551';                // column break: double bar
         case 31: return U'-';                     // soft hyphen
         default: return character < 32 || character == 127 ? U'\u00B7' : character;   // other controls: middle dot
@@ -20,8 +19,21 @@ std::vector<Line> wrap(const std::u32string& text, size_t paragraph, size_t widt
     std::vector<Line> lines;
     width = std::max<size_t>(width, 1);
     size_t start = 0;
-    const size_t text_length = text.size();
+    // Find each break once, rather than searching the remaining paragraph on
+    // every wrapped line (which would make long paragraphs need quadratic work).
+    auto next_break = std::find_if(text.begin(), text.end(), is_break);
     while (true) {
+        if (start < text.size() && is_break(text[start])) {
+            const bool ends_paragraph = start + 1 == text.size();
+            lines.push_back({paragraph, start, 1, ends_paragraph});
+            if (ends_paragraph) break;
+            ++start;
+            next_break = std::find_if(text.begin() + static_cast<std::ptrdiff_t>(start), text.end(), is_break);
+            continue;
+        }
+        // Wrap the text up to the next break, or to the end of the paragraph.
+        const size_t text_length = static_cast<size_t>(next_break - text.begin());
+        const bool ends_paragraph = next_break == text.end();
         // A new-line character (Shift+Enter in Word) ends the line after it.
         // new_line_at ends up at that character, or at `limit` if there is none.
         size_t limit = std::min(text_length, start + width);
@@ -33,8 +45,10 @@ std::vector<Line> wrap(const std::u32string& text, size_t paragraph, size_t widt
             continue;
         }
         if (text_length - start <= width) {
-            lines.push_back({paragraph, start, text_length - start, true});
-            break;
+            lines.push_back({paragraph, start, text_length - start, ends_paragraph});
+            if (ends_paragraph) break;
+            start = text_length;
+            continue;
         }
         // Last space at or before the edge; the line ends after it and any
         // spaces that follow (they hang past the edge, as in Word).
@@ -46,8 +60,10 @@ std::vector<Line> wrap(const std::u32string& text, size_t paragraph, size_t widt
         if (end == 0) end = start + width;  // a word longer than the line
         while (end < text_length && text[end] == U' ') ++end;
         if (end >= text_length) {
-            lines.push_back({paragraph, start, text_length - start, true});
-            break;
+            lines.push_back({paragraph, start, text_length - start, ends_paragraph});
+            if (ends_paragraph) break;
+            start = text_length;
+            continue;
         }
         lines.push_back({paragraph, start, end - start, false});
         start = end;
@@ -62,6 +78,27 @@ void Layout::build(const Document& doc, const PageSetup& page) {
         auto paragraph_lines = wrap(doc[paragraph_index], paragraph_index,
                                     static_cast<size_t>(std::max(page.columns, 1)));
         lines_.insert(lines_.end(), paragraph_lines.begin(), paragraph_lines.end());
+    }
+    size_t page_number = 1;
+    size_t used_lines = 0;
+    for (auto& line : lines_) {
+        const auto& text = doc[line.paragraph];
+        const bool explicit_break = line.length == 1 && is_break(text[line.start]);
+        // A rule after a full page still belongs to that page, without using a line.
+        if (!explicit_break && used_lines == static_cast<size_t>(body_lines_)) {
+            ++page_number;
+            used_lines = 0;
+            line.automatic_page = true;
+        }
+        line.page_number = page_number;
+        line.page_line = std::min(used_lines + 1, static_cast<size_t>(body_lines_));
+        if (explicit_break) {
+            // Sections start a new page for now; same-page sections await page formatting.
+            ++page_number;
+            used_lines = 0;
+        } else {
+            ++used_lines;
+        }
     }
 }
 

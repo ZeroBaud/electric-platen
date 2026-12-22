@@ -36,6 +36,46 @@ uint32_t Document::find_or_add(std::vector<FormatBytes>& formats, const FormatBy
     return static_cast<uint32_t>(formats.size() - 1);
 }
 
+// Resolve a marker to its imported section properties, even after editing moves it.
+const FormatBytes& Document::section_format(char32_t section_break) const {
+    static const FormatBytes default_format;
+    const size_t index = section_break - kFirstSectionBreak;
+    return index < section_formats_.size() ? section_formats_[index] : default_format;
+}
+
+// Derive the following section from the surviving breaks rather than stale file positions.
+SectionStart Document::section_after(Position position) const {
+    // Its number: one more than the breaks up to and including this one.
+    size_t number = 1;
+    for (size_t paragraph = 0; paragraph <= position.paragraph; ++paragraph) {
+        const auto& text = paragraphs_[paragraph];
+        const size_t end = paragraph == position.paragraph ? position.offset + 1 : text.size();
+        number += static_cast<size_t>(std::count_if(text.begin(), text.begin() + static_cast<std::ptrdiff_t>(end),
+                                                    is_section_break));
+    }
+    // Its formatting is held by the next section break. Without one it has
+    // Word's default, a single column.
+    bool is_empty = position.paragraph + 1 >= paragraphs_.size() ||
+                    (position.paragraph + 2 == paragraphs_.size() && paragraphs_.back().empty());
+    for (size_t paragraph = position.paragraph; paragraph < paragraphs_.size(); ++paragraph) {
+        const auto& text = paragraphs_[paragraph];
+        const size_t start = paragraph == position.paragraph ? position.offset + 1 : 0;
+        if (start < text.size()) is_empty = false;
+        for (size_t offset = start; offset < text.size(); ++offset) {
+            if (!is_section_break(text[offset])) continue;
+            // Old File Viewer calls SEP byte 18 the column count; NEWS confirms
+            // it. FormatBytes omits SEP byte 0 (the length), so its index is 17.
+            // Short records use the default single column. See the format notes.
+            constexpr size_t kColumnCountByte = 17;
+            const FormatBytes& format = section_format(text[offset]);
+            const int columns = format.size() > kColumnCountByte
+                                    ? static_cast<unsigned char>(format[kColumnCountByte]) : 1;
+            return {number, std::max(columns, 1), is_empty};
+        }
+    }
+    return {number, 1, is_empty};
+}
+
 Position Document::clamp(Position position) const {
     position.paragraph = std::min(position.paragraph, paragraphs_.size() - 1);
     position.offset = std::min(position.offset, paragraphs_[position.paragraph].size());

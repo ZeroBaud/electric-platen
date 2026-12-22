@@ -143,9 +143,17 @@ void init_theme() {
     init_pair(MENU, COLOR_BLACK, COLOR_WHITE);
     init_pair(MENU_SEL, COLOR_WHITE, COLOR_BLACK);
     init_pair(MENU_KEY, COLOR_RED, COLOR_WHITE);
+    init_pair(FORMAT_YELLOW, COLOR_YELLOW, COLOR_BLUE);
+    init_pair(FORMAT_GREEN, COLOR_GREEN, COLOR_BLUE);
+    init_pair(FORMAT_RED, COLOR_RED, COLOR_BLUE);
+    init_pair(FORMAT_CYAN, COLOR_CYAN, COLOR_BLUE);
+    init_pair(FORMAT_BLACK, COLOR_BLACK, COLOR_BLUE);
+    init_pair(FORMAT_MAGENTA, COLOR_MAGENTA, COLOR_BLUE);
     init_pair(TEXT, COLOR_WHITE, COLOR_BLUE);
     init_pair(FRAME, COLOR_WHITE, COLOR_BLUE);
     init_pair(BREAK, COLOR_CYAN, COLOR_BLUE);
+    init_pair(USER_BREAK, COLOR_YELLOW, COLOR_BLUE);
+    init_pair(SECTION_BREAK, COLOR_GREEN, COLOR_BLUE);
     init_pair(STATUS, COLOR_BLACK, COLOR_CYAN);
     init_pair(DIALOG, COLOR_BLACK, COLOR_WHITE);
     init_pair(FIELD, COLOR_WHITE, COLOR_BLUE);
@@ -409,16 +417,32 @@ int ask(const Redraw& redraw, const std::string& title, const std::vector<std::s
 }
 
 std::optional<std::string> file_dialog(const Redraw& redraw, const std::string& title,
-                                       const std::string& initial, bool with_list, FormatChoice* format) {
-    fs::path dir = fs::current_path();
+                                       const std::string& initial, bool with_list, FormatChoice* format,
+                                       std::string* last_folder, const std::string& starting_folder) {
+    // Opening an iterator checks readability as well as existence, without throwing.
+    auto readable_folder = [](const fs::path& folder) {
+        std::error_code error;
+        fs::directory_iterator probe(folder, error);
+        return !error;
+    };
+    fs::path dir = last_folder ? fs::path(*last_folder) : fs::current_path();
+    if (!readable_folder(dir)) dir = starting_folder.empty() ? fs::current_path() : fs::path(starting_folder);
+    // Keep the shared state current on navigation, including cancellation.
+    auto remember_folder = [&] {
+        if (last_folder) *last_folder = dir.string();
+    };
     std::u32string name = from_utf8(initial);
     if (!initial.empty()) {
-        fs::path initial_path(initial);
-        if (initial_path.has_parent_path() && fs::is_directory(initial_path.parent_path())) {
+        const fs::path initial_path = fs::absolute(initial);
+        if (readable_folder(initial_path.parent_path())) {
             dir = fs::absolute(initial_path.parent_path());
             name = from_utf8(initial_path.filename().string());
         }
     }
+    // Without this, "../" would only strip the last name from a path such as
+    // "start/../other", and could end up back in "start".
+    dir = dir.lexically_normal();
+    remember_folder();
     std::vector<std::string> entries;   // "../", "name/", "file"
     // Fills `entries` from the folder: "../" first, then folders, then files.
     auto refresh_list = [&] {
@@ -535,6 +559,7 @@ std::optional<std::string> file_dialog(const Redraw& redraw, const std::string& 
                 const std::string& entry = entries[static_cast<size_t>(selected)];
                 if (entry.back() == '/') {
                     dir = (entry == "../" ? dir.parent_path() : dir / entry.substr(0, entry.size() - 1));
+                    remember_folder();
                     refresh_list();
                     selected = scroll = 0;
                     continue;
@@ -543,15 +568,22 @@ std::optional<std::string> file_dialog(const Redraw& redraw, const std::string& 
             }
             // A folder typed into the field opens it in the list.
             fs::path typed = dir / fs::path(to_utf8(name));
-            if (with_list && !name.empty() && fs::is_directory(typed)) {
+            if (!name.empty() && readable_folder(typed)) {
                 dir = typed.lexically_normal();
                 name.clear();
+                remember_folder();
                 refresh_list();
                 selected = scroll = 0;
                 continue;
             }
             auto chosen_path = result();
-            if (chosen_path) { curs_set(1); return chosen_path; }
+            if (chosen_path) {
+                const fs::path parent = fs::path(*chosen_path).parent_path();
+                if (readable_folder(parent)) dir = parent;
+                remember_folder();
+                curs_set(1);
+                return chosen_path;
+            }
             beep();
             continue;
         }

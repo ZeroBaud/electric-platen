@@ -41,7 +41,10 @@ Document parse_text(std::string_view bytes) {
 
 std::string format_text(const Document& document) {
     std::string output;
-    for (const auto& paragraph : document.paragraphs()) {
+    // Internal section markers are not Unicode; plain text stores them as form
+    // feeds, just as Word does, until section saving is implemented.
+    for (std::u32string paragraph : document.paragraphs()) {
+        for (char32_t& character : paragraph) character = stored_char(character);
         output += to_utf8(paragraph);
         output += '\n';
     }

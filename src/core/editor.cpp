@@ -42,6 +42,25 @@ void Editor::format_character(CharacterField field, int value) {
     }
 }
 
+void Editor::toggle_character(CharacterField field) {
+    bool all_on = character_value(current_format(), field) != 0;
+    if (has_selection()) {
+        all_on = true;
+        const Position first = std::min(*selection_start_, cursor_);
+        const Position last = std::max(*selection_start_, cursor_);
+        for (size_t paragraph = first.paragraph; paragraph <= last.paragraph; ++paragraph) {
+            const size_t start = paragraph == first.paragraph ? first.offset : 0;
+            const size_t end = paragraph == last.paragraph ? last.offset : document_[paragraph].size();
+            for (size_t offset = start; offset < end; ++offset)
+                all_on = all_on && character_value(document_.char_format(paragraph, offset), field);
+            // The paragraph mark is selected too when the selection runs past it.
+            if (paragraph < last.paragraph)
+                all_on = all_on && character_value(document_.mark_format(paragraph), field);
+        }
+    }
+    format_character(field, !all_on);
+}
+
 bool Editor::erase_selection() {
     if (!has_selection()) {
         selection_start_.reset();
@@ -92,9 +111,21 @@ void Editor::enter() {
     moved();
 }
 
+// Word stores a page break as the end of its paragraph.
+void Editor::page_break() {
+    type(U'\f');
+    enter();
+}
+
 void Editor::backspace() {
     if (erase_selection()) return;
     pending_format_.reset();
+    // The paragraph boundary created by a break is part of that single edit unit.
+    if (cursor_.offset == 0 && cursor_.paragraph > 0) {
+        const auto& previous = document_[cursor_.paragraph - 1];
+        if (!previous.empty() && is_break(previous.back()))
+            cursor_ = document_.erase_before(cursor_);
+    }
     Position before = cursor_;
     cursor_ = document_.erase_before(cursor_);
     if (!(cursor_ == before)) modified_ = true;
@@ -107,7 +138,12 @@ void Editor::delete_char() {
     pending_format_.reset();
     size_t paragraphs_before = document_.size();
     size_t length_before = document_[cursor_.paragraph].size();
+    const auto& text = document_[cursor_.paragraph];
+    // Deleting the rule also removes its paragraph boundary, restoring the text flow.
+    const bool joins_break = cursor_.offset < text.size() && is_break(text[cursor_.offset]) &&
+                             cursor_.offset + 1 == text.size() && cursor_.paragraph + 1 < document_.size();
     cursor_ = document_.erase_at(cursor_);
+    if (joins_break) cursor_ = document_.erase_at(cursor_);
     if (document_.size() != paragraphs_before || document_[cursor_.paragraph].size() != length_before) modified_ = true;
     relayout();
     moved();
@@ -149,7 +185,15 @@ void Editor::line_start() {
 void Editor::line_end() {
     pending_format_.reset();
     const Line& current_line = layout_.lines()[line()];
-    cursor_ = layout_.position_at(line(), current_line.length);
+    const size_t text_end = current_line.start + current_line.length;
+    const auto& paragraph = document_[current_line.paragraph];
+    // Before a rule, End reaches the insertion point after all the text. That
+    // position belongs to the rule's line; ordinary wrap boundaries still stop
+    // one character short so End stays on the wrapped line.
+    if (text_end < paragraph.size() && is_break(paragraph[text_end]))
+        cursor_ = {current_line.paragraph, text_end};
+    else
+        cursor_ = layout_.position_at(line(), current_line.length);
     moved();
 }
 

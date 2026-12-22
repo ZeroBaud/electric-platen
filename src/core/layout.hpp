@@ -21,6 +21,9 @@ struct Line {
     size_t start;      // first character
     size_t length;     // characters, including spaces it ends with
     bool last;         // last line of its paragraph
+    size_t page_number = 1; // cached page for frequent screen queries
+    size_t page_line = 1;   // cached body line; rules do not consume one
+    bool automatic_page = false; // draw a boundary only when text fills a page
 };
 
 class Layout {
@@ -33,8 +36,8 @@ public:
     size_t line_of(Position position) const;           // line holding a position
     size_t column_of(Position position) const;         // column on that line
     Position position_at(size_t line, size_t column) const;  // nearest position
-    size_t page_of(size_t line) const { return line / static_cast<size_t>(body_lines_) + 1; }
-    size_t line_on_page(size_t line) const { return line % static_cast<size_t>(body_lines_) + 1; }
+    size_t page_of(size_t line) const { return lines_[line].page_number; }
+    size_t line_on_page(size_t line) const { return lines_[line].page_line; }
     size_t pages() const;
 
 private:
@@ -48,7 +51,8 @@ private:
 char32_t display_char(char32_t character, bool special_field);
 
 // Lines of one paragraph at a given width: break after the last space that
-// fits (spaces may hang past the edge), or split a word longer than a line.
+// fits (spaces may hang past the edge), or split a word longer than a line. A
+// page or section break gets a line to itself, as it is drawn as a rule.
 std::vector<Line> wrap(const std::u32string& text, size_t paragraph, size_t width);
 
 }  // namespace ep
