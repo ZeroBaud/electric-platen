@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -56,10 +57,18 @@ inline int folder_selection(const std::vector<std::string>& folders, const std::
     const auto found = std::find(folders.begin(), folders.end(), child);
     return found == folders.end() ? 0 : static_cast<int>(found - folders.begin());
 }
+// Metadata belongs only to files discovered in the current folder.
+struct FileMetadata {
+    std::uintmax_t bytes = 0; // Size from the directory entry, never from a place destination.
+    std::filesystem::file_time_type changed{}; // Modification time cached during listing.
+    bool size_known = false; // An inaccessible size stays blank rather than guessed.
+    bool date_known = false; // An inaccessible date stays blank rather than guessed.
+};
 // One read yields separate lists; errors leave navigation at its previous location.
 struct FolderContents {
     std::vector<std::string> folders;
     std::vector<std::string> files;
+    std::map<std::string, FileMetadata> metadata; // Cached alongside names for display without further I/O.
     std::error_code error;
 };
 // Read only the current folder, excluding hidden names and non-file objects.
@@ -72,7 +81,16 @@ inline FolderContents read_folder(const std::filesystem::path& folder, FileFilte
             std::error_code kind_error;
             if (entry->is_directory(kind_error)) contents.folders.push_back(name);
             else if (entry->is_regular_file(kind_error) && matches_file_filter(name, filter))
+            {
                 contents.files.push_back(name);
+                FileMetadata metadata;
+                metadata.bytes = entry->file_size(kind_error);
+                metadata.size_known = !kind_error;
+                kind_error.clear();
+                metadata.changed = entry->last_write_time(kind_error);
+                metadata.date_known = !kind_error;
+                contents.metadata.emplace(name, metadata);
+            }
         }
         entry.increment(contents.error);
     }

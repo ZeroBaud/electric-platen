@@ -17,8 +17,7 @@ For building and using it, see the [README](../README.md).
   new ones open in Word for DOS.
 - The same program runs on Linux, Windows and MS-DOS.
 
-Not aims: later Word formats (Word for Windows `.doc`, `.docx`), a
-mouse-driven graphical interface.
+Not aims: Word for Windows `.doc` files, a mouse-driven graphical interface.
 
 ## Platforms
 
@@ -26,8 +25,10 @@ mouse-driven graphical interface.
   standard C++20: no operating-system calls, no extra libraries.
 - The screen uses curses: ncurses on Linux, PDCurses on Windows and DOS.
   Calls that only ncurses has stay inside the screen code.
-- Everything drawn on screen exists in DOS code page 437, so the DOS screen
-  can show it.
+- Each system shows the best it can: 256 colours, shading and real italics in
+  Linux and Windows terminals. Nothing is held back because plain DOS text
+  lacks it. Symbols and shades live in one table each, with a stand-in for
+  screens that can do less; DOS gets its own drawing of the same design.
 - Printing will go to the printer port on DOS, the print spooler on Windows
   and CUPS on Linux.
 - MS-DOS means a 386 or newer, built with DJGPP (GCC for 32-bit DOS), which
@@ -88,9 +89,9 @@ Modelled on Word for DOS 5.5:
   Reset restores only the current part from the
   last chosen scheme. Colors OK saves independently of Preferences cancellation.
   Preview and swatch pairs are private and fit an eight-colour terminal's 64 pairs;
-  monochrome terminals show colour names. Blue is the default (ribbon black on cyan, ruler blue on white);
+  monochrome terminals show colour names. Platen is the default, with named 256-colour shades and explicit terminal fallbacks; Blue,
   Black and Black and White are complete alternatives. The latter uses the
-  monochrome formatting attributes. Core data names sixteen DOS colours,
+  monochrome formatting attributes. Core data names sixteen DOS colours and the Platen shades,
   parses settings and rejects invisible foreground/background choices. Breaks
   and formatting inherit the document background. The screen checks runtime colour and pair limits; OK applies the
   palette without restarting.
@@ -113,7 +114,7 @@ as before, apart from the DOS underline default. Preview rules use the editor's
 CP437 solid and double line characters.
 
 Shortcut letters use Menu letter colour and underline, retaining the item's
-background. Highlighted letter defaults to bright yellow in all three schemes
+background. Highlighted letter defaults to bright yellow in all four schemes
 and is saved as `color_highlighted_letter`. A letter matching its background
 uses the item's text colour instead. Black and White and terminals without
 colour use bold and underline. Disabled items have no shortcut emphasis.
@@ -158,12 +159,12 @@ Word files keep inserted breaks. Plain text writes character 12, but opening
 plain text still drops it.
 
 Open and Save As have scrolling folders on the left and files on the right,
-with File type below. Alt+N, Alt+D, Alt+F and Alt+T focus the name, folders,
+with all file types shown as radio choices below. Alt+N, Alt+D, Alt+F and Alt+T focus the name, folders,
 files and type. Enter opens a folder or accepts a file; moving through the files
 fills in the name. Open filters documents, Word, text or all files without
 restricting typed names. Its filter lasts until exit. Save As lists the chosen
 format. Jump targets are discovered without accessing their destinations.
-The boxes grow on larger screens; long names and paths show truncation marks.
+The boxes grow slightly on larger screens; long names and breadcrumb paths show ellipses. Files show cached sizes and modification dates from the listed folder.
 
 Open remembers the last folder browsed in Open or Save As, including cancelled
 dialogs, for the current run only. A startup file or a typed file path also sets
@@ -386,6 +387,9 @@ To do (not yet placed in the order above):
   chosen number; the section starts on the same page or a new one; number of
   columns; its own margins, header and footer, or those of the section before.
   Includes laying out columns and keeping sections when saving Word files.
+- A saved format that today's Word (Microsoft 365) opens, with the formatting,
+  sections and notes intact. Candidates: `.docx`, Word's own format now, or
+  `.rtf`, which is simpler and which Word 5.5 can also read. To be decided.
 - Electric Platen's own file format, for what Word 5.5 files can't hold. `.EPD`
   extends the Word 5.5 format: the same layout, with the additions (pictures,
   characters Word lacks) in an extra block that has its own version number.

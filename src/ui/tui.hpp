@@ -35,6 +35,7 @@ enum Pair : short {
     MENU_LETTER, MENU_SELECTED_LETTER, DIALOG_LETTER, DIALOG_SELECTED_LETTER,
     // Preview letters must not redefine live screen pairs.
     DRAFT_MENU_LETTER, DRAFT_SELECTED_LETTER,
+    EDGE_LIGHT, EDGE_DARK, SHADOW, BUTTON, // Raised furniture and preserved-cell shadows.
     BUTTON_SEL,     // focused button or list item: white on black
 };
 
@@ -53,6 +54,10 @@ void box(int row, int column, int height, int width, Pair pair, const std::strin
 void text(int row, int column, const std::string& utf8_text, int max_width = -1);
 int width_of(const std::string& utf8_text);
 
+// Darken existing cells while retaining their characters.
+void shadow(int top, int left, int height, int width);
+// Draw a sunken control, with a truthful optional vertical scroll thumb.
+void well(int top, int left, int height, int width, int total = 0, int first = 0);
 // --- Menus -------------------------------------------------------------------
 
 struct MenuItem {

@@ -1,6 +1,7 @@
 #pragma once
 // Screen geometry is shared by painting, cursor placement and page movement.
 #include <algorithm>
+#include "ui/appearance.hpp"
 #include "core/settings.hpp"
 
 namespace ep::ui {
@@ -20,7 +21,7 @@ struct ViewGeometry {
 };
 
 // Borders and scroll bars share cells; transient menus/messages overlay the text.
-inline ViewGeometry view_geometry(const ViewSettings& settings, int rows, int columns) {
+inline ViewGeometry view_geometry(const ViewSettings& settings, int rows, int columns, int page_columns = 0) {
     ViewGeometry geometry{};
     int next_row = settings.menu ? 1 : 0;
     geometry.ribbon_row = settings.ribbon ? next_row++ : -1;
@@ -36,6 +37,12 @@ inline ViewGeometry view_geometry(const ViewSettings& settings, int rows, int co
     const int right_edge = settings.window_borders || settings.vertical_scroll ? 1 : 0;
     geometry.text_height = std::max(1, geometry.window_bottom - next_row + 1 - bottom_edge);
     geometry.text_width = std::max(1, columns - geometry.text_left - right_edge);
+    // Keep one cell after a full line for its insertion cursor.
+    if (page_columns > 0) {
+        const int inset = page_inset(geometry.text_width, page_columns+1);
+        geometry.text_left += inset;
+        geometry.text_width = std::min(geometry.text_width, page_columns+1);
+    }
     return geometry;
 }
 

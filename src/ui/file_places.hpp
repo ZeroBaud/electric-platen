@@ -21,7 +21,7 @@ inline void append_place_entries(std::vector<FilePlace>& places, const std::file
     std::filesystem::directory_iterator entry(container, error), end;
     while (!error && entry != end) {
         const auto path = entry->path();
-        places.push_back({path.string(), path});
+        places.push_back({path.filename().string(), path});
         entry.increment(error);
     }
 }

@@ -1607,7 +1607,7 @@ TEST(color_names_and_parts) {
         for (int color_index = 0; color_index < kColorCount; ++color_index) {
             const auto foreground = static_cast<Color>(color_index);
             const auto background = foreground == Color::Blue ? Color::White : Color::Blue;
-            std::string input = "color_text = " + std::string(background == Color::White ? "black" : "white") +
+            std::string input = "color_scheme = blue\ncolor_text = " + std::string(background == Color::White ? "black" : "white") +
                                 " on " + std::string(color_name(background)) + "\n";
             input += "color_" + std::string(color_part_name(part)) + " = " + std::string(color_name(foreground));
             if (!text_color_only(part)) input += " on " + std::string(color_name(background));
@@ -1622,9 +1622,9 @@ TEST(color_names_and_parts) {
 TEST(color_invalid_and_invisible) {
     const auto defaults = color_scheme(ColorScheme::Blue);
     const auto invalid = parse_settings("color_ribbon = orange on cyan\ncolor_italic = yellow on red\n");
-    CHECK(invalid.palette == defaults);
+    CHECK(invalid.palette == color_scheme(ColorScheme::Platen));
     const auto invisible = parse_settings("color_ribbon = cyan on cyan\ncolor_italic = blue\n");
-    CHECK(invisible.palette == defaults);
+    CHECK(invisible.palette == color_scheme(ColorScheme::Platen));
     const auto black_background = parse_settings("color_text = white on black\ncolor_hidden = black\n");
     CHECK(!invisible_part(black_background.palette));
     auto palette = defaults;
@@ -1711,7 +1711,7 @@ TEST(optional_formatting_colors) {
     }
     const auto inherited = parse_settings("color_bold = same as document text\n"
                                           "color_underline = same as document text\n");
-    CHECK(inherited.palette == color_scheme(ColorScheme::Blue));
+    CHECK(inherited.palette == color_scheme(ColorScheme::Platen));
     auto palette = inherited.palette;
     palette.parts[static_cast<size_t>(ColorPart::Text)].foreground = Color::BrightGreen;
     CHECK(effective_color(palette, ColorPart::Bold).foreground == Color::BrightGreen);
@@ -3109,4 +3109,90 @@ TEST(paragraph_external_style_notice) {
     CHECK(!editor.word_save_blocked());
     CHECK(editor.column() == 1);
     std::filesystem::remove(path);
+}
+
+// Migration distinguishes untouched Blue defaults from any deliberate old colour choice.
+TEST(platen_settings_migration) {
+    const auto platen = color_scheme(ColorScheme::Platen);
+    CHECK(parse_settings("").palette == platen);
+    CHECK(parse_settings("# retained\ncolor_text = white on blue\n").palette == platen);
+    CHECK(parse_settings("color_scheme = blue\n").palette == color_scheme(ColorScheme::Blue));
+    auto custom = color_scheme(ColorScheme::Blue);
+    custom.parts[static_cast<size_t>(ColorPart::Ribbon)] = {Color::Red, Color::Cyan};
+    CHECK(parse_settings("color_ribbon = red on cyan\n").palette == custom);
+    CHECK(parse_settings("color_attributes = on\n").palette.monochrome);
+    SettingsFile settings;
+    settings.lines = {"# retained", "future = yes", "color_text = white on blue # text comment"};
+    auto saved = format_settings(settings);
+    CHECK(saved.find("color_scheme = platen\n") != std::string::npos);
+    CHECK(saved.find("color_text =") == std::string::npos);
+    CHECK(saved.find("# text comment") != std::string::npos);
+    CHECK(saved.find("future = yes") != std::string::npos);
+    settings.palette.parts[static_cast<size_t>(ColorPart::Field)].foreground = Color::Red;
+    saved = format_settings(settings);
+    CHECK(saved.find("color_field = red on field white") != std::string::npos);
+    CHECK(parse_settings(saved).palette == settings.palette);
+    reset_color_part(settings.palette, ColorPart::Field, ColorScheme::Platen);
+    CHECK(settings.palette == platen);
+    for (const auto scheme : {ColorScheme::Platen, ColorScheme::Blue, ColorScheme::Black, ColorScheme::BlackAndWhite}) {
+        settings.palette = color_scheme(scheme);
+        CHECK(parse_settings(format_settings(settings)).palette == settings.palette);
+    }
+}
+
+// Palette reduction covers every named shade, including monochrome and scarce colour tables.
+// Files saved by earlier builds hold every colour, with the defaults of their
+// time; none of that is a choice, so they get the new look too.
+TEST(platen_replaces_earlier_blue_defaults) {
+    const std::string saved = "color_text = white on blue\ncolor_section_break = green\n"
+        "color_double_underline = green\ncolor_strike = bright red\ncolor_combination = magenta\ncolor_hidden = dark grey\n";
+    CHECK(parse_settings(saved).palette == color_scheme(ColorScheme::Platen));
+    // One colour that never was a default keeps the whole palette as it is.
+    CHECK(!(parse_settings(saved + "color_italic = bright red\n").palette == color_scheme(ColorScheme::Platen)));
+}
+
+TEST(platen_shade_standins) {
+    CHECK(shade_index(Color::PageBlue, 256) == 18);
+    CHECK(shade_index(Color::PageBlue, 16) == 4);
+    CHECK(shade_index(Color::PageBlue, 8) == 4);
+    for (int shade = 17; shade <= static_cast<int>(Color::ItalicInk); ++shade) {
+        CHECK(shade_index(static_cast<Color>(shade), 0) == 0);
+        CHECK(shade_index(static_cast<Color>(shade), 8) < 8);
+        CHECK(shade_index(static_cast<Color>(shade), 16) < 16);
+        CHECK(shade_index(static_cast<Color>(shade), 256) < 256);
+    }
+}
+
+// Display arithmetic is independent of curses and includes both scroll endpoints.
+TEST(platen_display_measurements) {
+    CHECK(ui::scroll_thumb(7, 7, 0, 5).length == 0);
+    CHECK(ui::scroll_thumb(100, 20, 0, 10).length == 2);
+    CHECK(ui::scroll_thumb(100, 20, 80, 10).offset == 8);
+    CHECK(ui::scroll_thumb(100, 20, 40, 10).offset == 4);
+    CHECK(ui::shortened_name("abcdefgh", 5) == "abcd…");
+    CHECK(ui::shortened_name("abcdefgh", 5, true) == "…efgh");
+    CHECK(ui::shortened_name("éééééé", 4) == "ééé…");
+    CHECK(ui::file_size_label(0) == "0 B");
+    CHECK(ui::file_size_label(1024) == "1 K");
+    CHECK(ui::file_size_label(1025) == "2 K");
+    CHECK(ui::file_size_label(1048576) == "1 M");
+    std::tm civil{};
+    civil.tm_year = 126; civil.tm_mon = 11; civil.tm_mday = 23; civil.tm_hour = 12;
+    const auto today = std::mktime(&civil);
+    CHECK(ui::file_date_label(today, today) == "Today");
+    civil.tm_mday = 22;
+    CHECK(ui::file_date_label(std::mktime(&civil), today) == "Yesterday");
+    civil.tm_mon = 9; civil.tm_mday = 31;
+    CHECK(ui::file_date_label(std::mktime(&civil), today) == "Oct 31");
+    civil.tm_year = 125;
+    CHECK(ui::file_date_label(std::mktime(&civil), today) == "Oct 31 2025");
+    for (int columns : {80, 145}) {
+        const auto plain = ui::view_geometry(ViewSettings{}, 25, columns);
+        const auto centred = ui::view_geometry(ViewSettings{}, 25, columns, 65);
+        const int left_gap = centred.text_left-plain.text_left;
+        const int right_gap = plain.text_width-left_gap-centred.text_width;
+        CHECK(left_gap+centred.text_width+right_gap == plain.text_width);
+        CHECK(std::abs(left_gap-right_gap) <= 1);
+    }
+    CHECK(ui::symbol(ui::Symbol::Step, true) == ">");
 }

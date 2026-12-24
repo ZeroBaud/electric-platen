@@ -327,7 +327,7 @@ int Screen::run() {
 
 // Keep screen dimensions out of the editor and avoid duplicated row arithmetic.
 ui::ViewGeometry Screen::geometry() const {
-    return ui::view_geometry(settings_.view, LINES, COLS);
+    return ui::view_geometry(settings_.view, LINES, COLS, editor_.page().columns);
 }
 
 void Screen::draw_base() {
@@ -347,8 +347,8 @@ void Screen::draw_base() {
     if (cursor_row >= first_row_ + static_cast<size_t>(height)) first_row_ = cursor_row - static_cast<size_t>(height) + 1;
     const size_t cursor_col = editor_.column() - 1;
     if (cursor_col < first_column_) first_column_ = cursor_col;
-    if (cursor_col >= first_column_ + static_cast<size_t>(width) - 1)
-        first_column_ = cursor_col - static_cast<size_t>(width) + 2;
+    if (cursor_col >= first_column_ + static_cast<size_t>(width))
+        first_column_ = cursor_col - static_cast<size_t>(width) + 1;
 
     // Menu bar and ribbon.
     ui::fill(0, 0, LINES, COLS, ui::TEXT);
@@ -357,18 +357,28 @@ void Screen::draw_base() {
         ui::fill(view.ribbon_row, 0, 1, COLS, ui::RIBBON);
         attrset(ui::attribute(ui::RIBBON));
         const FormatBytes current_format = editor_.current_format();
-        ui::text(view.ribbon_row, 1, "Font:[" + font_label(printer_, current_format) + "] " + size_label(current_format),
-                 COLS >= 36 ? COLS - 14 : COLS - 2);
+        ui::text(view.ribbon_row, 2, "Font");
+        const auto font = font_label(printer_, current_format);
+        const int font_width = std::min(ui::width_of(font)+2, 29);
+        ui::fill(view.ribbon_row, 8, 1, font_width+1, ui::FIELD);
+        attrset(ui::attribute(ui::FIELD));
+        ui::text(view.ribbon_row, 9, font, font_width-2);
+        ui::text(view.ribbon_row, 8+font_width, "▼");
+        attrset(ui::attribute(ui::RIBBON));
+        ui::text(view.ribbon_row, 12+font_width, "Size");
+        ui::fill(view.ribbon_row, 18+font_width, 1, 9, ui::FIELD);
+        attrset(ui::attribute(ui::FIELD));
+        ui::text(view.ribbon_row, 19+font_width, size_label(current_format), 7);
         if (COLS >= 36) {
             // Bold, italic and underline indicators at the right, lit when on.
             const CharacterField fields[] = {CharacterField::Bold, CharacterField::Italic, CharacterField::Underline};
-            const char* labels[] = {"Bld", "Ital", "Ul"};
-            const int columns_from_right[] = {12, 8, 3};
+            const char* labels[] = {" B ", " I ", " U "};
+            const int columns_from_right[] = {14, 10, 6};
             for (int indicator = 0; indicator < 3; ++indicator) {
                 bool is_on = character_value(current_format, fields[indicator]);
                 if (fields[indicator] == CharacterField::Underline)
                     is_on = is_on || character_value(current_format, CharacterField::DoubleUnderline);
-                attrset(ui::attribute(ui::RIBBON) | (is_on ? A_REVERSE | A_BOLD : A_NORMAL));
+                attrset(ui::attribute(is_on ? ui::BUTTON_SEL : ui::BUTTON) | (is_on ? A_BOLD : A_NORMAL));
                 ui::text(view.ribbon_row, COLS - columns_from_right[indicator], labels[indicator]);
             }
         }
@@ -376,10 +386,23 @@ void Screen::draw_base() {
 
     // Document window.
     std::string title = base_name(editor_.filename()) + (editor_.modified() ? " *" : "");
-    if (settings.window_borders)
-        ui::box(view.window_top, 0, view.window_bottom - view.window_top + 1, COLS, ui::FRAME, title);
+    if (settings.window_borders) {
+        ui::fill(view.window_top, 0, 1, COLS, ui::FRAME);
+        attrset(ui::attribute(ui::FRAME));
+        ui::text(view.window_top, std::max(1, (COLS-ui::width_of(title))/2), title, COLS-2);
+        // Slim edges remain independently switchable with the title strip.
+        for (int row = view.window_top+1; row <= view.window_bottom; ++row) {
+            attrset(ui::attribute(ui::TEXT));
+            ui::text(row, 0, ui::symbol(ui::Symbol::LeftEdge));
+        }
+    }
     if (settings.ruler) {
-        const auto ruler = ruler_text(editor_.page().columns);
+        // Measure the actual page without implying editable tab stops or alignment controls.
+        std::u32string ruler(static_cast<size_t>(editor_.page().columns), U'·');
+        for (size_t column = 1; column < ruler.size(); ++column) {
+            if (column % 10 == 0) ruler[column] = static_cast<char32_t>(U'0' + (column/10)%10);
+            else if (column % 5 == 0) ruler[column] = U'┴';
+        }
         ui::fill(view.ruler_row, view.text_left, 1, width, ui::RULER);
         attrset(ui::attribute(ui::RULER));
         if (first_column_ < ruler.size())
@@ -471,38 +494,37 @@ void Screen::draw_base() {
         int track = height - 2;
         mvaddch(view.text_top, COLS - 1, ACS_UARROW);
         mvaddch(view.text_top + height - 1, COLS - 1, ACS_DARROW);
-        mvvline(view.text_top + 1, COLS - 1, ACS_CKBOARD, track);
+        mvvline(view.text_top + 1, COLS - 1, ' ' | ui::attribute(ui::BUTTON), track);
         size_t total = std::max<size_t>(rows.size(), 1);
-        int thumb = static_cast<int>(cursor_row * static_cast<size_t>(track) / total);
-        mvaddch(view.text_top + 1 + std::min(thumb, track - 1), COLS - 1, ' ' | A_REVERSE);
+        const auto thumb = ui::scroll_thumb(static_cast<int>(total), height, static_cast<int>(first_row_), track);
+        for (int cell = 0; cell < thumb.length; ++cell)
+            mvaddch(view.text_top + 1 + thumb.offset + cell, COLS - 1, ' ' | A_REVERSE);
     }
-    if (settings.horizontal_scroll && COLS >= 6) {
+    if (settings.horizontal_scroll && page_width > static_cast<size_t>(width) && COLS >= 6) {
         int bar_row = view.window_bottom;
         int track = COLS - 4;
         mvaddch(bar_row, 1, ACS_LARROW);
         mvaddch(bar_row, COLS - 2, ACS_RARROW);
         mvhline(bar_row, 2, ACS_CKBOARD, track);
         size_t span = std::max(page_width, static_cast<size_t>(1));
-        int thumb = static_cast<int>(std::min(cursor_col, span) * static_cast<size_t>(track) / (span + 1));
-        mvaddch(bar_row, 2 + std::min(thumb, track - 1), ' ' | A_REVERSE);
+        const auto thumb = ui::scroll_thumb(static_cast<int>(span), width, static_cast<int>(first_column_), track);
+        for (int cell = 0; cell < thumb.length; ++cell)
+            mvaddch(bar_row, 2 + thumb.offset + cell, ' ' | A_REVERSE);
     }
 
     // A hidden message bar overlays the final row only while there is something to report.
     if (settings.status_bar) {
         ui::fill(view.status_row, 0, 1, COLS, ui::STATUS);
         attrset(ui::attribute(ui::STATUS));
-        std::string position_text = "Pg" + std::to_string(editor_.page_number());
-        if (settings.line_numbers) position_text += " Li" + std::to_string(editor_.line_on_page());
-        position_text += " Co" + std::to_string(editor_.column());
-        ui::text(view.status_row, 0, position_text, COLS);
-        const std::string program = COLS >= 60 ? "Electric Platen" : "EP";
-        if (COLS > 40) ui::text(view.status_row, (COLS - 10) / 2, "<F1=Help>");
-        ui::text(view.status_row,
-                 std::max(COLS - ui::width_of(program) - 1, ui::width_of(position_text) + 1), program);
+        std::string position_text = "Page " + std::to_string(editor_.page_number()) + " of " + std::to_string(layout.pages());
+        if (settings.line_numbers) position_text += "   │ Line " + std::to_string(editor_.line_on_page());
+        position_text += "   Col " + std::to_string(editor_.column());
+        ui::text(view.status_row, 1, position_text, COLS-24);
+        ui::text(view.status_row, std::max(COLS - 2 - ui::width_of(printer_.name), ui::width_of(position_text) + 2), printer_.name, 21);
     }
     const std::string help = !help_override_.empty() ? help_override_
                            : !message_.empty() ? message_
-                           : settings.message_bar ? "Esc or F10 for menus. Alt+letter opens a menu." : "";
+                           : settings.message_bar ? " Esc  Menus    F1  About    Ctrl+S  Save    Ctrl+F  Search" : "";
     if (settings.message_bar || !help.empty()) {
         ui::fill(view.message_row, 0, 1, COLS, ui::MESSAGE);
         attrset(ui::attribute(ui::MESSAGE));
@@ -616,7 +638,7 @@ void Screen::command(int id) {
         case SEARCH: case REPLACE: {
             const auto selected = editor_.selected_text();
             if (!selected.empty()) editor_.search.text = selected;
-            ui::search_dialog([this] { draw(); }, editor_, id == REPLACE,
+            ui::search_dialog([this] { draw_base(); }, editor_, id == REPLACE,
                               [this](const std::string& note) { message(note); });
             break;
         }

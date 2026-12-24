@@ -16,7 +16,7 @@ Pg1 Li1 Co15                <F1=Help>                Electric Platen
 Esc or F10 for menus. Alt+letter opens a menu.
 ```
 
-Version 0.0.7. Early days: editing, character formatting and files work; printing is next.
+Version 0.0.8. Early days: editing, character formatting and files work; printing is next.
 
 ## Features
 
@@ -112,7 +112,7 @@ Without a selection they affect the text typed next. Ctrl+I remains Tab.
 **File > Printer Setup** chooses the font description.
 Save as Word to keep formatting; plain text cannot store it. Terminal cells
 approximate some attributes. Preferences > Colors assigns colours to each screen
-part, break line and formatting group. Blue, Black and Black and White schemes
+part, break line and formatting group. Platen (the default), Blue, Black and Black and White schemes
 provide starting choices; Reset this part restores the last chosen scheme. Black and White uses terminal
 attributes for formatting. Bold and underline retain their attributes and can have optional colours.
 See [Fonts](docs/design.md#fonts).
@@ -163,7 +163,7 @@ bold takes priority over underline when both have colours. DOS defaults underlin
 to bright cyan because colour text screens cannot underline (not yet run on DOS).
 
 Shortcut letters use Menu letter colour and underline, retaining the item's
-background. Highlighted letter defaults to bright yellow in all three schemes
+background. Highlighted letter defaults to bright yellow in all four schemes
 and is saved as `color_highlighted_letter`. A letter matching its background
 uses the item's text colour instead. Black and White and terminals without
 colour use bold and underline. Disabled items have no shortcut emphasis.
@@ -183,12 +183,12 @@ Word files keep inserted breaks. Plain text writes character 12, but opening
 plain text still drops it.
 
 Open and Save As have scrolling folders on the left and files on the right,
-with File type below. Alt+N, Alt+D, Alt+F and Alt+T focus the name, folders,
+with all file types shown as radio choices below. Alt+N, Alt+D, Alt+F and Alt+T focus the name, folders,
 files and type. Enter opens a folder or accepts a file; moving through the files
 fills in the name. Open filters documents, Word, text or all files without
 restricting typed names. Its filter lasts until exit. Save As lists the chosen
 format. Jump targets are discovered without accessing their destinations.
-The boxes grow on larger screens; long names and paths show truncation marks.
+The boxes grow slightly on larger screens; long names and breadcrumb paths show ellipses. Files show cached sizes and modification dates from the listed folder.
 
 Open remembers the last folder browsed in Open or Save As, including cancelled
 dialogs, for the current run only. A startup file or a typed file path also sets

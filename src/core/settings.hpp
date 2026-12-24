@@ -31,16 +31,38 @@ bool show_all(const ViewSettings& view);
 // Toggle all three symbol choices together.
 void set_show_all(ViewSettings& view, bool enabled);
 
-// The sixteen DOS screen colours, independent of curses numeric values.
+// DOS choices and named Platen shades remain independent of curses pair numbers.
 enum class Color { Black, Red, Green, Yellow, Blue, Magenta, Cyan, White,
     DarkGrey, BrightRed, BrightGreen, BrightYellow, BrightBlue, BrightMagenta, BrightCyan, BrightWhite,
-    Inherit }; // Optional formatting colours can follow the document foreground.
+    Inherit, // Optional formatting follows the document foreground.
+    PageBlue, // Deep blue writing surface (palette 18).
+    PageInk, // Soft white document text (253).
+    PaperWhite, // Bright titles and emphasis (231).
+    BarGrey, // Neutral menu and panel surface (252).
+    InkBlack, // Dark panel lettering (16).
+    HotRed, // Shortcut letters (160).
+    EdgeLight, // Lit raised edges (231).
+    EdgeDark, // Shaded raised edges (243).
+    RibbonBlue, // Muted ribbon surface (61).
+    RulerBlue, // Ruler surface (24).
+    TitleTeal, // Title and hint strips (30).
+    FieldWhite, // Sunken editing surface (255).
+    AccentBlue, // Selection and default action (25).
+    ShadowBack, // Darkened underlying background (233).
+    ShadowInk, // Darkened underlying characters (240).
+    ButtonGrey, // Raised secondary buttons (247).
+    ControlGrey, // Ribbon controls and arrow cells (250).
+    TrackGrey, // Quiet scroll track and ruler gutter (236).
+    RulerTick, // Muted ruler ticks (74).
+    RulerNumber, // Brighter ruler numerals (159).
+    ItalicInk // Warm italic lettering (229).
+};
 // Number of named basic colours available on every supported colour terminal.
 constexpr int kBasicColorCount = 8;
 // Number of saved explicit colours, excluding the inheritance choice.
 constexpr int kColorCount = 16;
 // Number of complete starting palettes in the scheme picker.
-constexpr int kColorSchemeCount = 3;
+constexpr int kColorSchemeCount = 4;
 // Every independently editable part of the screen, in dialog order.
 enum class ColorPart {
     Text, Frame, Ribbon, Ruler, Menu, MenuHighlight, MenuLetter, Status, Message,
@@ -60,11 +82,12 @@ constexpr size_t kColorPartCount = static_cast<size_t>(ColorPart::Count);
 struct Palette {
     std::array<PartColor, kColorPartCount> parts;
     bool monochrome = false;
-    // Compare whole drafts to avoid rewriting unchanged preferences.
-    bool operator==(const Palette&) const = default;
+    int scheme = 0; // Retain the reset baseline even after one part is customised.
+    // Compare displayed choices independently of the reset baseline.
+    bool operator==(const Palette& other) const { return parts == other.parts && monochrome == other.monochrome; }
 };
 // Named starting palettes; every scheme supplies every part.
-enum class ColorScheme { Blue, Black, BlackAndWhite };
+enum class ColorScheme { Platen, Blue, Black, BlackAndWhite };
 // Return a complete, visible starting palette.
 Palette color_scheme(ColorScheme scheme);
 // Return the matching scheme index, or -1 for custom effective colours or attributes.
@@ -83,6 +106,8 @@ bool text_color_only(ColorPart part);
 PartColor effective_color(const Palette& palette, ColorPart part);
 // Choose a shortcut foreground on its actual surface, falling back when it would disappear.
 PartColor shortcut_color(PartColor surface, Color letter, int available_colors);
+// Map named Platen shades to the available palette without changing saved choices.
+int shade_index(Color color, int available_colors);
 // Reduce colours for display only and repair collisions after reduction.
 PartColor display_color(PartColor chosen, int available_colors);
 // Choose a formatting surface; existing formatting kinds take precedence.
@@ -93,7 +118,7 @@ std::optional<ColorPart> invisible_part(const Palette& palette);
 // Original lines accompany the choices so future settings survive an older program.
 struct SettingsFile {
     ViewSettings view;
-    Palette palette = color_scheme(ColorScheme::Blue);
+    Palette palette = color_scheme(ColorScheme::Platen);
     std::vector<std::string> lines;
 };
 

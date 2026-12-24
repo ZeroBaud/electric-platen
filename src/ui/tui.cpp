@@ -1,4 +1,5 @@
 #include "ui/tui.hpp"
+#include "ui/appearance.hpp"
 #include "core/codepage.hpp"
 #include "ui/dialog_keys.hpp"
 #include "ui/file_places.hpp"
@@ -101,13 +102,17 @@ void buttons_row(int row, int dialog_left, int dialog_width, const std::vector<s
                  int focus, int disabled = -1, int default_button = 0) {
     int total = 0;
     for (const auto& button : buttons) total += width_of(strip_ampersand(button)) + 6;
-    int column = dialog_left + std::max((dialog_width - total) / 2, 1);
+    int column = dialog_left + std::max(dialog_width - total - 3, 1);
     for (int button_index = 0; button_index < static_cast<int>(buttons.size()); ++button_index) {
         auto label = buttons[button_index];
         if (label == "Yes" || label == "No") label = "&" + label;
-        const int base = attribute(button_index == focus ? BUTTON_SEL : DIALOG) |
+        const int base = attribute(button_index == default_button || button_index == focus ? BUTTON_SEL : BUTTON) |
             (focus < 0 && button_index == default_button ? A_BOLD : 0) | (button_index == disabled ? A_DIM : 0);
-        draw_label(row, column, "< " + label + " >", base);
+        draw_label(row, column, "  " + label + "  ", base | (button_index == focus ? A_BOLD | A_UNDERLINE : 0));
+        attrset(attribute(EDGE_DARK));
+        text(row, column + width_of(strip_ampersand(label)) + 4, symbol(Symbol::HalfLower));
+        for (int cell = 0; cell < width_of(strip_ampersand(label)) + 4; ++cell)
+            text(row + 1, column + 1 + cell, symbol(Symbol::HalfUpper));
         column += width_of(strip_ampersand(label)) + 6;
     }
     attrset(A_NORMAL);
@@ -119,6 +124,13 @@ bool is_backspace(int status, wint_t key) {
 }
 
 }  // namespace
+
+// The keys that work right now, on the bottom line of the screen.
+static void hint_line(const std::string& keys) {
+    fill(LINES - 1, 0, 1, COLS, MESSAGE);
+    attrset(attribute(MESSAGE));
+    text(LINES - 1, 1, keys, COLS - 2);
+}
 
 bool choice_dialog(const Redraw& redraw, const std::string& title, std::vector<ChoiceRow>& rows) {
     // Tab order: the rows, then OK, then Cancel.
@@ -133,8 +145,8 @@ bool choice_dialog(const Redraw& redraw, const std::string& title, std::vector<C
     while (true) {
         redraw();
         const int width = std::min(COLS - 2, 64);
-        const int visible_rows = std::max(1, std::min(row_count, LINES - 9));
-        const int height = visible_rows + 7;   // borders, blank lines, hint and buttons
+        const int visible_rows = std::max(1, std::min(row_count, LINES - 8));
+        const int height = visible_rows + 6;   // title, blank lines, buttons and lower edge
         const int top = std::max(0, (LINES - height) / 2);
         const int left = std::max(0, (COLS - width) / 2);
         box(top, left, height, width, DIALOG, title);
@@ -143,14 +155,15 @@ bool choice_dialog(const Redraw& redraw, const std::string& title, std::vector<C
         const int first_visible = std::clamp(focus - visible_rows + 1, 0, std::max(0, row_count - visible_rows));
         for (int row_index = first_visible; row_index < std::min(row_count, first_visible + visible_rows); ++row_index) {
             const ChoiceRow& row = rows[static_cast<size_t>(row_index)];
-            attrset(attribute(row_index == focus ? BUTTON_SEL : DIALOG));
-            draw_label(top + 2 + row_index - first_visible, left + 2,
-                       labels[row_index] + ": " + row.options[static_cast<size_t>(row.chosen)],
-                       attribute(row_index == focus ? BUTTON_SEL : DIALOG));
+            // One line each, so all the character formats fit on a 25-line screen.
+            const int control_row = top + 2 + row_index - first_visible;
+            draw_label(control_row, left+2, labels[row_index]+":", attribute(DIALOG));
+            fill(control_row, left+28, 1, width-31, row_index == focus ? BUTTON_SEL : FIELD);
+            attrset(attribute(row_index == focus ? BUTTON_SEL : FIELD));
+            text(control_row, left+29, row.options[static_cast<size_t>(row.chosen)], width-33);
         }
-        attrset(attribute(DIALOG));
-        text(top + height - 4, left + 2, focus < row_count ? "Left/Right/Space: change" : "", width - 4);
-        buttons_row(top + height - 2, left, width, {"OK", "Cancel"}, focus - ok_focus);
+        if (focus < row_count) hint_line("Up/Down  Field    Left/Right  Change    Enter  OK    Esc  Cancel");
+        buttons_row(top + height - 3, left, width, {"OK", "Cancel"}, focus - ok_focus);
         curs_set(0);
         refresh();
 
@@ -211,7 +224,7 @@ enum ColorFocus { SchemeChoice, PartChoice, OkButton, CancelButton, ResetButton 
 // Keep private shortcut pairs before this range so an eight-colour screen still fits.
 constexpr short kDraftPair = BUTTON_SEL + 1;
 // Swatches have their own pairs so neither previews nor swatches recolour the editor.
-constexpr short kSwatchPair = kDraftPair + static_cast<short>(kColorPartCount);
+constexpr short kSwatchPair = kDraftPair + static_cast<short>(kColorPartCount) - 3;
 // Count the scheme, list and three actions.
 constexpr int kColorFocusCount = ResetButton + 1;
 // Colour screens need the base palette; smaller palettes use terminal attributes.
@@ -228,22 +241,30 @@ static short terminal_color(Color color) {
     const short colors[] = {COLOR_BLACK, COLOR_RED, COLOR_GREEN, COLOR_YELLOW,
                             COLOR_BLUE, COLOR_MAGENTA, COLOR_CYAN, COLOR_WHITE};
     const int index = static_cast<int>(color);
+    if (index >= kColorCount) return static_cast<short>(index);
     return colors[index % kBasicColorCount] + (index >= kBasicColorCount ? kBasicColorCount : 0);
 }
 // Never allocate a pair outside the terminal's advertised table.
 static void install_pair(short pair, PartColor chosen, bool swatch = false) {
     if (!usable_colors() || pair >= COLOR_PAIRS) return;
-    if (!swatch) chosen = display_color(chosen, shown_color_count());
+    if (!swatch) chosen = display_color(chosen, COLORS >= 256 ? 256 : shown_color_count());
     init_pair(pair, terminal_color(chosen.foreground), terminal_color(chosen.background));
 }
 // Missing pairs use plain attributes on unusually limited terminals.
 static int pair_attribute(short pair) {
     return usable_colors() && pair < COLOR_PAIRS ? COLOR_PAIR(pair) : A_NORMAL;
 }
+// These three samples never contain shortcut letters; reuse their private preview pairs.
+static short draft_pair(ColorPart part) {
+    if (part == ColorPart::Combination) return DRAFT_SELECTED_LETTER;
+    if (part == ColorPart::Bold) return PREVIEW;
+    if (part == ColorPart::Underline) return DRAFT_MENU_LETTER;
+    return kDraftPair + static_cast<short>(part);
+}
 // Install only private pairs; cancelled drafts never alter live pair definitions.
 static void draft_pairs(const Palette& palette) {
     for (size_t index = 0; index < kColorPartCount; ++index)
-        install_pair(kDraftPair + static_cast<short>(index),
+        install_pair(draft_pair(static_cast<ColorPart>(index)),
                      effective_color(palette, static_cast<ColorPart>(index)));
     for (short index = 0; index < shown_color_count(); ++index) {
         const auto color = static_cast<Color>(index);
@@ -254,7 +275,7 @@ static void draft_pairs(const Palette& palette) {
 static int draft_attribute(const Palette& palette, ColorPart part) {
     const bool monochrome = !usable_colors() || palette.monochrome;
     auto surface = monochrome && part >= ColorPart::Italic ? ColorPart::Text : part;
-    int result = pair_attribute(kDraftPair + static_cast<short>(surface));
+    int result = pair_attribute(draft_pair(surface));
     if (!usable_colors()) {
         switch (part) {
             case ColorPart::Menu: case ColorPart::Status: case ColorPart::Message:
@@ -282,12 +303,12 @@ static int draft_attribute(const Palette& palette, ColorPart part) {
 // All scheme choices remain visible, including an empty mark for custom colours.
 static void draw_schemes(int row, int column, const Palette& palette, int focus) {
     attrset(attribute(DIALOG) | (focus == SchemeChoice ? A_UNDERLINE : A_NORMAL));
-    const char* names[] = {"Blue", "Black", "Black and White"};
+    const char* names[] = {"Platen", "Blue", "Black", "Black and White"};
     draw_label(row, column, "Scheme: ", attribute(focus == SchemeChoice ? BUTTON_SEL : DIALOG));
     attrset(attribute(DIALOG));
     column += 8;
     for (int scheme = 0; scheme < kColorSchemeCount; ++scheme) {
-        const std::string label = std::string(matching_scheme(palette) == scheme ? "(o) " : "( ) ") + names[scheme];
+        const std::string label = (symbol(matching_scheme(palette) == scheme ? Symbol::RadioOn : Symbol::RadioOff) + " ") + names[scheme];
         text(row, column, label);
         column += static_cast<int>(label.size()) + 3;
     }
@@ -295,20 +316,20 @@ static void draw_schemes(int row, int column, const Palette& palette, int focus)
 // Keep the current part visible and show explicit scroll directions on the border.
 static void draw_parts(int top, int left, int rows, int selected, int focus) {
     constexpr int kListWidth = 28; // Leaves room for both named colour columns at eighty columns.
-    box(top, left, rows + 2, kListWidth, DIALOG, "Part");
+    draw_label(top-1, left+1, "Part", attribute(DIALOG));
+    well(top+1, left+1, rows, kListWidth-2, static_cast<int>(kColorPartCount), std::max(0, selected-rows+1));
     const int first = std::clamp(selected - rows + 1, 0, std::max(0, static_cast<int>(kColorPartCount) - rows));
     for (int offset = 0; offset < rows && first + offset < static_cast<int>(kColorPartCount); ++offset) {
         const int index = first + offset;
         attrset(attribute(index == selected ? BUTTON_SEL : DIALOG));
         // Paint the whole row first so selection remains solid beyond short labels.
-        text(top + 1 + offset, left + 1, std::string(kListWidth - 2, ' '));
+        text(top + 1 + offset, left + 1, std::string(kListWidth - 3, ' '));
         text(top + 1 + offset, left + 1, std::string(index == selected && focus == PartChoice ? "> " : "  ") +
              std::string(static_cast<ColorPart>(index) == ColorPart::CapitalsBaseline ?
-                 "Small caps / baseline" : color_part_label(static_cast<ColorPart>(index))), kListWidth - 2);
+                 "Small caps / baseline" : color_part_label(static_cast<ColorPart>(index))), kListWidth - 3);
     }
     attrset(attribute(DIALOG));
-    if (first > 0) text(top, left + 20, "^ more");
-    if (first + rows < static_cast<int>(kColorPartCount)) text(top + rows + 1, left + 20, "v more");
+    // The shared scroll thumb already shows the remaining range.
 }
 // One stretch of a sample line, drawn in the colours of its own part.
 struct SamplePiece { ColorPart part; std::string words; };
@@ -358,16 +379,19 @@ static int sample_attribute(const Palette& palette, ColorPart part) {
         return draft_attribute(palette, item) | A_BOLD | A_UNDERLINE;
     const short pair = part == ColorPart::MenuLetter ? DRAFT_MENU_LETTER : DRAFT_SELECTED_LETTER;
     install_pair(pair, shortcut_color(effective_color(palette, item),
-        palette.parts[static_cast<size_t>(part)].foreground, shown_color_count()));
+        palette.parts[static_cast<size_t>(part)].foreground, COLORS >= 256 ? 256 : shown_color_count()));
     return pair_attribute(pair) | A_UNDERLINE;
 }
 // Show only the chosen part, in its natural setting and without gaps of dialog colour.
 static void draw_sample(int top, int left, int rows, int width, const Palette& palette, ColorPart part) {
-    box(top, left, rows + 2, width, DIALOG, "Sample: " + std::string(color_part_label(part)));
+    // A sunken area, as a second raised box would cast its shadow on the description.
+    attrset(attribute(DIALOG));
+    text(top - 1, left, "Sample: " + std::string(color_part_label(part)), width);
+    well(top + 1, left, rows, width);
     const auto pieces = sample_pieces(part);
     attrset(sample_attribute(palette, pieces.front().part));
     for (int offset = 0; offset < rows; ++offset)
-        text(top + 1 + offset, left + 1, std::string(width - 2, ' '));
+        text(top + 1 + offset, left, std::string(width, ' '));
     const int row = top + 1 + rows / 2;
     // Break lines only make sense between lines of the document.
     const bool between_lines = part == ColorPart::AutoBreak || part == ColorPart::UserBreak ||
@@ -397,7 +421,7 @@ static void draw_color_grid(int top, int left, PartColor chosen, bool optional, 
         attrset(attribute(DIALOG));
         text(row, column, foreground && background ? "Both" : foreground ? "Fore" : background ? "Back" : "    ");
         text(row, column + 5, std::string(1, static_cast<char>('A' + position)));
-        if (usable_colors()) {
+        if (usable_colors() && kSwatchPair + static_cast<int>(color) < COLOR_PAIRS) {
             text(row, column + 6, "[");
             attrset(pair_attribute(kSwatchPair + static_cast<int>(color)));
             text(row, column + 7, "  ");
@@ -429,7 +453,9 @@ static void draw_color_actions(int row, int left, int focus, bool inherited, boo
     if (optional) hint += "S: same  ";
     if (!inherited) hint += "Shift+letter: back  ";
     hint += focus == SchemeChoice ? "Left/Right/Space: scheme" : "Up/Down: part";
-    text(row + 1, left + 2, hint);
+    fill(LINES-1, 0, 1, COLS, MESSAGE);
+    attrset(attribute(MESSAGE));
+    text(LINES-1, 1, hint, COLS-2);
 }
 // Scheme arrows replace the draft and remember the scheme used by Reset.
 static void change_scheme(wint_t key, int& last_scheme, Palette& draft) {
@@ -458,14 +484,14 @@ static bool colors_dialog(const Redraw& redraw, Palette& palette, const Redraw& 
     auto draft = palette;
     int focus = PartChoice;
     int selected = 0;
-    int last_scheme = std::max(0, matching_scheme(palette));
+    int last_scheme = palette.scheme;
     while (true) {
         redraw();
         // Cap the dialog at a readable desktop width; leave a cell at either side.
         const int width = std::min(COLS - 2, 110);
         // The list uses all space above the buttons; the sample stays below the fixed grid.
         // Eight rows of other furniture surround a list long enough for every part.
-        const int height = std::min(LINES, static_cast<int>(kColorPartCount) + 8);
+        const int height = std::min(LINES-1, static_cast<int>(kColorPartCount) + 8);
         const int rows = height - 8;
         // Five rows fit under the grid at 25 lines; more would only add empty space.
         const int sample_rows = std::min(height - 20, 5);
@@ -489,9 +515,11 @@ static bool colors_dialog(const Redraw& redraw, Palette& palette, const Redraw& 
         attrset(attribute(DIALOG));
         std::string description = std::string(color_name(effective.foreground)) + " on " +
             std::string(color_name(effective.background));
+        if (draft.parts[static_cast<size_t>(part)] == color_scheme(ColorScheme::Platen).parts[static_cast<size_t>(part)])
+            description = "Scheme colour";
         description[0] = static_cast<char>(std::towupper(description[0]));
-        const auto background_name = description.find(" on ") + 4;
-        description[background_name] = static_cast<char>(std::towupper(description[background_name]));
+        if (const auto separator = description.find(" on "); separator != std::string::npos)
+            description[separator + 4] = static_cast<char>(std::towupper(description[separator + 4]));
         // Say where a colour comes from when this part does not set it itself.
         if (chosen.foreground == Color::Inherit) description += " (same as document)";
         else if (inherited) description += " (document background)";
@@ -597,8 +625,8 @@ bool preferences_dialog(const Redraw& redraw, ViewSettings& draft, Palette& pale
         buttons_row(top + 16, left, width, {"C&olors...", "Customize..."},
                     focus == colors_focus ? 0 : -1, 1, -1);
         attrset(attribute(DIALOG));
-        text(top + 17, left + 3, focus < colors_focus ? "Left/Right/Space: change" : "", width - 6);
-        buttons_row(top + 19, left, width, {"OK", "Cancel"}, focus - ok_focus);
+        // The bottom hint line leaves both button shadows unobstructed.
+        buttons_row(top + 18, left, width, {"OK", "Cancel"}, focus - ok_focus);
         curs_set(0);
         refresh();
         wint_t key = 0;
@@ -649,7 +677,7 @@ bool preferences_dialog(const Redraw& redraw, ViewSettings& draft, Palette& pale
 // --- Theme and drawing ------------------------------------------------------
 
 // Active palette also controls the monochrome formatting approximations.
-static Palette active_palette = color_scheme(ColorScheme::Blue);
+static Palette active_palette = color_scheme(ColorScheme::Platen);
 
 // Keep the precedence decision shared with the core tests.
 Pair formatting_pair(Pair kind, bool bold, bool underline) {
@@ -659,6 +687,32 @@ Pair formatting_pair(Pair kind, bool bold, bool underline) {
 }
 
 bool monochrome_theme() { return !usable_colors() || active_palette.monochrome; }
+
+// Quieter or accented text on a surface. The pairs follow the swatches, so
+// terminals with few pairs simply go without them.
+enum class Tint : short { FieldSoft, FieldIcon, FieldAccent, PanelAccent, MenuSoft, Count };
+// Which tints suit the current colours: a changed surface uses its plain ink.
+static std::array<bool, static_cast<size_t>(Tint::Count)> usable_tints{};
+constexpr short kTintPair = kSwatchPair + kColorCount;
+
+// Tints belong to Platen's own surfaces; their contrast was chosen for those.
+static void install_tints(const Palette& palette) {
+    struct Choice { ColorPart surface; Color ink; };
+    constexpr Choice choices[] = {{ColorPart::Field, Color::ShadowInk}, {ColorPart::Field, Color::Yellow},
+        {ColorPart::Field, Color::AccentBlue}, {ColorPart::Dialog, Color::AccentBlue}, {ColorPart::Menu, Color::EdgeDark}};
+    const auto platen = color_scheme(ColorScheme::Platen);
+    for (size_t index = 0; index < usable_tints.size(); ++index) {
+        const auto part = static_cast<size_t>(choices[index].surface);
+        const short pair = kTintPair + static_cast<short>(index);
+        usable_tints[index] = has_colors() && COLORS >= 256 && pair < COLOR_PAIRS && !palette.monochrome &&
+                              palette.parts[part] == platen.parts[part];
+        if (usable_tints[index]) install_pair(pair, {choices[index].ink, palette.parts[part].background});
+    }
+}
+// The tint's attribute, or the surface's normal one where it can't be used.
+static int tinted(Tint tint, Pair surface) {
+    return usable_tints[static_cast<size_t>(tint)] ? COLOR_PAIR(kTintPair + static_cast<short>(tint)) : attribute(surface);
+}
 
 void init_theme(const Palette& palette) {
     active_palette = palette;
@@ -681,6 +735,14 @@ void init_theme(const Palette& palette) {
         const auto chosen = effective_color(palette, entry.second);
         install_pair(entry.first, chosen);
     }
+    // Furniture shades have the same named fallbacks as editable colours.
+    // Edges take the dialog's own background, or older schemes show pale patches.
+    const auto panel = effective_color(palette, ColorPart::Dialog).background;
+    install_pair(EDGE_LIGHT, {Color::EdgeLight, panel});
+    install_pair(EDGE_DARK, {Color::EdgeDark, panel});
+    install_tints(palette);
+    install_pair(SHADOW, {Color::ShadowInk, Color::ShadowBack});
+    install_pair(BUTTON, {Color::InkBlack, Color::ButtonGrey});
     // Each surface needs its own pair because curses pairs also fix the background.
     const std::pair<Pair, ColorPart> letter_surfaces[] = {
         {MENU_LETTER, ColorPart::Menu}, {MENU_SELECTED_LETTER, ColorPart::MenuHighlight},
@@ -690,7 +752,7 @@ void init_theme(const Palette& palette) {
         const bool highlighted = entry.first == MENU_SELECTED_LETTER || entry.first == DIALOG_SELECTED_LETTER;
         const auto letter = highlighted ? ColorPart::HighlightedLetter : ColorPart::MenuLetter;
         install_pair(entry.first, shortcut_color(effective_color(palette, entry.second),
-            palette.parts[static_cast<size_t>(letter)].foreground, shown_color_count()));
+            palette.parts[static_cast<size_t>(letter)].foreground, COLORS >= 256 ? 256 : shown_color_count()));
     }
 }
 
@@ -724,22 +786,64 @@ void fill(int row, int column, int height, int width, Pair pair) {
     attrset(A_NORMAL);
 }
 
-void box(int top, int left, int height, int width, Pair pair, const std::string& title) {
-    fill(top, left, height, width, pair);
-    attrset(attribute(pair));
-    mvhline(top, left + 1, ACS_HLINE, width - 2);
-    mvhline(top + height - 1, left + 1, ACS_HLINE, width - 2);
-    mvvline(top + 1, left, ACS_VLINE, height - 2);
-    mvvline(top + 1, left + width - 1, ACS_VLINE, height - 2);
-    mvaddch(top, left, ACS_ULCORNER);
-    mvaddch(top, left + width - 1, ACS_URCORNER);
-    mvaddch(top + height - 1, left, ACS_LLCORNER);
-    mvaddch(top + height - 1, left + width - 1, ACS_LRCORNER);
-    if (!title.empty()) {
-        std::string title_text = " " + title + " ";
-        int title_width = std::min(width_of(title_text), width - 2);
-        text(top, left + (width - title_width) / 2, title_text, title_width);
+// Change attributes only: covered letters remain recognisable beneath the shadow.
+void shadow(int top, int left, int height, int width) {
+    const auto darken = [](int row, int column) {
+        if (row < 0 || row >= LINES || column < 0 || column >= COLS) return;
+        cchar_t cell{};
+        wchar_t characters[CCHARW_MAX]{};
+        attr_t attributes = 0;
+        short pair = 0;
+        if (mvin_wch(row, column, &cell) == ERR) return;
+        getcchar(&cell, characters, &attributes, &pair, nullptr);
+        setcchar(&cell, characters, usable_colors() ? A_NORMAL : A_DIM, usable_colors() ? SHADOW : 0, nullptr);
+        mvadd_wch(row, column, &cell);
+    };
+    for (int row = 1; row <= height; ++row) {
+        darken(top + row, left + width);
+        darken(top + row, left + width + 1);
     }
+    for (int column = 2; column < width + 2; ++column) darken(top + height, left + column);
+}
+
+// A sunken field shares its rim and scroll metrics with every list.
+void well(int top, int left, int height, int width, int total, int first) {
+    fill(top, left, height, width, FIELD);
+    for (int column = 0; column < width; ++column) {
+        attrset(attribute(EDGE_DARK)); text(top-1, left+column, symbol(Symbol::Bottom));
+        attrset(attribute(EDGE_LIGHT)); text(top+height, left+column, symbol(Symbol::Top));
+    }
+    if (height < 3 || total <= height) return;
+    const auto thumb = scroll_thumb(total, height, first, height-2);
+    attrset(attribute(EDGE_DARK));
+    mvaddch(top, left+width-1, ACS_UARROW);
+    mvaddch(top+height-1, left+width-1, ACS_DARROW);
+    for (int offset = 0; offset < height-2; ++offset) {
+        attrset(attribute(offset >= thumb.offset && offset < thumb.offset+thumb.length ? BUTTON_SEL : BUTTON));
+        mvaddch(top+1+offset, left+width-1, ' ');
+    }
+}
+
+// Raised panels use a title strip, lit left edge and shaded lower and right edges.
+void box(int top, int left, int height, int width, Pair pair, const std::string& title) {
+    shadow(top, left, height, width);
+    fill(top, left, height, width, pair);
+    if (pair == DIALOG && !title.empty() && top+height < LINES) {
+        fill(LINES-1, 0, 1, COLS, MESSAGE);
+        attrset(attribute(MESSAGE));
+        text(LINES-1, 1, "Tab  Next    Enter  Choose    Esc  Cancel", COLS-2);
+    }
+    if (!title.empty()) {
+        fill(top, left, 1, width, BUTTON_SEL);
+        attrset(attribute(BUTTON_SEL) | A_BOLD);
+        text(top, left+2, title, width-4);
+    }
+    for (int row = 1; row < height-1; ++row) {
+        attrset(attribute(EDGE_LIGHT)); text(top+row, left, symbol(Symbol::LeftEdge));
+        attrset(attribute(EDGE_DARK)); text(top+row, left+width-1, symbol(Symbol::RightEdge));
+    }
+    attrset(attribute(EDGE_DARK));
+    for (int column = 0; column < width; ++column) text(top+height-1, left+column, symbol(Symbol::Bottom));
     attrset(A_NORMAL);
 }
 
@@ -751,8 +855,8 @@ int MenuBar::column_of(int menu) const {
     int title_width = 0;
     for (const auto& entry : menus_) title_width += width_of(strip_ampersand(entry.title));
     const bool compact = title_width + static_cast<int>(menus_.size()) * 2 > COLS;
-    const int gap = compact ? 1 : 2;
-    int column = compact ? 0 : 1;
+    const int gap = compact ? 1 : 3;
+    int column = compact ? 0 : 2;
     for (int menu_index = 0; menu_index < menu; ++menu_index)
         column += width_of(strip_ampersand(menus_[menu_index].title)) + gap;
     if (menu == static_cast<int>(menus_.size()) - 1 && strip_ampersand(menus_[menu].title) == "Help")
@@ -841,20 +945,20 @@ int MenuBar::pull_down(int menu, int& item, const std::function<void()>& redraw,
     while (true) {
         redraw();
         draw(menu);
-        box(1, left, count + 2, width, MENU);
+        box(1, left, count + 1, width, MENU);
         for (int item_index = 0; item_index < count; ++item_index) {
-            int row = 2 + item_index;
+            int row = 1 + item_index;
             if (items[item_index].command == 0) {
-                attrset(attribute(MENU));
-                mvaddch(row, left, ACS_LTEE);
-                mvhline(row, left + 1, ACS_HLINE, width - 2);
-                mvaddch(row, left + width - 1, ACS_RTEE);
+                attrset(attribute(EDGE_DARK));
+                for (int column = 1; column < width-1; ++column) text(row, left+column, "─");
                 continue;
             }
             int base_attribute = item_index == item ? attribute(MENU_SEL) : attribute(MENU);
-            if (!items[item_index].enabled) base_attribute |= A_DIM;
+            // A grey ink shows on every terminal; some ignore the dim attribute.
+            if (!items[item_index].enabled)
+                base_attribute = item_index == item ? base_attribute | A_DIM : tinted(Tint::MenuSoft, MENU) | A_DIM;
             attrset(base_attribute);
-            mvhline(row, left + 1, ' ', width - 2);
+            mvhline(row, left, ' ', width);
             mvaddch(row, left + 2, items[item_index].checked ? '*' : ' ');
             draw_label(row, left + 4, items[item_index].label, base_attribute);
             attrset(base_attribute);
@@ -904,7 +1008,7 @@ int ask(const Redraw& redraw, const std::string& title, const std::vector<std::s
     int buttons_width = 0;
     for (const auto& button : buttons) buttons_width += width_of(button) + 6;
     width = std::min(std::max({width + 6, buttons_width + 4, width_of(title) + 6}), COLS);
-    int height = static_cast<int>(lines.size()) + 5;
+    int height = static_cast<int>(lines.size()) + 6;   // a blank line sets the buttons apart
     int top = std::max((LINES - height) / 2, 0), left = std::max((COLS - width) / 2, 0);
     while (true) {
         redraw();
@@ -915,7 +1019,7 @@ int ask(const Redraw& redraw, const std::string& title, const std::vector<std::s
             text(top + 2 + static_cast<int>(line_index), left + std::max((width - line_width) / 2, 1),
                  lines[line_index], width - 2);
         }
-        buttons_row(top + height - 2, left, width, buttons, focus);
+        buttons_row(top + height - 3, left, width, buttons, focus);
         curs_set(0);
         refresh();
         wint_t key = 0;
@@ -942,32 +1046,55 @@ int ask(const Redraw& redraw, const std::string& title, const std::vector<std::s
 
 // Bound displayed names by cells, retaining a visible truncation mark and valid UTF-8.
 static std::string clipped_file_label(const std::string& value, int cells, bool keep_end = false) {
-    auto characters = from_utf8(value);
-    if (width_of(value) <= cells) return value;
-    while (!characters.empty() && width_of(to_utf8(characters)) > cells - 3) {
-        if (keep_end) characters.erase(characters.begin());
-        else characters.pop_back();
-    }
-    return keep_end ? "..." + to_utf8(characters) : to_utf8(characters) + "...";
+    return shortened_name(value, cells, keep_end);
 }
 
 // Draw one independently scrolling column, with markers on its border.
 static void file_list_area(int top, int left, int height, int width, const std::string& title,
-                           const std::vector<std::string>& entries, int selected, int& scroll, bool focused) {
-    box(top, left, height + 2, width, DIALOG);
-    draw_label(top, left + 2, title, attribute(DIALOG));
-    fill(top + 1, left + 1, height, width - 2, FIELD);
+                           const std::vector<std::string>& entries, int selected, int& scroll, bool focused, const std::map<std::string, FileMetadata>* metadata = nullptr) {
+    draw_label(top-1, left + 1, title, attribute(DIALOG));
     if (selected < scroll) scroll = selected;
     if (selected >= scroll + height) scroll = selected - height + 1;
-    if (scroll > 0) text(top, left + width - 2, "^");
-    if (scroll + height < static_cast<int>(entries.size())) text(top + height + 1, left + width - 2, "v");
+    const bool scrolls = static_cast<int>(entries.size()) > height; // The bar takes the last cell.
+    well(top+1, left+1, height, width-2, static_cast<int>(entries.size()), scroll);
+    // Entries after the separator are places, not folders of the listed folder.
+    const auto separator = std::find(entries.begin(), entries.end(), "--- Places ---");
+    const int place_start = metadata || separator == entries.end() ? -1 : static_cast<int>(separator - entries.begin());
     for (int row = 0; row < height && scroll + row < static_cast<int>(entries.size()); ++row) {
-        attrset(scroll + row == selected ? attribute(focused ? BUTTON_SEL : MENU) : attribute(FIELD));
-        text(top + 1 + row, left + 1, clipped_file_label(entries[static_cast<size_t>(scroll + row)], width - 2));
+        attrset(scroll + row == selected ? attribute(focused ? BUTTON_SEL : FIELD) : attribute(FIELD));
+        if (focused && scroll+row == selected) mvhline(top+1+row, left+1, ' ', width - (scrolls ? 3 : 2));
+        else if (scroll+row == selected) attrset(attribute(FIELD) | A_UNDERLINE);
+        const auto& name = entries[static_cast<size_t>(scroll+row)];
+        const bool is_place = place_start >= 0 && scroll + row > place_start;
+        const int name_width = metadata ? width-26 : width-5;   // a blank cell at either side
+        const auto displayed = metadata ? name : name == ".." ? symbol(Symbol::Up) + " Up one level" :
+            name == "--- Places ---" ? "─────────────────" :
+            symbol(name == "Home" ? Symbol::Home : is_place ? Symbol::Place : Symbol::Folder) + " " + name;
+        text(top + 1 + row, left + 2, clipped_file_label(displayed, name_width));
+        const bool chosen = scroll + row == selected;
+        if (!metadata && !chosen && name != "--- Places ---") {
+            // Colour the mark alone: folders one way, places and "up" another.
+            attrset(tinted(is_place || name == ".." ? Tint::FieldAccent : Tint::FieldIcon, FIELD));
+            text(top + 1 + row, left + 2, displayed, 1);
+        }
+        if (metadata && !chosen) attrset(tinted(Tint::FieldSoft, FIELD));
+        if (metadata) {
+            const auto found = metadata->find(name);
+            if (found != metadata->end()) {
+                const auto& details = found->second;
+                const auto size = details.size_known ? file_size_label(details.bytes) : "";
+                text(top+1+row, left+width-19-static_cast<int>(size.size()), size);
+                if (details.date_known) {
+                    const auto stamp = std::chrono::round<std::chrono::seconds>(   // the two clock reads differ slightly
+                        details.changed - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
+                    text(top+1+row, left+width-17, file_date_label(std::chrono::system_clock::to_time_t(stamp), std::time(nullptr)), 15);
+                }
+            }
+        }
     }
     if (entries.empty()) {
         attrset(attribute(FIELD));
-        text(top + 1, left + 1, "(no matching files)", width - 2);
+        text(top + 1, left + 2, "(no matching files)", width - 4);
     }
 }
 
@@ -984,20 +1111,32 @@ static void file_list_motion(wint_t key, int count, int page, int& selected) {
 
 // Draw the editable name and the path, keeping the path's most useful end visible.
 static void file_name_area(int top, int left, int width, const std::u32string& name, const fs::path& folder) {
-    draw_label(top + 2, left + 2, "File &name:", attribute(DIALOG));
-    fill(top + 2, left + 13, 1, width - 16, FIELD);
+    draw_label(top + 2, left + 3, "File &name", attribute(DIALOG));
+    well(top + 2, left + 14, 1, width - 17);
     attrset(attribute(FIELD));
-    text(top + 2, left + 13, clipped_file_label(to_utf8(name), width - 16, true));
+    text(top + 2, left + 15, clipped_file_label(to_utf8(name), width - 19, true));
     attrset(attribute(DIALOG));
-    text(top + 3, left + 2, "Folder: " + clipped_file_label(folder.string(), width - 12, true));
+    std::string steps;
+    for (const auto& part : folder) {
+        if (!steps.empty()) steps += " " + symbol(Symbol::Step) + " ";
+        steps += part.string();
+    }
+    text(top + 3, left + 3, "Folder");
+    attrset(tinted(Tint::PanelAccent, DIALOG) | A_BOLD);
+    text(top + 3, left + 14, clipped_file_label(steps, width - 17, true));
 }
 
 // Keep the options area independent of either list's height or contents.
-static void file_type_area(int row, int left, const std::string& type, bool focused) {
-    attrset(attribute(DIALOG));
-    draw_label(row, left + 2, "File &type:", attribute(DIALOG));
-    attrset(attribute(focused ? BUTTON_SEL : FIELD));
-    text(row, left + 14, "[ " + type + " ]");
+static void file_type_area(int row, int left, int type, bool saving, bool focused) {
+    draw_label(row, left+3, saving ? "Save as" : "Show", attribute(DIALOG));
+    const std::vector<std::string> labels = saving ? std::vector<std::string>{"Word", "Text"} :
+        std::vector<std::string>{"Documents", "Word", "Text", "All files"};
+    int column = left+12;
+    for (int choice = 0; choice < static_cast<int>(labels.size()); ++choice) {
+        attrset(attribute(DIALOG) | (focused && choice == type ? A_UNDERLINE : 0));
+        text(row, column, symbol(choice == type ? Symbol::RadioOn : Symbol::RadioOff) + " " + labels[choice]);
+        column += static_cast<int>(labels[choice].size())+5;
+    }
 }
 
 // Edit Unicode code points while leaving shared navigation and Ctrl keys to their existing rules.
@@ -1046,6 +1185,7 @@ std::optional<std::string> file_dialog(const Redraw& redraw, const std::string& 
     dir = dir.lexically_normal();
     const auto places = file_places();
     std::vector<std::string> folders, files;
+    std::map<std::string, FileMetadata> metadata; // Only the currently listed folder supplies labels.
     std::vector<fs::path> destinations;
     int folder_selected = 0, file_selected = 0, folder_scroll = 0, file_scroll = 0;
     std::string error_message;
@@ -1078,6 +1218,7 @@ std::optional<std::string> file_dialog(const Redraw& redraw, const std::string& 
             destinations.push_back(place.path);
         }
         files = contents.files;
+        metadata = contents.metadata;
         folder_selected = file_selected = folder_scroll = file_scroll = 0;
         folder_selected = folder_selection(folders, highlight);
         if (destinations[static_cast<size_t>(folder_selected)].empty()) ++folder_selected;
@@ -1101,27 +1242,34 @@ std::optional<std::string> file_dialog(const Redraw& redraw, const std::string& 
         // Keep one options row separate so later options can extend the area.
         const int options_rows = 1;
         // Cap growth so columns remain easy to scan on very large terminals.
-        const int width = std::min(COLS - 2, 116);
-        const int list_height = std::max(3, std::min(LINES - 14, 32));
+        const int width = COLS >= 110 ? 84 : 72;
+        const int list_height = std::max(3, std::min(LINES - 18, 11));
         const int height = list_height + 12 + options_rows;
         const int top = std::max(0, (LINES - height) / 2), left = (COLS - width) / 2;
         // Reserve three fifths of the list space for document filenames.
-        const int folder_width = (width - 6) * 2 / 5;
+        const int folder_width = (width - 6) * 3 / 8;
         const int files_left = left + folder_width + 4;
-        const int field_width = width - 16;
+        const int field_width = width - 17;
         redraw();
         box(top, left, height, width, DIALOG, title);
         file_name_area(top, left, width, name, dir);
-        file_list_area(top + 5, left + 2, list_height, folder_width, "Drives and fol&ders",
+        file_list_area(top + 6, left + 2, list_height, folder_width, "Fol&ders",
                        folders, folder_selected, folder_scroll, focus == FolderFocus);
-        file_list_area(top + 5, files_left, list_height, width - folder_width - 6, "&Files",
-                       files, file_selected, file_scroll, focus == FilesFocus);
-        file_type_area(top + list_height + 8, left, types[static_cast<size_t>(type)], focus == TypeFocus);
+        file_list_area(top + 6, files_left, list_height, width - folder_width - 6, "&Files",
+                       files, file_selected, file_scroll, focus == FilesFocus, &metadata);
         attrset(attribute(DIALOG));
-        text(top + height - 3, left + 2, clipped_file_label(error_message, width - 4));
-        buttons_row(top + height - 2, left, width, {"OK", "Cancel"}, focus - OkFocus);
+        text(top+5, left+width-26, "Size   Changed");
+        file_type_area(top + list_height + 8, left, type, format != nullptr, focus == TypeFocus);
+        attrset(attribute(DIALOG));
+        text(top + height - 4, left + 2, clipped_file_label(error_message, width - 4));
+        attrset(attribute(EDGE_DARK));
+        for (int column = 1; column < width-1; ++column) text(top+height-4, left+column, "─");
+        buttons_row(top + height - 3, left, width, {format ? "Save" : "Open", "Cancel"}, focus - OkFocus);
+        fill(LINES-1, 0, 1, COLS, MESSAGE);
+        attrset(attribute(MESSAGE));
+        text(LINES-1, 1, error_message.empty() ? "Tab  Next    Enter  " + std::string(format ? "Save" : "Open") + "    Esc  Cancel    Type a letter to jump" : error_message, COLS-2);
         curs_set(focus == NameFocus ? 1 : 0);
-        if (focus == NameFocus) move(top + 2, left + 13 + std::min(width_of(to_utf8(name)), field_width - 1));
+        if (focus == NameFocus) move(top + 2, left + 15 + std::min(width_of(to_utf8(name)), field_width - 2));
         refresh();
         wint_t key = 0;
         int status = 0;
@@ -1224,7 +1372,7 @@ void search_dialog(const Redraw& redraw, Editor& editor, bool replacing,
         std::vector<std::string>{"&Text to find", "Match &case", "Whole w&ord", "&Direction"};
     while (true) {
         redraw();
-        const int width = 76, height = field_count + 8;
+        const int width = 76, height = field_count * 3 + 9;
         // Put the box opposite the found text where the small screen permits it.
         const int top = getcury(stdscr) > LINES / 2 ? 2 : LINES - height - 2;
         const int left = (COLS - width) / 2;
@@ -1234,7 +1382,7 @@ void search_dialog(const Redraw& redraw, Editor& editor, bool replacing,
         const int field_left = left + 17;   // just past "Replace with: ", so both fields line up
         size_t first_visible = 0;           // scrolls the field in use, to keep the cursor in sight
         for (int control = 0; control < button_start; ++control) {
-            const int row = top + 2 + control;
+            const int row = top + 2 + (control < field_count ? control * 3 : field_count * 3 + control-field_count);
             const bool focused = control == focus;
             if (control < field_count) {
                 const auto& value = control == 0 ? editor.search.text : editor.search.replacement;
@@ -1245,8 +1393,8 @@ void search_dialog(const Redraw& redraw, Editor& editor, bool replacing,
                     first_visible = first;
                 }
                 draw_label(row, left + 2, labels[control] + ":", attribute(DIALOG));
+                well(row, field_left, 1, static_cast<int>(kVisibleFieldCharacters));
                 attrset(attribute(FIELD));
-                mvhline(row, field_left, ' ', static_cast<int>(kVisibleFieldCharacters));
                 // Text that the next key will replace is shown highlighted, as in other programs.
                 if (focused && field_selected && !value.empty()) attrset(attribute(BUTTON_SEL));
                 text(row, field_left, to_utf8(value.substr(first, kVisibleFieldCharacters)));
@@ -1258,12 +1406,12 @@ void search_dialog(const Redraw& redraw, Editor& editor, bool replacing,
                 draw_label(row, left + 2, label, attribute(focused ? BUTTON_SEL : DIALOG));
             }
         }
-        buttons_row(top + height - 2, left, width, buttons, focus - button_start);
+        buttons_row(top + height - 3, left, width, buttons, focus - button_start);
         curs_set(focus < field_count ? 1 : 0);
         if (focus < field_count) {
             const auto& value = focus == 0 ? editor.search.text : editor.search.replacement;
             const size_t cursor = field_selected ? value.size() : std::min(field_cursor, value.size());
-            move(top + 2 + focus, field_left + static_cast<int>(cursor - first_visible));
+            move(top + 2 + focus * 3, field_left + static_cast<int>(cursor - first_visible));
         }
         refresh();
         int status = 0;

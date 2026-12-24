@@ -45,6 +45,22 @@ const SettingName* setting_for(std::string_view line) {
 
 }  // namespace
 
+// Blue's defaults changed a few times while every colour was written to the
+// file, so a file holding an earlier default is not a choice the user made.
+static bool was_blue_default(const Palette& palette) {
+    // Every foreground these parts once had by default, besides today's.
+    constexpr std::pair<ColorPart, Color> earlier[] = {
+        {ColorPart::SectionBreak, Color::Green}, {ColorPart::DoubleUnderline, Color::Green},
+        {ColorPart::Combination, Color::Magenta}, {ColorPart::Strike, Color::Red}, {ColorPart::Hidden, Color::Black}};
+    const auto blue = color_scheme(ColorScheme::Blue);
+    auto updated = palette;
+    for (const auto& [part, color] : earlier) {
+        const auto index = static_cast<size_t>(part);
+        if (updated.parts[index].foreground == color) updated.parts[index] = blue.parts[index];
+    }
+    return updated == blue;
+}
+
 // Parse assignments while retaining the original lines for a later save.
 SettingsFile parse_settings(std::string_view bytes) {
     SettingsFile settings;
@@ -74,6 +90,19 @@ SettingsFile parse_settings(std::string_view bytes) {
         settings.view.*(setting->member) = chosen;
     }
     if (legacy_all) set_show_all(settings.view, true);
+    // Old files start with Blue; only an unchanged old palette migrates to Platen.
+    settings.palette = color_scheme(ColorScheme::Blue);
+    bool explicit_scheme = false;
+    for (const auto& stored : settings.lines) {
+        const auto content = std::string_view(stored).substr(0, stored.find('#'));
+        const auto equals = content.find('=');
+        if (equals == std::string_view::npos || trimmed(content.substr(0, equals)) != "color_scheme") continue;
+        const auto value = trimmed(content.substr(equals + 1));
+        const std::array<std::string_view, 4> names = {"platen", "blue", "black", "black_and_white"};
+        for (int scheme = 0; scheme < kColorSchemeCount; ++scheme)
+            if (value == names[scheme]) { settings.palette = color_scheme(static_cast<ColorScheme>(scheme)); explicit_scheme = true; }
+    }
+    const auto starting_palette = settings.palette;
     // Read colours after booleans; document background must be known before validation.
     for (const auto& stored : settings.lines) {
         const auto content = std::string_view(stored).substr(0, stored.find('#'));
@@ -85,15 +114,15 @@ SettingsFile parse_settings(std::string_view bytes) {
         for (size_t index = 0; index < kColorPartCount; ++index) {
             const auto part = static_cast<ColorPart>(index);
             if (name != "color_" + std::string(color_part_name(part))) continue;
-            auto chosen = color_scheme(ColorScheme::Blue).parts[index];
+            auto chosen = starting_palette.parts[index];
             const auto separator = value.find(" on ");
             const auto foreground = value.substr(0, separator);
             const auto background = separator == std::string_view::npos ? std::string_view{} : value.substr(separator + 4);
-            for (int foreground_index = 0; foreground_index < kColorCount; ++foreground_index) {
+            for (int foreground_index = 0; foreground_index <= static_cast<int>(Color::ItalicInk); ++foreground_index) {
                 if (foreground != color_name(static_cast<Color>(foreground_index))) continue;
                 if (text_color_only(part) && separator == std::string_view::npos)
                     chosen.foreground = static_cast<Color>(foreground_index);
-                for (int background_index = 0; background_index < kColorCount; ++background_index)
+                for (int background_index = 0; background_index <= static_cast<int>(Color::ItalicInk); ++background_index)
                     if (!text_color_only(part) && background == color_name(static_cast<Color>(background_index)))
                         chosen = {static_cast<Color>(foreground_index), static_cast<Color>(background_index)};
             }
@@ -103,7 +132,7 @@ SettingsFile parse_settings(std::string_view bytes) {
         }
     }
     // Repair the document first, then decorations against its final background.
-    const auto defaults_palette = color_scheme(ColorScheme::Blue);
+    const auto defaults_palette = starting_palette;
     for (size_t index = 0; index < kColorPartCount; ++index) {
         const auto part = static_cast<ColorPart>(index);
         if (text_color_only(part)) settings.palette.parts[index].background = settings.palette.parts[0].background;
@@ -114,6 +143,13 @@ SettingsFile parse_settings(std::string_view bytes) {
         if (effective_color(settings.palette, part).foreground == effective_color(settings.palette, part).background)
             settings.palette.parts[index].foreground = settings.palette.parts[0].foreground;
     }
+    // Earlier builds always wrote every colour, so a lone changed one is a choice.
+    const bool wrote_all = std::any_of(settings.lines.begin(), settings.lines.end(), [](const std::string& stored) {
+        return trimmed(std::string_view(stored).substr(0, stored.find('='))) == "color_text";
+    });
+    if (!explicit_scheme && (settings.palette == color_scheme(ColorScheme::Blue) ||
+                             (wrote_all && was_blue_default(settings.palette))))
+        settings.palette = color_scheme(ColorScheme::Platen);
     return settings;
 }
 
@@ -124,10 +160,14 @@ std::string format_settings(const SettingsFile& settings) {
     if (settings.lines.empty()) output = "# Electric Platen preferences: on or off\n";
     for (const auto& line : settings.lines) {
         const auto name = trimmed(std::string_view(line).substr(0, line.find('=')));
-        bool known_color = name == "color_attributes";
+        bool known_color = name == "color_attributes" || name == "color_scheme";
         for (size_t index = 0; index < kColorPartCount; ++index)
             known_color = known_color || name == "color_" + std::string(color_part_name(static_cast<ColorPart>(index)));
-        if (known_color || name == "show_all") continue;
+        if (known_color || name == "show_all") {
+            const auto comment = line.find('#');
+            if (comment != std::string::npos) output += line.substr(comment) + "\n";
+            continue;
+        }
         const auto* setting = setting_for(line);
         if (!setting) {
             output += line + "\n";
@@ -146,10 +186,16 @@ std::string format_settings(const SettingsFile& settings) {
         const auto& setting = kSettingNames[index];
         output += std::string(setting.name) + " = " + (settings.view.*(setting.member) ? "on\n" : "off\n");
     }
-    output += std::string("color_attributes = ") + (settings.palette.monochrome ? "on\n" : "off\n");
+    const int base = settings.palette.scheme;
+    const std::array<std::string_view, 4> scheme_names = {"platen", "blue", "black", "black_and_white"};
+    const auto baseline = color_scheme(static_cast<ColorScheme>(base));
+    output += "color_scheme = " + std::string(scheme_names[base]) + "\n";
+    if (settings.palette.monochrome != baseline.monochrome)
+        output += std::string("color_attributes = ") + (settings.palette.monochrome ? "on\n" : "off\n");
     for (size_t index = 0; index < kColorPartCount; ++index) {
         const auto part = static_cast<ColorPart>(index);
         const auto chosen = effective_color(settings.palette, part);
+        if (settings.palette.parts[index] == baseline.parts[index]) continue;
         output += "color_" + std::string(color_part_name(part)) + " = " +
                   std::string(color_name(settings.palette.parts[index].foreground));
         if (!text_color_only(part)) output += " on " + std::string(color_name(chosen.background));
@@ -192,6 +238,11 @@ std::string_view color_name(Color color) {
         "dark grey", "bright red", "bright green", "bright yellow", "bright blue", "bright magenta",
         "bright cyan", "bright white", "same as document text"
     };
+    constexpr std::array<std::string_view, 21> shades = {
+        "page blue", "page ink", "paper white", "bar grey", "ink black", "hot red", "edge light", "edge dark",
+        "ribbon blue", "ruler blue", "title teal", "field white", "accent blue", "shadow back", "shadow ink", "button grey", "control grey", "track grey", "ruler tick", "ruler number", "italic ink"
+    };
+    if (color > Color::Inherit) return shades[static_cast<size_t>(color)-17];
     return names[static_cast<size_t>(color)];
 }
 std::string_view color_part_name(ColorPart part) {
@@ -242,6 +293,16 @@ Palette color_scheme(ColorScheme scheme) {
     // DOS colour screens cannot underline; this default has not been run there.
     palette.parts[static_cast<size_t>(ColorPart::Underline)].foreground = BrightCyan;
 #endif
+    palette.scheme = static_cast<int>(scheme);
+    if (scheme == ColorScheme::Platen) {
+        palette.parts = {{{PageInk, PageBlue}, {PaperWhite, TitleTeal}, {PageInk, RibbonBlue}, {RulerTick, RulerBlue},
+            {InkBlack, BarGrey}, {PaperWhite, AccentBlue}, {HotRed, BarGrey}, {InkBlack, BarGrey}, {PaperWhite, TitleTeal},
+            {InkBlack, BarGrey}, {InkBlack, FieldWhite}, {PaperWhite, AccentBlue}, {BrightYellow, AccentBlue},
+            {Cyan, PageBlue}, {Yellow, PageBlue}, {BrightGreen, PageBlue}, {ItalicInk, PageBlue},
+            {BrightGreen, PageBlue}, {BrightRed, PageBlue}, {Cyan, PageBlue}, {DarkGrey, PageBlue},
+            {BrightMagenta, PageBlue}, {Inherit, PageBlue}, {Inherit, PageBlue}}};
+        return palette;
+    }
     if (scheme == ColorScheme::Blue) return palette;
     for (auto& part : palette.parts) {
         part.foreground = White;
@@ -272,17 +333,32 @@ Palette color_scheme(ColorScheme scheme) {
 }
 // Compare after terminal reduction so bright colours cannot disappear on eight-colour screens.
 PartColor shortcut_color(PartColor surface, Color letter, int available_colors) {
-    surface = display_color(surface, available_colors);
-    const auto reduced_letter = static_cast<Color>(static_cast<int>(letter) % available_colors);
-    if (reduced_letter != surface.background) surface.foreground = reduced_letter;
+    const auto reduced = display_color(surface, available_colors);
+    const auto reduced_letter = static_cast<Color>(shade_index(letter, available_colors));
+    if (available_colors >= 256) {
+        if (reduced_letter != reduced.background) surface.foreground = letter;
+    } else {
+        surface = reduced;
+        if (reduced_letter != surface.background) surface.foreground = reduced_letter;
+    }
     return surface;
 }
-// A reduced bright foreground may collide with its background on eight-colour screens.
+// Each mock-up shade has an explicit DOS and eight-colour stand-in.
+int shade_index(Color color, int available_colors) {
+    // Palette number, sixteen-colour stand-in, eight-colour stand-in, in shade order.
+    constexpr int shades[][3] = {
+        {18,4,4}, {253,7,7}, {231,15,7}, {252,7,7}, {16,0,0}, {160,1,1},
+        {231,15,7}, {243,8,0}, {61,5,5}, {24,4,4}, {30,6,6}, {255,15,7},
+        {25,4,4}, {233,0,0}, {240,8,7}, {247,7,7}, {250,7,7}, {236,8,0}, {74,6,6}, {159,14,6}, {229,11,3}
+    };
+    if (available_colors < 8) return 0;
+    if (color > Color::Inherit && color <= Color::ItalicInk) return shades[static_cast<int>(color)-17][available_colors >= 256 ? 0 : available_colors >= 16 ? 1 : 2];
+    return static_cast<int>(color) % (available_colors >= 16 ? 16 : 8);
+}
+// Reduce only for display, repairing collisions after terminal reduction.
 PartColor display_color(PartColor chosen, int available_colors) {
-    if (available_colors < kColorCount) {
-        chosen.foreground = static_cast<Color>(static_cast<int>(chosen.foreground) % kBasicColorCount);
-        chosen.background = static_cast<Color>(static_cast<int>(chosen.background) % kBasicColorCount);
-    }
+    chosen.foreground = static_cast<Color>(shade_index(chosen.foreground, available_colors));
+    chosen.background = static_cast<Color>(shade_index(chosen.background, available_colors));
     if (chosen.foreground == chosen.background)
         chosen.foreground = chosen.background == Color::White ? Color::Black : Color::White;
     return chosen;
@@ -329,6 +405,7 @@ bool hard_to_read(PartColor chosen) {
     // Callers resolve inheritance before comparing the two actual colours.
     // Weight linear light by the standard relative-luminance channel sensitivities.
     const auto luminance = [&](Color color) {
+        color = static_cast<Color>(shade_index(color, 16));
         const auto& channels = kVgaRgb[static_cast<int>(color)];
         return 0.2126 * linear_channel(channels[0]) + 0.7152 * linear_channel(channels[1]) +
                0.0722 * linear_channel(channels[2]);
