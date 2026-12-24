@@ -145,6 +145,7 @@ static bool change_file_type(int status, wint_t key, DialogInput input, int coun
 std::optional<std::string> file_dialog(const Redraw& redraw, const std::string& title,
                                        const std::string& initial, FormatChoice* format,
                                        std::string* last_folder, const std::string& starting_folder) {
+    const std::string accept_label = format ? "Save" : title == "Insert File" ? "Insert" : "Open"; // The button that finishes.
     // Open's filter is session state, while Save As belongs to the current document.
     static int open_filter = 0;
     const std::vector<std::string> open_types = {
@@ -249,10 +250,10 @@ std::optional<std::string> file_dialog(const Redraw& redraw, const std::string& 
         text(top + height - 4, left + 2, clipped_file_label(error_message, width - 4));
         attrset(attribute(EDGE_DARK));
         for (int column = 1; column < width-1; ++column) text(top+height-4, left+column, "─");
-        buttons_row(top + height - 3, left, width, {format ? "Save" : "Open", "Cancel"}, focus - OkFocus);
+        buttons_row(top + height - 3, left, width, {accept_label, "Cancel"}, focus - OkFocus);
         fill(LINES-1, 0, 1, COLS, MESSAGE);
         attrset(attribute(MESSAGE));
-        text(LINES-1, 1, error_message.empty() ? "Tab  Next    Enter  " + std::string(format ? "Save" : "Open") + "    Esc  Cancel    Type a letter to jump" : error_message, COLS-2);
+        text(LINES-1, 1, error_message.empty() ? "Tab  Next    Enter  " + accept_label + "    Esc  Cancel    Type a letter to jump" : error_message, COLS-2);
         curs_set(focus == NameFocus ? 1 : 0);
         name_cursor = std::min(name_cursor, name.size());
         const size_t name_first = name_cursor >= static_cast<size_t>(width-19) ? name_cursor - (width-19) + 1 : 0;
@@ -266,7 +267,7 @@ std::optional<std::string> file_dialog(const Redraw& redraw, const std::string& 
             const auto event = read_mouse();
             if (!event) goto read_input;
             const FileMouseAreas areas{name_area, {folder_area,files_area},type_areas,
-                button_areas(top+height-3,left,width,{format ? "Save" : "Open","Cancel"})};
+                button_areas(top+height-3,left,width,{accept_label,"Cancel"})};
             const auto picked = pointer.update(*event,areas,{static_cast<int>(folders.size()),static_cast<int>(files.size())},folder_scroll,file_scroll);
             if (picked.control < 0) {
                 if (picked.scrolled && !mouse_input_waiting()) continue;

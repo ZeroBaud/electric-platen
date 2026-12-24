@@ -157,6 +157,7 @@ ParagraphData Document::paragraph_data(size_t paragraph) const {
     ParagraphData result;
     result.anchors = anchors_[paragraph];
     result.text = paragraphs_[paragraph];
+    result.char_formats.reserve(result.text.size());
     for (size_t offset = 0; offset < result.text.size(); ++offset)
         result.char_formats.push_back(char_format(paragraph, offset));
     result.mark_format = mark_format(paragraph);
@@ -172,9 +173,12 @@ void Document::splice(size_t first, size_t count, const std::vector<ParagraphDat
         StoredParagraph entry;
         entry.text = paragraph.text;
         entry.char_format_ids.reserve(paragraph.text.size());
-        for (size_t offset = 0; offset < paragraph.text.size(); ++offset)
-            entry.char_format_ids.push_back(find_or_add(char_formats_, paragraph.char_formats.empty() ?
-                                                        FormatBytes{} : paragraph.char_formats[offset]));
+        if (paragraph.char_formats.empty()) entry.char_format_ids.assign(paragraph.text.size(), 0); // All default.
+        else for (size_t offset = 0; offset < paragraph.text.size(); ++offset) {
+            // Neighbours nearly always share their formatting, which saves looking it up.
+            const bool same = offset && paragraph.char_formats[offset] == paragraph.char_formats[offset - 1];
+            entry.char_format_ids.push_back(same ? entry.char_format_ids.back() : find_or_add(char_formats_, paragraph.char_formats[offset]));
+        }
         entry.mark_format_id = find_or_add(char_formats_, paragraph.mark_format);
         entry.para_format_id = find_or_add(para_formats_, paragraph.para_format);
         entry.anchors = paragraph.anchors;

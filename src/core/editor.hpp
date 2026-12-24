@@ -122,6 +122,9 @@ public:
 
     // Place a pointer-selected position, clamping untrusted screen coordinates.
     void place_cursor(Position position, bool extend = false);
+    // Insert > File: put everything in another file at the cursor, as one change. Returns what
+    // the user should know, or nothing. Throws if the file can't be read, or can't be kept whole.
+    std::string insert_file(const std::string& path);
     // Select the word under the pointer without copying document text.
     void select_word(Position position);
 

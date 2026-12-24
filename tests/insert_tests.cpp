@@ -1,4 +1,6 @@
 // The commands of the Insert menu, on made-up documents.
+#include <ctime>
+#include <filesystem>
 #include <iostream>
 #include <random>
 #include <stdexcept>
@@ -18,6 +20,13 @@ void require(bool condition, const std::string& reason) {
     ++checks;
     if (!condition) throw std::runtime_error(reason);
 }
+
+// A file for one test, gone afterwards. The name fits DOS.
+struct TemporaryFile {
+    std::string path;
+    explicit TemporaryFile(const std::string& name) : path((std::filesystem::temp_directory_path() / (name + ".doc")).string()) {}
+    ~TemporaryFile() { std::error_code ignored; std::filesystem::remove(path, ignored); }
+};
 
 // The properties of each section, in order.
 std::vector<SectionProperties> sections_of(const Document& document) {
@@ -178,8 +187,9 @@ std::vector<size_t> shown_numbers(const Editor& editor) {
 }
 // A layout kept up to date edit by edit must equal one made from scratch.
 void check_layout(const Editor& editor) {
+    const std::time_t now = std::time(nullptr);
     Layout fresh;
-    fresh.build(editor.document(), editor.page());
+    fresh.build(editor.document(), editor.page(), *std::localtime(&now)); // Date fields show today.
     require(fresh.line_count() == editor.layout().line_count(), "the lines are those of a fresh layout");
     for (size_t line = 0; line < fresh.line_count(); ++line) {
         const Line& expected = fresh.line(line);
@@ -213,6 +223,89 @@ void note_numbers() {
     check_layout(editor);
     const auto divided = shown_numbers(editor);
     require(divided[4] == 5 && divided[5] == 1 && divided[12 + 5] == 1, "a new section starts at one again");
+}
+
+// The demo documents, put into each other in the middle of a sentence.
+void inserted_files() {
+    const std::filesystem::path folder(EP_DEMOS);
+    if (!std::filesystem::exists(folder / "REPORT.DOC")) {
+        std::cout << "SKIPPED: the demo documents are not here\n";
+        return;
+    }
+    const std::vector<std::string> names = {"LETTER.DOC", "CHARACTR.DOC", "PARAGRAF.DOC", "INVOICE.DOC", "NEWSLET.DOC", "REPORT.DOC"};
+    const auto all_data = [](const Document& document) {
+        std::vector<ParagraphData> data;
+        for (size_t paragraph = 0; paragraph < document.size(); ++paragraph) data.push_back(document.paragraph_data(paragraph));
+        return data;
+    };
+    const auto notes_in = [](const Document& document) {
+        size_t notes = 0;
+        for (size_t paragraph = 0; paragraph < document.size(); ++paragraph)
+            for (const auto& anchor : document.anchors(paragraph)) notes += anchor.kind == Anchor::NoteText;
+        return notes;
+    };
+    const auto breaks_in = [](const Document& document) {
+        size_t breaks = 0;
+        for (size_t paragraph = 0; paragraph < document.size(); ++paragraph) breaks += document.section_breaks(paragraph);
+        return breaks;
+    };
+    for (const auto& outer : names) for (const auto& inner : names) {
+        Editor editor, source;
+        editor.load((folder / outer).string());
+        source.load((folder / inner).string());
+        editor.type(U"Before after");
+        editor.enter();
+        editor.place_cursor({0, 7});
+        editor.select_all(); editor.copy(); // The user's clipboard must stay as it is.
+        editor.place_cursor({0, 7});
+        const auto before = all_data(editor.document());
+        const size_t notes = notes_in(editor.document()) + notes_in(source.document());
+        const size_t breaks = breaks_in(editor.document()) + breaks_in(source.document());
+        editor.insert_file((folder / inner).string());
+        const auto after = all_data(editor.document());
+        require(notes_in(editor.document()) == notes, "all notes of both files are there");
+        require(breaks_in(editor.document()) == breaks, "all section breaks of both files are there");
+        require(editor.document()[editor.cursor().paragraph] == U"after" && editor.cursor().offset == 0,
+                "the cursor stands behind the file, before the rest of the sentence");
+        require(after[0].text.starts_with(U"Before ") && after[0].text.substr(7) == source.document()[0], "the file begins at the cursor");
+        for (size_t paragraph = 1; paragraph < editor.cursor().paragraph; ++paragraph) {
+            const auto original = source.document().paragraph_data(paragraph);
+            require(after[paragraph].para_format == original.para_format && after[paragraph].char_formats == original.char_formats,
+                    "every paragraph of the file keeps its formatting");
+        }
+        require(after[editor.cursor().paragraph].para_format == before[0].para_format, "the text behind the file keeps its own");
+        check_layout(editor);
+        const TemporaryFile file("inserted");
+        editor.save(file.path, Editor::FileFormat::Word);
+        Editor reopened;
+        require(reopened.load(file.path).empty(), "the result opens without anything missing");
+        require(notes_in(reopened.document()) == notes && breaks_in(reopened.document()) == breaks, "notes and sections survive saving");
+        editor.undo();
+        require(all_data(editor.document()) == before, "one Undo takes the whole file out");
+        editor.redo();
+        require(all_data(editor.document()) == after, "Redo puts it back");
+        check_layout(editor);
+        editor.paste();
+        require(editor.document().size() > after.size(), "the clipboard still holds the user's own text");
+    }
+}
+
+// A pasted section break must not change the margins of the text behind it.
+void pasted_sections() {
+    Editor source, editor;
+    source.type(U"one");
+    source.insert_break(BreakKind::NextPage);
+    source.type(U"two");
+    const TemporaryFile file("pasted");
+    source.save(file.path, Editor::FileFormat::Word);
+    editor.type(U"old text");
+    const int columns = editor.layout().columns_for(0);
+    editor.place_cursor({0, 0});
+    editor.insert_file(file.path);
+    require(editor.document().has_final_section, "the old text is a section of its own now");
+    require(editor.layout().columns_for(editor.document().size() - 1) == columns, "and is as wide as before");
+    editor.undo();
+    require(!editor.document().has_final_section && !editor.document().has_section_table, "Undo takes the sections away again");
 }
 
 // Many breaks and edits anywhere, then everything undone and done again.
@@ -256,7 +349,7 @@ void random_breaks() {
 
 int main() {
     try {
-        sections(); numbering_goes_on(); columns_and_pages(); footnotes(); note_numbers(); random_breaks();
+        sections(); numbering_goes_on(); columns_and_pages(); footnotes(); note_numbers(); inserted_files(); pasted_sections(); random_breaks();
         std::cout << "Insert menu passed, " << checks << " checks\n";
         return 0;
     } catch (const std::exception& error) { std::cerr << "Insert menu: " << error.what() << "\n"; return 1; }

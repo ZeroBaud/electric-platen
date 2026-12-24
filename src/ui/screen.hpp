@@ -147,6 +147,8 @@ private:
     void command(int id);
     bool confirm_discard();      // true if it's fine to lose unsaved edits
     void do_open();
+    // Puts a chosen file into the text at the cursor.
+    void do_insert_file();
     bool do_save(bool ask_name); // true if saved
     void about();
     void character_dialog();     // Format > Character

@@ -35,6 +35,8 @@ Version 0.2.0. Early days: editing and files work; printing is next.
   Tab inserts a real tab; stored tab stops are used and shown on the ruler.
 - Footnotes, numbered by themselves: **Insert > Footnote** adds a number and goes to the
   note, and **Insert > Leave Footnote** goes back. Double-clicking a number does too.
+- **Insert > File** puts a whole document into the one you are writing, with its formatting,
+  footnotes and sections. The last part takes the margins of the place it lands in.
 - Date, page and time fields show their values. A linked picture gets a box
   with its name; the picture itself is not shown yet.
 - Opens and saves Word for DOS files up to Word 5.5, keeping character and

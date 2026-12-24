@@ -1,5 +1,6 @@
 // The commands of the Insert menu.
 #include <algorithm>
+#include <stdexcept>
 #include <vector>
 
 #include "core/editor.hpp"
@@ -50,6 +51,38 @@ void Editor::insert_break(BreakKind kind) {
         type(document_.import_section(first));
         enter();
     });
+}
+
+std::string Editor::insert_file(const std::string& path) {
+    const Position place = selection() ? selection()->first : cursor_;
+    if (in_note(place.paragraph)) throw std::runtime_error("A file can't go inside a footnote. Move the cursor to the text first.");
+    Editor source;
+    source.load(path);
+    if (source.word_save_blocked())
+        throw std::runtime_error("This file has parts we can't keep, so it was not inserted:\n" + source.word_info_.not_understood.front());
+    source.select_all();
+    source.copy();
+    if (source.clipboard_.empty()) return "The file is empty.";
+    const std::string sheet = source.style_notice().empty() ? "" : source.word_info_.style_sheet_name;
+    source.document_ = Document(); // Two long documents at once don't fit in 4 MB.
+    source.relayout();
+    // Every paragraph of the file stays one, so the text behind it keeps its own look.
+    ParagraphData rest;
+    rest.para_format = document_.para_format(selection() ? selection()->second.paragraph : cursor_.paragraph);
+    if (source.clipboard_.size() > 1 && source.clipboard_.back().text.empty()) source.clipboard_.pop_back();
+    source.clipboard_.push_back(rest);
+    // Pasting does the rest: notes, bookmarks and sections. The user's own clipboard comes back after.
+    const auto exchange = [&] {
+        clipboard_.swap(source.clipboard_);
+        clipboard_sections_.swap(source.clipboard_sections_);
+        clipboard_notes_.swap(source.clipboard_notes_);
+    };
+    exchange();
+    try { paste(); } catch (...) { exchange(); throw; }
+    exchange();
+    if (!sheet.empty() && sheet != word_info_.style_sheet_name)
+        return "The file uses styles from " + sheet + ". Here they follow this document's styles.";
+    return {};
 }
 
 size_t Editor::notes_before(Position position) const {

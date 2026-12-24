@@ -118,8 +118,10 @@ void Editor::change(const std::string& kind, const std::function<void()>& operat
     if (kind == "delete" && last + 1 < original_size && (has_selection() || deletes_end)) ++last;
     if (kind == "replace all") { first = 0; last = original_size - 1; }
     // Dividing a section also changes the break that ends it, however far on that is.
-    const bool sections = kind == "section break";
-    if (sections)
+    const bool divides = kind == "section break";
+    // Pasted breaks can give the document its first sections.
+    const bool sections = divides || kind == "paste";
+    if (divides)
         if (const auto ending = document_.section_break_from(has_selection() ? std::max(*selection_start_, cursor_) : cursor_))
             last = std::max(last, ending->paragraph);
     // A footnote's text goes after everything else in the document.
@@ -155,6 +157,7 @@ void Editor::change(const std::string& kind, const std::function<void()>& operat
         reference_names.resize(places.size());
         size_t note = 0;
         for (size_t paragraph = 0; paragraph < document_.size(); ++paragraph) {
+            if (document_.anchors(paragraph).empty()) continue; // Rebuilding the rest would be felt in a long text.
             auto data = document_.paragraph_data(paragraph);
             for (auto& anchor : data.anchors) {
                 if (anchor.kind == Anchor::NoteReference) {
@@ -185,8 +188,8 @@ void Editor::change(const std::string& kind, const std::function<void()>& operat
         // Remove orphaned notes backwards so earlier paragraph indices remain valid.
         size_t limit = document_.size();
         for (size_t paragraph = document_.size(); paragraph-- > 0;) {
-            const auto data = document_.paragraph_data(paragraph);
-            for (const auto& anchor : data.anchors) if (anchor.kind == Anchor::NoteText) {
+            const auto anchors = document_.anchors(paragraph);
+            for (const auto& anchor : anchors) if (anchor.kind == Anchor::NoteText) {
                 if (anchor.name.starts_with(kReferenceTag) &&
                     std::find(surviving.begin(), surviving.end(), anchor.name) == surviving.end()) {
                     document_.splice(paragraph, limit - paragraph, {});
@@ -197,6 +200,7 @@ void Editor::change(const std::string& kind, const std::function<void()>& operat
             }
         }
         for (size_t paragraph = 0; paragraph < document_.size(); ++paragraph) {
+            if (document_.anchors(paragraph).empty()) continue;
             auto data = document_.paragraph_data(paragraph);
             for (auto& anchor : data.anchors)
                 if ((anchor.kind == Anchor::NoteReference || anchor.kind == Anchor::NoteText) &&
@@ -350,9 +354,11 @@ void Editor::copy() {
         ParagraphData data = document_.paragraph_data(paragraph);
         const size_t start = paragraph == first.paragraph ? first.offset : 0;
         const size_t end = paragraph == last.paragraph ? last.offset : data.text.size();
-        data.text = data.text.substr(start, end - start);
-        data.char_formats = {data.char_formats.begin() + static_cast<std::ptrdiff_t>(start),
-                             data.char_formats.begin() + static_cast<std::ptrdiff_t>(end)};
+        if (end - start < data.text.size()) {
+            data.text = data.text.substr(start, end - start);
+            data.char_formats = {data.char_formats.begin() + static_cast<std::ptrdiff_t>(start),
+                                 data.char_formats.begin() + static_cast<std::ptrdiff_t>(end)};
+        }
         std::erase_if(data.anchors, [&](const Anchor& anchor) {
             if (anchor.kind == Anchor::NoteText) return true;
             const bool endpoint = anchor.kind == Anchor::BookmarkStart || anchor.kind == Anchor::BookmarkEnd;
@@ -364,6 +370,9 @@ void Editor::copy() {
             clipboard_sections_.push_back(document_.section_format(character));
             character = kFirstSectionBreak + clipboard_sections_.size() - 1;
         }
+        // Plain text needs no formatting stored with it, which saves most of the memory it would take.
+        if (std::all_of(data.char_formats.begin(), data.char_formats.end(), [](const FormatBytes& format) { return format.empty(); }))
+            data.char_formats = {};
         clipboard_.push_back(std::move(data));
     }
 }
@@ -382,15 +391,20 @@ void Editor::paste() {
             for (const auto& anchor : document_.anchors(paragraph))
                 if (anchor.kind == Anchor::BookmarkStart || anchor.kind == Anchor::BookmarkEnd)
                     existing.push_back(anchor.name);
-        std::vector<ParagraphData> pasted = clipboard_;
-        for (const auto& note : clipboard_notes_) pasted.insert(pasted.end(), note.begin(), note.end());
-        for (const auto& data : pasted)
-            for (const auto& start : data.anchors) if (start.kind == Anchor::BookmarkStart)
-                for (const auto& ending : pasted)
-                    for (const auto& end : ending.anchors)
-                        if (end.kind == Anchor::BookmarkEnd && end.name == start.name &&
-                            std::find(existing.begin(), existing.end(), start.name) == existing.end())
-                            complete.push_back(start.name);
+        // Bookmarks come along if both their ends do and the name is still free.
+        std::vector<std::string> starts, ends;
+        const auto collect = [&](const std::vector<ParagraphData>& paragraphs) {
+            for (const auto& data : paragraphs)
+                for (const auto& anchor : data.anchors) {
+                    if (anchor.kind == Anchor::BookmarkStart) starts.push_back(anchor.name);
+                    if (anchor.kind == Anchor::BookmarkEnd) ends.push_back(anchor.name);
+                }
+        };
+        collect(clipboard_);
+        for (const auto& note : clipboard_notes_) collect(note);
+        for (const auto& name : starts)
+            if (std::find(ends.begin(), ends.end(), name) != ends.end() &&
+                std::find(existing.begin(), existing.end(), name) == existing.end()) complete.push_back(name);
         // Count references preceding the insertion to find the new notes' ordinal position.
         std::vector<std::string> live_references;
         for (size_t paragraph = 0; paragraph < document_.size(); ++paragraph)
@@ -405,21 +419,39 @@ void Editor::paste() {
             for (const auto& anchor : document_.anchors(paragraph))
                 if (anchor.kind == Anchor::NoteText) body = false;
         const FormatBytes final_mark = document_.mark_format(cursor_.paragraph);
+        // With the first section break the text behind it becomes a section too, looking as it did.
+        if (!clipboard_sections_.empty() && !document_.has_section_table && !document_.has_final_section) {
+            document_.final_section = plain_section();
+            document_.has_section_table = document_.has_final_section = true;
+        }
+        const auto stays_behind = [&](const Anchor& anchor) {
+            if (anchor.kind == Anchor::NoteReference) return !body;
+            return (anchor.kind == Anchor::BookmarkStart || anchor.kind == Anchor::BookmarkEnd) &&
+                std::find(complete.begin(), complete.end(), anchor.name) == complete.end();
+        };
         for (size_t part = 0; part < clipboard_.size(); ++part) {
-            if (part) cursor_ = document_.split(cursor_);
+            // The text behind the cursor becomes a paragraph of its own, which the last part joins.
+            if (part == 1) cursor_ = document_.split(cursor_);
             auto data = clipboard_[part];
+            const bool plain = data.char_formats.empty();
+            std::erase_if(data.anchors, stays_behind);
+            for (auto& character : data.text) if (is_section_break(character))
+                character = document_.import_section(clipboard_sections_[character - kFirstSectionBreak]);
+            if (part && part + 1 < clipboard_.size()) {
+                // A whole paragraph between those two goes in as it is.
+                document_.splice(cursor_.paragraph, 0, {data});
+                ++cursor_.paragraph;
+                continue;
+            }
             const Position begin = cursor_;
-            for (size_t character = 0; character < data.text.size(); ++character) {
-                char32_t text = data.text[character];
-                if (is_section_break(text))
-                    text = document_.import_section(clipboard_sections_[text - kFirstSectionBreak]);
-                cursor_ = document_.insert_formatted(cursor_, std::u32string(1, text), data.char_formats[character]);
+            // Runs of equal formatting go in at once; one character at a time is slow in a long text.
+            for (size_t start = 0, end = 0; start < data.text.size(); start = end) {
+                while (end < data.text.size() && (plain || data.char_formats[end] == data.char_formats[start])) ++end;
+                cursor_ = document_.insert_formatted(cursor_, std::u32string_view(data.text).substr(start, end - start),
+                                                     plain ? FormatBytes{} : data.char_formats[start]);
             }
             auto destination = document_.paragraph_data(begin.paragraph);
             for (auto anchor : data.anchors) {
-                if (anchor.kind == Anchor::NoteReference && !body) continue;
-                if ((anchor.kind == Anchor::BookmarkStart || anchor.kind == Anchor::BookmarkEnd) &&
-                    std::find(complete.begin(), complete.end(), anchor.name) == complete.end()) continue;
                 anchor.offset += begin.offset;
                 destination.anchors.push_back(std::move(anchor));
             }

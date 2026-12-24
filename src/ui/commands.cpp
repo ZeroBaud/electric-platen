@@ -109,8 +109,16 @@ std::vector<ui::Menu> menus(const ViewSettings& settings, const Editor& editor) 
         }},
         {"&Insert", {
             {"&Break...", PAGE_BREAK, "Ends a page, column or section at the cursor"},
-            editor.in_note() ? MenuItem{"Leave &Footnote", FOOTNOTE, "Goes back to the footnote's number in the text"}
-                             : MenuItem{"&Footnote", FOOTNOTE, "Adds a number here and lets you write the note"},
+            editor.in_note() ? MenuItem{"Leave Foot&note", FOOTNOTE, "Goes back to the footnote's number in the text"}
+                             : MenuItem{"Foot&note", FOOTNOTE, "Adds a number here and lets you write the note"},
+            {"&File...", INSERT_FILE, "Puts everything in another file here"},
+            {"Book&mark...", BOOKMARK, "Names a place in the text", false},
+            {"Page N&umbers...", PAGE_NUMBERS, "Prints a number on every page", false},
+            {"", 0, ""},
+            {"&Annotation", ANNOTATION, "Adds a remark for others to read", false},
+            {"&Picture...", PICTURE, "Shows a picture from a file", false},
+            {"&Index...", INDEX, "Collects marked words with their pages", false},
+            {"Table of &Contents...", CONTENTS, "Collects the headings with their pages", false},
         }},
         {"F&ormat", {
             {"&Character...", CHARACTER, "Font, size, bold, italic, underline"},
@@ -232,6 +240,7 @@ void Screen::command(int id) {
                 editor_.insert_break(*kind);
             }
             break;
+        case INSERT_FILE: do_insert_file(); break;
         case PRINTER_SETUP: printer_dialog(); break;
         default: break;
     }
@@ -280,6 +289,18 @@ void Screen::do_open() {
         message(editor_.style_notice().empty() ? "Opened " + base_name(*path) : editor_.style_notice());
     } catch (const std::exception& error) {
         ui::ask(redraw(), "Open", message_lines(error.what()), {"OK"});
+    }
+}
+
+void Screen::do_insert_file() {
+    const auto path = ui::file_dialog(redraw(), "Insert File", "", nullptr, &last_folder_, starting_folder_);
+    if (!path) return;
+    try {
+        const std::string note = editor_.insert_file(*path);
+        picture_looked_up_.clear();
+        message(note.empty() ? "Inserted " + base_name(*path) : note);
+    } catch (const std::exception& error) {
+        ui::ask(redraw(), "Insert File", message_lines(error.what()), {"OK"});
     }
 }
 
