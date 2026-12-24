@@ -28,6 +28,8 @@ private:
     void paragraph_dialog();
     // Stage tab-stop edits until a single accepted document change.
     void tabs_dialog();
+    // Edit paragraph borders and shading as one reversible operation.
+    void borders_dialog();
     // Apply the Preferences draft only on OK and save accepted changes.
     void preferences_dialog();
     // Save through the safe writer, reporting failure without losing the live choices.

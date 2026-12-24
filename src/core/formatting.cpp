@@ -376,4 +376,93 @@ void Editor::format_tabs(const std::vector<TabEdit>& edits) {
         moved();
     });
 }
+
+// MS 1989 Appendix A PAP, bytes 16-19: kind/style, sides/colour, shading, shading colour.
+int border_value(const FormatBytes& bytes,BorderField field) {
+    const unsigned border=property_byte(bytes,16), sides=property_byte(bytes,17);
+    if (field==BorderField::Type) return (border>>4)&3;
+    if (field==BorderField::Style) return border>>6;
+    if (field==BorderField::Shading) return property_byte(bytes,18)&127;
+    if (field==BorderField::BorderColor) return (sides>>4)&7;
+    if (field==BorderField::ShadingColor) return (property_byte(bytes,19)>>4)&7;
+    if (field<BorderField::Left || field>BorderField::Below) throw std::invalid_argument("Not a border property");
+    const unsigned kind=(border>>4)&3;
+    const unsigned shift=static_cast<unsigned>(field)-static_cast<unsigned>(BorderField::Left);
+    return kind==1 ? 1 : kind==2 ? ((sides>>shift)&1) : 0;
+}
+
+// Three border kinds, four styles, four independent sides, percent and eight colour identities.
+bool border_value_valid(BorderField field,int value) {
+    if (value<0) return false;
+    if (field==BorderField::Type) return value<=2;
+    if (field==BorderField::Style) return value<=3;
+    if (field==BorderField::Shading) return value<=100;
+    if (field==BorderField::BorderColor || field==BorderField::ShadingColor) return value<=7;
+    return field>=BorderField::Left && field<=BorderField::Below && value<=1;
+}
+
+// Side edits use effective box sides, so turning one side off does not erase the other three.
+FormatBytes borders_change(const FormatBytes& bytes,const BorderPatch& patch) {
+    bool requested=false;
+    for (size_t field=0;field<patch.size();++field) if (patch[field]) {
+        if (!border_value_valid(static_cast<BorderField>(field),*patch[field])) throw std::invalid_argument("Border value is out of range");
+        requested=true;
+    }
+    if (!requested) return bytes;
+    FormatBytes result=bytes;
+    // Each masked edit materializes only the prefix that it actually needs.
+    const auto set=[&](size_t offset,unsigned mask,unsigned value) {
+        if ((property_byte(result,offset)&mask)==value) return;
+        while (result.size()<=offset) result+=static_cast<char>(default_byte(result.size()));
+        result[offset]=static_cast<char>((property_byte(result,offset)&~mask)|value);
+    };
+    if (patch[0]) set(16,48,static_cast<unsigned>(*patch[0])<<4);
+    if (patch[1]) set(16,192,static_cast<unsigned>(*patch[1])<<6);
+    bool side_edit=false;
+    unsigned sides=0;
+    for (size_t side=0;side<4;++side) {
+        const auto field=static_cast<BorderField>(side+2);
+        const auto value=patch[side+2];
+        side_edit=side_edit || (value && *value!=border_value(bytes,field));
+        if (value.value_or(border_value(bytes,field))) sides|=1u<<side;
+    }
+    if (side_edit || (patch[0]==2 && border_value(bytes,BorderField::Type)!=2)) {
+        set(17,15,sides);
+        if (!patch[0] || *patch[0]==2) set(16,48,32);
+    }
+    if (patch[6]) set(18,127,static_cast<unsigned>(*patch[6]));
+    if (patch[7]) set(17,112,static_cast<unsigned>(*patch[7])<<4);
+    if (patch[8]) set(19,112,static_cast<unsigned>(*patch[8])<<4);
+    return result;
+}
+
+// Mixed side values compare visible borders rather than inactive side flags.
+BorderPatch Editor::border_values() const {
+    BorderPatch values;
+    const auto [first,last]=paragraph_targets();
+    for (size_t field=0;field<values.size();++field) {
+        const auto property=static_cast<BorderField>(field);
+        values[field]=border_value(document_.para_format(first),property);
+        for (size_t paragraph=first+1;paragraph<=last && values[field];++paragraph)
+            if (*values[field]!=border_value(document_.para_format(paragraph),property)) values[field].reset();
+    }
+    return values;
+}
+
+// Validate every target and preserve opaque bytes before entering the history boundary.
+void Editor::format_borders(const BorderPatch& patch) {
+    if (std::none_of(patch.begin(),patch.end(),[](const auto& field) { return field.has_value(); })) return;
+    const auto [first,last]=paragraph_targets();
+    std::vector<FormatBytes> replacement;
+    for (size_t paragraph=first;paragraph<=last;++paragraph) {
+        const auto& bytes=document_.para_format(paragraph);
+        if (!bytes.empty() && (static_cast<unsigned char>(bytes[0])&1))
+            throw std::invalid_argument("Paragraph uses an external style; its borders cannot yet be edited");
+        replacement.push_back(borders_change(bytes,patch));
+    }
+    change("borders",[&] {
+        for (size_t paragraph=first;paragraph<=last;++paragraph) document_.set_para_format(paragraph,replacement[paragraph-first]);
+        relayout(); moved();
+    });
+}
 } // namespace ep

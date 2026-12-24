@@ -62,6 +62,7 @@ add_library(ep_ui STATIC
   src/ui/form_dialog.cpp
   src/ui/format_paragraph.cpp
   src/ui/format_tabs.cpp
+  src/ui/format_borders.cpp
   # Menus, boxes and drawing, which know nothing of the document
   src/ui/tui.cpp
   src/ui/colors.cpp
@@ -92,12 +93,15 @@ target_link_libraries(make_demos PRIVATE ep_core)
 add_executable(demo_tests tests/demo_tests.cpp)
 target_link_libraries(demo_tests PRIVATE ep_core)
 add_test(NAME demos COMMAND demo_tests)
+add_executable(shading_tests tests/shading_tests.cpp)
+target_link_libraries(shading_tests PRIVATE ep_ui)
+add_test(NAME shading COMMAND shading_tests)
 if(EP_DOS)
   add_executable(dos_screen_tests tests/dos_screen_tests.cpp src/ui/colors.cpp src/ui/tui.cpp src/ui/mouse.cpp)
   target_include_directories(dos_screen_tests PRIVATE src ${CURSES_INCLUDE_DIRS})
   target_link_libraries(dos_screen_tests PRIVATE ep_core ${CURSES_LIBRARIES})
   target_compile_definitions(ep_ui PRIVATE EP_ASSEMBLY=$<BOOL:${EP_ASSEMBLY}>)
-  foreach(screen_target ep dos_screen_tests mouse_tests)
+  foreach(screen_target ep dos_screen_tests mouse_tests shading_tests)
     target_link_options(${screen_target} PRIVATE -Wl,--wrap=refresh,--wrap=wrefresh,--wrap=doupdate)
     target_compile_definitions(${screen_target} PRIVATE EP_ASSEMBLY=$<BOOL:${EP_ASSEMBLY}>)
     if(EP_ASSEMBLY)

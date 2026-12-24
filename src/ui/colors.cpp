@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -160,10 +161,16 @@ int tinted(Tint tint, Pair surface) {
 
 // Which stored border inks have been chosen for the current scheme.
 static std::array<bool, 8> border_ready{};
+// One screen mapping serves both stored border and shading inks; the file identities never change.
+static constexpr Color paragraph_inks[]={Color::Black,Color::Red,Color::Green,Color::Blue,
+    Color::Magenta,Color::BrightMagenta,Color::Yellow,Color::White};
+// Stable pairs prevent one shaded paragraph from recolouring earlier paragraphs.
+static std::map<std::pair<short,short>,short> paragraph_pairs;
 
 void init_theme(const Palette& original) {
     active_palette = original;
     border_ready.fill(false);
+    paragraph_pairs.clear();
     if (!has_colors()) return;
     start_color();
     prepare_colors(original);
@@ -230,27 +237,42 @@ int border_attribute(unsigned color) {
     // below them lie the normal pairs and their shadowed copies.
     static_assert(border_pairs + 8 <= 256);
     static_assert(border_pairs >= 2 * (kTintPair + static_cast<short>(Tint::Count)));
-    constexpr Color inks[] = {Color::Black, Color::Red, Color::Green, Color::Blue,
-        Color::Magenta, Color::Magenta, Color::Yellow, Color::White};
     const short pair = border_pairs + static_cast<short>(color & 7); // PAP bclr is a three-bit colour index.
     if (pair >= COLOR_PAIRS) return attribute(TEXT);
     // Choosing a readable ink takes a while, so each is chosen once per scheme.
     if (border_ready[color & 7]) return COLOR_PAIR(pair);
     border_ready[color & 7] = true;
     const auto page = effective_color(active_palette, ColorPart::Text);
-    auto ink = inks[color & 7];
+    auto ink = paragraph_inks[color & 7];
     if (color_contrast(ink, page.background) < 300) ink = page.foreground;
     install_pair(pair, {ink, page.background});
     return COLOR_PAIR(pair);
 }
 
-// Derive a quiet page shade through the scheme's existing colour mixer.
-void paragraph_shade(int row, int left, int width, unsigned percent) {
-    if (!percent || !usable_colors() || COLORS < 256 || monochrome_theme()) return;
-    // Beyond every other pair, with room for the shadows cast on those.
-    constexpr short shade_pairs = 2048;
+// Shading mixes ink into the page. On screen the page has the scheme's own color, so black ink
+// becomes its text color, as it does for letters, and white adds nothing. That way more
+// shading always stands out more, on a dark page too. Color 8 is the quiet shade behind fields.
+static Color paragraph_surface(unsigned percent, unsigned color) {
+    if (color >= 8) return paragraph_shade_color(active_palette, percent);
+    constexpr unsigned black = 0, white = 7;
     const auto page = effective_color(active_palette, ColorPart::Text);
-    const auto surface = paragraph_shade_color(active_palette, percent);
+    const auto shown = [](Color shade) { return static_cast<int>(terminal_rgb(shade_index(shade, 256))); };
+    // Starting at the quiet shade keeps even 10% visible, where 256 colors have no smaller step.
+    const int paper = shown(paragraph_shade_color(active_palette, 10));
+    const int ink = color == black ? shown(page.foreground) : color == white ? paper : shown(paragraph_inks[color]);
+    const int share = static_cast<int>(std::min(percent, 100u));
+    const auto mixed = [&](int shift) { return (((paper >> shift) & 255) * (100 - share) + ((ink >> shift) & 255) * share) / 100; };
+    return rgb_color(mixed(16), mixed(8), mixed(0));
+}
+
+// Colour screens use stable ink/surface pairs; limited screens pattern blank cells with CP437 shades.
+void paragraph_shade(int row, int left, int width, unsigned percent,unsigned color) {
+    if (!percent) return;
+    const bool coloured=usable_colors() && COLORS>=256 && COLOR_PAIRS>2048 && !monochrome_theme();
+    if (!coloured && color>=8) return; // Existing field labels keep their cheap limited-screen path.
+    const auto page = effective_color(active_palette, ColorPart::Text);
+    const auto surface = coloured ? paragraph_surface(percent,color) : page.background;
+    const auto shade=from_utf8(symbol(percent<34 ? Symbol::ShadeLight : percent<67 ? Symbol::ShadeMedium : Symbol::ShadeDark));
     for (int column = left; column < left + width; ++column) {
         cchar_t cell{};
         wchar_t characters[CCHARW_MAX]{};
@@ -258,12 +280,35 @@ void paragraph_shade(int row, int left, int width, unsigned percent) {
         short pair = 0;
         if (mvin_wch(row, column, &cell) == ERR) continue;
         getcchar(&cell, characters, &attributes, &pair, nullptr);
+        if (!coloured) {
+            if (characters[0]==L' ') {
+                characters[0]=static_cast<wchar_t>(
+#if defined(__DJGPP__)
+                    dos_screen_byte(shade.front())
+#else
+                    shade.front()
+#endif
+                );
+                setcchar(&cell,characters,attributes,pair,nullptr);
+                mvadd_wch(row,column,&cell);
+            }
+            continue;
+        }
         short foreground = 0, background = 0;
-        const short derived = shade_pairs + pair;
-        if (derived >= COLOR_PAIRS || pair_content(pair, &foreground, &background) == ERR) continue;
+        if (pair_content(pair, &foreground, &background) == ERR) continue;
         auto ink = terminal_rgb(foreground);
-        if (color_contrast(ink, surface) < 450) ink = page.foreground;
-        install_pair(derived, {ink, surface});
+        if (color_contrast(ink,surface)<450)
+            ink=color_contrast(Color::Black,surface)>color_contrast(Color::BrightWhite,surface) ? Color::Black : Color::BrightWhite;
+        const auto key=std::pair(static_cast<short>(shade_index(ink,256)),static_cast<short>(shade_index(surface,256)));
+        auto found=paragraph_pairs.find(key);
+        if (found==paragraph_pairs.end()) {
+            const size_t next=2048+paragraph_pairs.size(); // Beyond ordinary, border and shadow pairs.
+            if (next>=static_cast<size_t>(std::min(COLOR_PAIRS,32767))) continue;
+            const auto derived=static_cast<short>(next);
+            install_pair(derived,{ink,surface});
+            found=paragraph_pairs.emplace(key,derived).first;
+        }
+        const short derived=found->second;
         setcchar(&cell, characters, attributes, derived, nullptr);
         mvadd_wch(row, column, &cell);
     }

@@ -170,6 +170,11 @@ bool form_dialog(const Redraw& redraw, const std::string& title, std::vector<For
         state.error = extras.accept ? extras.accept(fields) : "";
         return state.error.empty();
     };
+    // Other fields can depend on the one that changed.
+    const auto toggle_check = [&](int field) {
+        toggle(fields[static_cast<size_t>(field)]);
+        if (extras.changed) extras.changed(fields, static_cast<size_t>(field));
+    };
     while (true) {
         const auto place = geometry(state, fields, buttons);
         draw_form(redraw, title, fields, labels, state, place, note, buttons);
@@ -198,7 +203,7 @@ bool form_dialog(const Redraw& redraw, const std::string& title, std::vector<For
                 for (int field = 0; field < count; ++field)
                     if (hot_letter(labels[static_cast<size_t>(field)]) == letter) {
                         state.focus_on(field);
-                        if (fields[static_cast<size_t>(field)].check) toggle(fields[static_cast<size_t>(field)]);
+                        if (fields[static_cast<size_t>(field)].check) toggle_check(field);
                     }
             }
             continue;
@@ -214,7 +219,7 @@ bool form_dialog(const Redraw& redraw, const std::string& title, std::vector<For
         const auto previous_value = field.value;
         const auto& area = place.areas[static_cast<size_t>(state.focus)];
         if (field.check) {
-            if (mouse || (status == OK && key == L' ')) toggle(field);
+            if (mouse || (status == OK && key == L' ')) toggle_check(state.focus);
             continue;
         }
         if (mouse && field.editable && pointer && pointer->column < area.left + area.width - 3) {

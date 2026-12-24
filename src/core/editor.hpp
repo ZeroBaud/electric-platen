@@ -117,6 +117,10 @@ public:
     void format_paragraph(const ParagraphPatch& patch);
     // Apply a whole Tabs draft to the touched paragraphs in one history step.
     void format_tabs(const std::vector<TabEdit>& edits);
+    // Common border values for the touched paragraphs, with mixed fields empty.
+    BorderPatch border_values() const;
+    // Apply a complete Borders draft in one Undo step.
+    void format_borders(const BorderPatch& patch);
 
     // Place a pointer-selected position, clamping untrusted screen coordinates.
     void place_cursor(Position position, bool extend = false);

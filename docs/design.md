@@ -182,6 +182,20 @@ Undo step, including a pending edit; Cancel discards it. The existing ruler,
 tab layout and leader drawing handle the result in both views. No tab editing
 work is added to typing or scrolling. External styled paragraphs remain refused.
 
+Format Borders shares the form and mixed-field rules. It edits kind, style,
+four effective sides, shading percentage and the eight named border/shading
+colour identities established by MS 1989. Editing a box side converts it to
+chosen sides while retaining the other three; an explicitly selected None or
+Box overrides side edits. All changes form one history step and preserve other
+PAP bits, including running heads, position flags, tabs and opaque suffixes.
+The existing border geometry updates both views, including joined boxes.
+Shading mixes ink into the scheme's own page colour (black ink shows as the
+text colour), so more shading always stands out more, on dark pages too. It
+keeps text readable and uses independent cached colour pairs, so one paragraph cannot recolour another. Smaller screens
+pattern blank cells with the appearance table's CP437 shades. The screen's
+colour/pattern approximation changes no file data and adds no work to ordinary
+unshaded typing. Actual printer output and Word rendering remain untested.
+
 **Word for DOS (`.DOC`).** Word 1.0 to 5.5 share one layout with Microsoft
 Write: a header, the text, then 128-byte pages of character and paragraph
 formatting. The sources, and every place where they disagree with real Word
@@ -448,9 +462,8 @@ To do (not yet placed in the order above):
   Enter in long documents, and a more compact way to hold text in memory. No new
   feature may make typing or scrolling slower.
 - The rest of the Format menu comes before printing. Paragraph's direct controls
-  are built as described above; side by side remains unfinished. Tabs is built.
-  Borders,
-  Margins, Section, Header/Footer and Position are still greyed out. Styles are
+  are built as described above; side by side remains unfinished. Tabs and Borders
+  are built. Margins, Section, Header/Footer and Position are still greyed out. Styles are
   outside this work.
 - Pictures, after printing, sharing the work done for print preview. Word 5.5
   keeps only a link in the text (`.G.`, then the file name, width, height and

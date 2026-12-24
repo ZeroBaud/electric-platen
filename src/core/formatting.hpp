@@ -42,4 +42,13 @@ struct TabEdit {
 std::vector<TabState> tab_states(const std::vector<FormatBytes>& paragraphs);
 // Apply edits to one table, retaining unrelated paragraph and descriptor bytes.
 FormatBytes tabs_change(const FormatBytes& bytes, const std::vector<TabEdit>& edits);
+// Border properties use the MS 1989 PAP masks; absent patch fields stay untouched.
+enum class BorderField { Type, Style, Left, Right, Above, Below, Shading, BorderColor, ShadingColor, Count };
+using BorderPatch = std::array<std::optional<int>,static_cast<size_t>(BorderField::Count)>;
+// Read effective sides (a box has all four), or another stored border property.
+int border_value(const FormatBytes& bytes, BorderField field);
+// Validate property widths before any selected paragraph changes.
+bool border_value_valid(BorderField field,int value);
+// Change only requested masks, converting a box to chosen sides when a side is edited.
+FormatBytes borders_change(const FormatBytes& bytes,const BorderPatch& patch);
 } // namespace ep

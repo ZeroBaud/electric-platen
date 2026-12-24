@@ -533,6 +533,82 @@ void random_tabs() {
         }
     }
 }
+
+// Borders retain unrelated masks and round-trip each edited field and both views.
+void borders_operations() {
+    const BorderPatch all={1,2,1,1,1,1,25,2,3};
+    FormatBytes bytes(108,'\0'); bytes[0]=60; bytes[2]=30;
+    bytes[16]=9; bytes[17]=static_cast<char>(128); bytes[18]=static_cast<char>(128); bytes[19]=static_cast<char>(139);
+    bytes[102]=42;
+    const auto changed=borders_change(bytes,all);
+    require((static_cast<unsigned char>(changed[16])&15)==9 && (static_cast<unsigned char>(changed[17])&128)==128 &&
+        (static_cast<unsigned char>(changed[18])&128)==128 && (static_cast<unsigned char>(changed[19])&143)==139,"border reserved and position bits survive");
+    for(size_t byte=0;byte<bytes.size();++byte)
+        if(byte<16 || byte>19) require(changed[byte]==bytes[byte],"unrelated paragraph bytes survive borders");
+    BorderPatch one_side; one_side[2]=0;
+    const auto sides=borders_change(changed,one_side);
+    require(border_value(sides,BorderField::Type)==2 && border_value(sides,BorderField::Left)==0 && border_value(sides,BorderField::Right)==1,"box side edit retains other sides");
+    const auto bare_box=borders_change({},BorderPatch{1});
+    const auto custom_box=borders_change(bare_box,BorderPatch{2});
+    require(border_value(custom_box,BorderField::Left)==1 && border_value(custom_box,BorderField::Below)==1,"choosing custom sides retains the visible box");
+    BorderPatch same_side; same_side[2]=1;
+    require(borders_change(bare_box,same_side)==bare_box,"unchanged box side preserves exact prefix");
+    for(int invalid : {-1,101}) require(!border_value_valid(BorderField::Shading,invalid),"shading bounds");
+    for(int view : {0,76}) {
+        Editor editor; type_paragraphs(editor,U"one\ntwo\nthree"); editor.view_width(view);
+        editor.place_cursor({0,0}); editor.format_borders(all); editor.select_all();
+        const auto mixed=editor.border_values();
+        for(const auto& field:mixed) require(!field,"every differing border field is mixed");
+        for(size_t field=0;field<all.size();++field) {
+            BorderPatch patch; patch[field]=all[field];
+            const auto before=contents(editor.document()); editor.format_borders(patch);
+            const auto after=contents(editor.document());
+            editor.undo(); require(contents(editor.document())==before,"border field undo");
+            editor.redo(); require(contents(editor.document())==after,"border field redo");
+            compare_layout(editor); editor.undo();
+        }
+        editor.format_borders(all);
+        const auto& lines=editor.layout().lines();
+        require(lines.front().border_rule==ParagraphLayout::BorderAbove && lines.back().border_rule==ParagraphLayout::BorderBelow,"border outlines appear in both views");
+        TestFile file("borders"); editor.save(file.path,Editor::FileFormat::Word);
+        Editor loaded; require(loaded.load(file.path).empty(),"border output loads without limitations");
+        require(contents(loaded.document())==contents(editor.document()),"border properties save/reload");
+    }
+    // The samples are Microsoft's and not in the repository.
+    if (!std::filesystem::exists(std::filesystem::path(EP_FORMAT_SAMPLES)/"NEWS.DOC")) {
+        std::cout << "SKIPPED: no Word sample with borders\n";
+        return;
+    }
+    WordInfo info;
+    auto sample=parse_word(read_file((std::filesystem::path(EP_FORMAT_SAMPLES)/"NEWS.DOC").string()),info);
+    size_t decorated=0;
+    for(size_t paragraph=0;paragraph<sample.size();++paragraph)
+        if(paragraph_layout(sample.para_format(paragraph)).border_type) {
+            ++decorated;
+            sample.set_para_format(paragraph,borders_change(sample.para_format(paragraph),all));
+        }
+    require(decorated>0,"sample proves stored borders");
+    size_t lost=0; WordInfo loaded_info;
+    const auto saved=parse_word(format_word(sample,info,lost),loaded_info);
+    require(!lost && contents(saved)==contents(sample),"sample borders round trip");
+}
+
+// Random selected border/shading edits, undo and redo must agree with a full rebuild.
+void random_borders() {
+    std::mt19937 random(0xB04DE4);
+    for(int view : {0,76}) {
+        Editor editor; type_paragraphs(editor,U"one two three\ntwo\nthree words\nfour\nfive words here"); editor.view_width(view);
+        for(size_t operation=0;operation<400;++operation) {
+            const size_t first=random()%editor.document().size(), last=random()%editor.document().size();
+            editor.place_cursor({first,0}); editor.place_cursor({last,0},true);
+            BorderPatch patch;
+            const size_t field=random()%patch.size();
+            patch[field]=static_cast<int>(random()%(field==0 ? 3 : field==1 ? 4 : field==6 ? 101 : field>=7 ? 8 : 2));
+            editor.format_borders(patch); compare_layout(editor);
+            if(operation%17==0) { editor.undo(); compare_layout(editor); editor.redo(); compare_layout(editor); }
+        }
+    }
+}
 } // namespace
 
 // A separate CTest target keeps this feature's evidence independent of the older suite.
@@ -540,7 +616,7 @@ int main() {
     try {
         measurements(); property_bytes(); every_field_history(); selection_and_history(); saved_properties();
         keep_pagination(); page_field_keeps(); visible_measurements(); random_operations(); random_documents(); styled_paragraphs(); sample_evidence();
-        tabs_operations(); tabs_layout(); random_tabs();
+        tabs_operations(); tabs_layout(); random_tabs(); borders_operations(); random_borders();
         std::cout << "Format tests passed\n";
     } catch (const std::exception& error) {
         std::cout << "Format tests: " << error.what() << '\n';

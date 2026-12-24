@@ -96,7 +96,21 @@ its on-disk bit is documented, rather than sample-proven. Distances on screen
 remain rounded to fixed cells. These are editor layout choices, not new byte
 interpretations. No new reserved or undocumented field is written.
 
-### Remaining implementation
+### Tabs and Borders editing
+
+Format Borders edits the MS 1989 Appendix A PAP definitions: byte 16 low four
+bits are running-head flags (preserved), bits 4–5 are none/box/chosen-sides and
+bits 6–7 are single/bold/double/thick. Byte 17 low four bits are left, right,
+above and below, with border colour in bits 4–6; bit 7 survives. Byte 18's low
+seven bits hold shading (edited range 0–100), and byte 19 bits 4–6 hold its
+colour; its position flags and reserved bit survive. Colours follow MS 1989's
+CHP clr identities: black/red/green/blue/violet/magenta/yellow/white. This main
+source outranks OFV's inferred cyan at index 6. NEWS supplies real border,
+side-mask, style and shading records; tests edit them and compare complete PAPs
+after round trips. All eight colour identities are documented; the samples do
+not independently prove every colour/style combination. The editor's screen
+mixing, contrast substitutions and limited-screen patterns are approximations,
+not additional file-format claims. No new byte interpretation is guessed.
 
 Format Tabs edits the PAP table at byte 22: MS 1989 Appendix A defines
 `itbdMax=20`, nineteen stops plus a null position; Write chapter 8, pp.112–113,
@@ -114,6 +128,8 @@ direct Standard prefix and zero descriptor defaults. Duplicate positions,
 malformed tables, a twentieth stop and colliding moves are refused. Existing
 unknown kinds survive unless explicitly changed. Word itself has not reopened
 these edited outputs; the sample and independent encoder checks are internal.
+
+### Remaining implementation
 
 Header names, document options, code page, fAsvFormatted, summary fields and section properties are decoded
 as values and rebuilt from the document; saves use version 3 and omit pagination caches.
