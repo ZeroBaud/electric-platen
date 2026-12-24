@@ -171,6 +171,17 @@ a page-number field invalidates earlier keep decisions within the same bound.
 Ordinary typing still rebuilds only its changed paragraph; movement and scrolling
 do not inspect document text for keep properties. Actual 386 timing remains untested.
 
+Format Tabs stages Set, Clear and Clear all on property records alone, sharing
+the reusable form's extra action buttons and dependent-field refresh hooks.
+Selecting a stop loads common kind/leader values; missing or differing values
+are blank. Only edited fields apply, independently to each paragraph. A move
+retains its complete four-byte descriptor, including flags and the alignment
+character not exposed by the box. Duplicate destinations and a twentieth stop
+are refused before any document mutation. OK applies the complete draft as one
+Undo step, including a pending edit; Cancel discards it. The existing ruler,
+tab layout and leader drawing handle the result in both views. No tab editing
+work is added to typing or scrolling. External styled paragraphs remain refused.
+
 **Word for DOS (`.DOC`).** Word 1.0 to 5.5 share one layout with Microsoft
 Write: a header, the text, then 128-byte pages of character and paragraph
 formatting. The sources, and every place where they disagree with real Word
@@ -437,7 +448,8 @@ To do (not yet placed in the order above):
   Enter in long documents, and a more compact way to hold text in memory. No new
   feature may make typing or scrolling slower.
 - The rest of the Format menu comes before printing. Paragraph's direct controls
-  are built as described above; side by side remains unfinished. Tabs, Borders,
+  are built as described above; side by side remains unfinished. Tabs is built.
+  Borders,
   Margins, Section, Header/Footer and Position are still greyed out. Styles are
   outside this work.
 - Pictures, after printing, sharing the work done for print preview. Word 5.5

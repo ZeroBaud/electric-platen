@@ -116,7 +116,7 @@ std::vector<ui::Menu> menus(const ViewSettings& settings, const Editor& editor) 
             {"&Size", FONT_SIZE, "Drops the list of font sizes"},
             {"", 0, ""},
             {"&Paragraph...", PARAGRAPH, "Indents, alignment, spacing and paragraph keeps"},
-            {"&Tabs...", TABS, "Paragraph tab stops", false},
+            {"&Tabs...", TABS, "Paragraph tab stops and leaders"},
             {"&Borders...", BORDERS, "Paragraph borders and shading", false},
             {"", 0, ""},
             {"S&ection...", SECTION, "Section starts, columns and numbering", false},
@@ -226,6 +226,7 @@ void Screen::command(int id) {
         case ABOUT: about(); break;
         case CHARACTER: character_dialog(); break;
         case PARAGRAPH: paragraph_dialog(); break;
+        case TABS: tabs_dialog(); break;
         case FONT: format_list(CharacterField::Font); break;
         case FONT_SIZE: format_list(CharacterField::Size); break;
         case PAGE_BREAK: editor_.page_break(); break;

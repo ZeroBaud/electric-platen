@@ -3,6 +3,7 @@
 #include "core/editor.hpp"
 #include <algorithm>
 #include <cctype>
+#include <map>
 #include <stdexcept>
 
 namespace ep {
@@ -91,7 +92,7 @@ ParagraphLayout paragraph_layout(const FormatBytes& bytes) {
     // Write chapter 8 p.112 gives the shared position and kind layout; Word's
     // leader bits are described in the local Old File Viewer reference.
     constexpr size_t tabs_begin = 22, tab_bytes = 4, tab_slots = 20;
-    constexpr unsigned kind_mask = 7, leader_shift = 3, leader_mask = 7;
+    constexpr unsigned kind_mask = 7, leader_shift = 3, leader_mask = 3;
     for (size_t slot = 0; slot < tab_slots; ++slot) {
         const size_t offset = tabs_begin + slot * tab_bytes;
         const int position = word(offset);
@@ -251,6 +252,126 @@ void Editor::format_paragraph(const ParagraphPatch& patch) {
                 if (patch[field_index]) bytes = paragraph_change(bytes, static_cast<ParagraphField>(field_index), *patch[field_index]);
             document_.set_para_format(paragraph, bytes);
         }
+        relayout();
+        moved();
+    });
+}
+
+namespace {
+// Full four-byte records travel with a stop when its position changes.
+struct StoredTab {
+    int position; // Nonzero unsigned twips, as in Write ch.8 p.112 and MS 1989 PAP.
+    FormatBytes bytes; // Includes uninterpreted flag bits and the alignment character.
+    bool operator==(const StoredTab&) const = default; // Avoid expanding no-op prefixes.
+};
+// Decode the explicit table, rejecting duplicates and a missing twentieth-slot terminator.
+std::vector<StoredTab> stored_tabs(const FormatBytes& bytes) {
+    std::vector<StoredTab> stops;
+    for (size_t slot = 0; slot < 20; ++slot) {
+        const size_t offset = 22 + slot * 4;
+        const int position = static_cast<int>(property_byte(bytes,offset) | (property_byte(bytes,offset+1)<<8));
+        if (!position) return stops;
+        if (slot == 19 || std::any_of(stops.begin(),stops.end(),[&](const StoredTab& stop) { return stop.position == position; }))
+            throw std::invalid_argument("Tab table has duplicate stops or no terminator");
+        FormatBytes record;
+        for (size_t byte = offset; byte < offset+4; ++byte) record += static_cast<char>(property_byte(bytes,byte));
+        stops.push_back({position,record});
+    }
+    return stops;
+}
+// Validate complete commands before a dialog or editor makes any change.
+void validate_tab(const TabEdit& edit) {
+    if (edit.action == TabEdit::ClearAll) return;
+    if (edit.position <= 0 || edit.position > 65535 ||
+        (edit.previous_position && (*edit.previous_position <= 0 || *edit.previous_position > 65535)) ||
+        (edit.kind && *edit.kind > 3) || (edit.leader && *edit.leader > 3))
+        throw std::invalid_argument("Tab position or choice is out of range");
+}
+// Update a descriptor while keeping the reserved flag bits and alignment character intact.
+void set_tab(std::vector<StoredTab>& stops, const TabEdit& edit) {
+    const int source = edit.previous_position.value_or(edit.position);
+    auto found = std::find_if(stops.begin(),stops.end(),[&](const StoredTab& stop) { return stop.position == source; });
+    StoredTab replacement{edit.position,FormatBytes(4,'\0')};
+    if (found != stops.end()) replacement.bytes = found->bytes;
+    if (source != edit.position && std::any_of(stops.begin(),stops.end(),[&](const StoredTab& stop) { return stop.position == edit.position; }))
+        throw std::invalid_argument("A stop already occupies the new position");
+    replacement.bytes[0] = static_cast<char>(edit.position & 255);
+    replacement.bytes[1] = static_cast<char>(edit.position >> 8);
+    // OFV's checked Word table: bits 0-2 kind, bits 3-4 leader; other bits survive.
+    unsigned flags = static_cast<unsigned char>(replacement.bytes[2]);
+    if (edit.kind) flags = (flags & ~7u) | *edit.kind;
+    if (edit.leader) flags = (flags & ~24u) | (*edit.leader << 3);
+    replacement.bytes[2] = static_cast<char>(flags);
+    if (found != stops.end() && source == edit.position) { *found = replacement; return; }
+    if (found != stops.end()) stops.erase(found);
+    if (stops.size() >= 19) throw std::invalid_argument("Word stores at most 19 tab stops per paragraph");
+    const auto next = std::find_if(stops.begin(),stops.end(),[&](const StoredTab& stop) { return stop.position > edit.position; });
+    stops.insert(next,std::move(replacement));
+}
+} // namespace
+
+// A staged sequence is replayed independently for each paragraph's existing ruler.
+FormatBytes tabs_change(const FormatBytes& bytes, const std::vector<TabEdit>& edits) {
+    if (edits.empty()) return bytes;
+    auto stops = stored_tabs(bytes);
+    const auto before = stops;
+    for (const auto& edit : edits) {
+        validate_tab(edit);
+        if (edit.action == TabEdit::ClearAll) stops.clear();
+        else if (edit.action == TabEdit::Clear)
+            std::erase_if(stops,[&](const StoredTab& stop) { return stop.position == edit.position; });
+        else set_tab(stops,edit);
+    }
+    if (stops == before) return bytes;
+    FormatBytes result = bytes;
+    const size_t required = 22 + stops.size()*4 + 2; // Only the position word terminates the table.
+    while (result.size() < required) result += static_cast<char>(default_byte(result.size()));
+    for (size_t stop = 0; stop < stops.size(); ++stop) result.replace(22+stop*4,4,stops[stop].bytes);
+    result[22+stops.size()*4] = result[23+stops.size()*4] = 0;
+    return result;
+}
+
+// A stop missing from even one paragraph has mixed kind and leader fields.
+std::vector<TabState> tab_states(const std::vector<FormatBytes>& paragraphs) {
+    struct Common {
+        TabState state; // Current agreement on the descriptor's editable fields.
+        size_t count = 0; // Paragraphs containing this position.
+    };
+    std::map<int,Common> common;
+    for (const auto& bytes : paragraphs) {
+        for (const auto& stop : stored_tabs(bytes)) {
+            const unsigned flags = static_cast<unsigned char>(stop.bytes[2]);
+            const unsigned kind = flags & 7, leader = (flags >> 3) & 3;
+            auto& entry = common[stop.position];
+            if (!entry.count) entry.state = {stop.position,kind,leader};
+            else {
+                if (entry.state.kind != kind) entry.state.kind.reset();
+                if (entry.state.leader != leader) entry.state.leader.reset();
+            }
+            ++entry.count;
+        }
+    }
+    std::vector<TabState> states;
+    for (auto& [position,entry] : common) {
+        if (entry.count != paragraphs.size()) { entry.state.kind.reset(); entry.state.leader.reset(); }
+        states.push_back(entry.state);
+    }
+    return states;
+}
+
+// Precompute all changed property records before committing a single undoable edit.
+void Editor::format_tabs(const std::vector<TabEdit>& edits) {
+    if (edits.empty()) return;
+    const auto [first,last] = paragraph_targets();
+    std::vector<FormatBytes> replacement;
+    for (size_t paragraph = first; paragraph <= last; ++paragraph) {
+        const auto& bytes = document_.para_format(paragraph);
+        if (!bytes.empty() && (static_cast<unsigned char>(bytes[0]) & 1))
+            throw std::invalid_argument("Paragraph uses an external style; its tab stops cannot yet be edited");
+        replacement.push_back(tabs_change(bytes,edits));
+    }
+    change("tabs",[&] {
+        for (size_t paragraph = first; paragraph <= last; ++paragraph) document_.set_para_format(paragraph,replacement[paragraph-first]);
         relayout();
         moved();
     });

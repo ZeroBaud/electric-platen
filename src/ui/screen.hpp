@@ -26,6 +26,8 @@ public:
 private:
     // Edit selected paragraph properties in one reversible operation.
     void paragraph_dialog();
+    // Stage tab-stop edits until a single accepted document change.
+    void tabs_dialog();
     // Apply the Preferences draft only on OK and save accepted changes.
     void preferences_dialog();
     // Save through the safe writer, reporting failure without losing the live choices.

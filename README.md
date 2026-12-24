@@ -33,7 +33,7 @@ Version 0.2.0. Early days: editing and files work; printing is next.
   raised or lowered text. The screen uses fixed-size cells to approximate it.
 - Shows stored paragraph indents, alignment, spacing, borders and shading.
   Tab inserts a real tab; stored tab stops are used and shown on the ruler.
-- Changes paragraph alignment, indents, spacing and page breaks.
+- Changes paragraph alignment, indents, spacing, page breaks and tab stops.
 - Date, page and time fields show their values. A linked picture gets a box
   with its name; the picture itself is not shown yet.
 - Opens and saves Word for DOS files up to Word 5.5, keeping character and
@@ -148,6 +148,8 @@ together on a page, for every paragraph the selection touches. Sizes can be type
 inches, `cm`, `pt` or `lines`. A field that is empty differs between the paragraphs, and
 stays as it is unless you fill it in. Paragraphs formatted by a Word style sheet can't be
 changed yet.
+**Format > Tabs** (Alt+O, T) sets, moves and clears tab stops: left, center, right or on
+the decimal point, with dots, dashes or a line in the gap.
 **File > Printer Setup** chooses a font description, not a working printer.
 See [Fonts](docs/design.md#fonts).
 

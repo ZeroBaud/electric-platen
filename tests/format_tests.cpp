@@ -414,6 +414,125 @@ void styled_paragraphs() {
     try { editor.format_paragraph(patch(ParagraphField::Left,720)); } catch (const std::invalid_argument&) { rejected = true; }
     require(rejected && contents(editor.document()) == before && !editor.can_undo(), "styled edit refused without mutation");
 }
+
+// All tab commands preserve opaque descriptors, unrelated properties and one-step history.
+void tabs_operations() {
+    FormatBytes opaque(108,'\0');
+    opaque[0]=60; opaque[2]=30; opaque[10]=static_cast<char>(240);
+    opaque[22]=static_cast<char>(208); opaque[23]=2; // 720 twips, independent of the encoder.
+    opaque[24]=static_cast<char>(0xE2); opaque[25]=',';
+    opaque[102]=42; opaque[107]=17;
+    const auto changed=tabs_change(opaque,{{TabEdit::Set,720,{},1,3}});
+    for (size_t byte=0;byte<opaque.size();++byte)
+        if (byte!=24) require(changed[byte]==opaque[byte],"tab edit preserves unrelated bytes");
+    require(static_cast<unsigned char>(changed[24])==0xF9,"kind and leader preserve reserved bits");
+    const auto moved=tabs_change(changed,{{TabEdit::Set,1440,720,{},{}}});
+    require(moved[25]==',' && moved[24]==changed[24] && moved[102]==42,"moving preserves descriptor and positioning tail");
+    require(tab_states({moved}).front().position==1440,"moved tab position");
+    const auto cleared=tabs_change(moved,{{TabEdit::Clear,1440,{},{},{}}});
+    require(tab_states({cleared}).empty() && cleared[25]==',',"clear retains unused terminator metadata");
+    require(tabs_change(opaque,{{TabEdit::Set,720,{},2,0}})==opaque,"unchanged tab edit preserves prefix");
+    require(tabs_change({},{{TabEdit::ClearAll,0,{},{},{}}}).empty(),"empty clear all is a no-op");
+    const auto left=tabs_change({},{{TabEdit::Set,720,{},0,0},{TabEdit::Set,1440,{},2,1}});
+    const auto right=tabs_change({},{{TabEdit::Set,720,{},3,2}});
+    const auto mixed=tab_states({left,right});
+    require(mixed.size()==2 && !mixed[0].kind && !mixed[0].leader && !mixed[1].kind,"missing and differing stops are mixed");
+    const auto leader_only=tabs_change(right,{{TabEdit::Set,720,{},{},3}});
+    require(tab_states({leader_only})[0].kind==3 && tab_states({leader_only})[0].leader==3,"leader-only change retains kind");
+    FormatBytes full;
+    for (int position=1;position<=19;++position) full=tabs_change(full,{{TabEdit::Set,position*144,{},0,0}});
+    bool rejected=false;
+    try { tabs_change(full,{{TabEdit::Set,3000,{},0,0}}); } catch (const std::invalid_argument&) { rejected=true; }
+    require(rejected && tab_states({full}).size()==19,"nineteen-stop limit");
+    rejected=false;
+    try { tabs_change(left,{{TabEdit::Set,1440,720,{},{}}}); } catch (const std::invalid_argument&) { rejected=true; }
+    require(rejected,"moving onto an existing stop is refused");
+    for (int position : {0,-1,65536}) {
+        rejected=false;
+        try { tabs_change({},{{TabEdit::Set,position,{},0,0}}); } catch (const std::invalid_argument&) { rejected=true; }
+        require(rejected,"tab position bounds");
+    }
+    Editor editor;
+    type_paragraphs(editor,U"first\t12.34\nsecond\ttext");
+    editor.select_all();
+    const std::vector<std::vector<TabEdit>> operations={
+        {{TabEdit::Set,720,{},0,0},{TabEdit::Set,1440,{},3,1}},
+        {{TabEdit::Set,720,{},2,3}}, {{TabEdit::Set,2160,1440,1,{}}},
+        {{TabEdit::Clear,720,{},{},{}}}, {{TabEdit::ClearAll,0,{},{},{}}}};
+    for (const auto& operation:operations) {
+        const auto before=contents(editor.document());
+        editor.format_tabs(operation);
+        const auto after=contents(editor.document());
+        require(after!=before,"each tab operation applies");
+        editor.undo(); require(contents(editor.document())==before,"each tab operation undoes once");
+        editor.redo(); require(contents(editor.document())==after,"each tab operation redoes once");
+    }
+    editor.undo();
+    const auto before=contents(editor.document());
+    editor.format_tabs({{TabEdit::Set,2880,{},1,2}});
+    TestFile file("tabs");
+    editor.save(file.path,Editor::FileFormat::Word);
+    Editor reloaded; require(reloaded.load(file.path).empty(),"tab file safely loads");
+    require(contents(reloaded.document())==contents(editor.document()),"tabs save/reload retains exact properties");
+    editor.undo(); require(contents(editor.document())==before,"tab save does not lose undo");
+    // The samples are Microsoft's and not in the repository.
+    if (!std::filesystem::exists(std::filesystem::path(EP_FORMAT_SAMPLES)/"WINNERS.DOC")) {
+        std::cout << "SKIPPED: no Word sample with a table of tabs\n";
+        return;
+    }
+    WordInfo info;
+    auto sample=parse_word(read_file((std::filesystem::path(EP_FORMAT_SAMPLES)/"WINNERS.DOC").string()),info);
+    size_t tabbed=0;
+    while (tabbed<sample.size() && paragraph_layout(sample.para_format(tabbed)).tabs.size()<6) ++tabbed;
+    require(tabbed<sample.size(),"sample exercises explicit tab table");
+    sample.set_para_format(tabbed,tabs_change(sample.para_format(tabbed),{{TabEdit::Set,720,{},2,3}}));
+    size_t lost=0; WordInfo loaded_info;
+    const auto saved=parse_word(format_word(sample,info,lost),loaded_info);
+    require(!lost && contents(saved)==contents(sample),"edited Word sample tabs round trip");
+}
+
+// Explicit tab kinds affect text coordinates in both views and remain ruler marks.
+void tabs_layout() {
+    for (int view : {0,76}) for (unsigned kind=0;kind<4;++kind) {
+        Editor editor;
+        editor.type(U"a\t12.34");
+        editor.view_width(view);
+        editor.format_tabs({{TabEdit::Set,1440,{},kind,kind}});
+        const size_t expected=kind==0 ? 10 : kind==2 ? 5 : 8;
+        require(editor.layout().column_of({0,2})==expected,"tab alignment visibly changes both views");
+        require(ruler_text(65,editor.document().para_format(0))[10]==U"LCRD"[kind],"edited tab ruler mark");
+        compare_layout(editor);
+        editor.format_tabs({{TabEdit::ClearAll,0,{},{},{}}});
+        require(editor.layout().column_of({0,2})==5,"clear all restores default tab movement");
+    }
+}
+
+// Random mixed-target tab edits compare cached layout and saved data with full rebuilds.
+void random_tabs() {
+    std::mt19937 random(0x7AB5);
+    for (int view : {0,76}) {
+        Editor editor;
+        type_paragraphs(editor,U"one\t12.34\ntwo\tword\nthree\t56.78\nfour\tlast");
+        editor.view_width(view);
+        for (size_t operation=0;operation<450;++operation) {
+            const size_t first=random()%editor.document().size(), last=random()%editor.document().size();
+            editor.place_cursor({first,0}); editor.place_cursor({last,0},true);
+            const auto action=random()%7;
+            TabEdit edit{action==0 ? TabEdit::ClearAll : action==1 ? TabEdit::Clear : TabEdit::Set,
+                static_cast<int>(random()%18+1)*144,{}, {},{}};
+            if (random()%2) edit.kind=random()%4;
+            if (random()%2) edit.leader=random()%4;
+            editor.format_tabs({edit});
+            compare_layout(editor);
+            if (operation%17==0) { editor.undo(); compare_layout(editor); editor.redo(); compare_layout(editor); }
+            if (operation%53==0) {
+                TestFile file("random-tabs"); editor.save(file.path,Editor::FileFormat::Word);
+                Editor loaded; loaded.load(file.path);
+                require(contents(loaded.document())==contents(editor.document()),"random tabs save/reload");
+            }
+        }
+    }
+}
 } // namespace
 
 // A separate CTest target keeps this feature's evidence independent of the older suite.
@@ -421,6 +540,7 @@ int main() {
     try {
         measurements(); property_bytes(); every_field_history(); selection_and_history(); saved_properties();
         keep_pagination(); page_field_keeps(); visible_measurements(); random_operations(); random_documents(); styled_paragraphs(); sample_evidence();
+        tabs_operations(); tabs_layout(); random_tabs();
         std::cout << "Format tests passed\n";
     } catch (const std::exception& error) {
         std::cout << "Format tests: " << error.what() << '\n';

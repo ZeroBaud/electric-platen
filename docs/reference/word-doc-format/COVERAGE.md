@@ -98,6 +98,23 @@ interpretations. No new reserved or undocumented field is written.
 
 ### Remaining implementation
 
+Format Tabs edits the PAP table at byte 22: MS 1989 Appendix A defines
+`itbdMax=20`, nineteen stops plus a null position; Write chapter 8, pp.112–113,
+defines four-byte descriptors (unsigned position word, kind/leader byte,
+alignment character). The local OFV Word reference's PAP table establishes
+left/centre/right/decimal and leader bits 3–4: none/dots/hyphens/underline.
+The checked WINNERS sample has six or seven explicit stops in its nonempty
+paragraph records; tests change its table and compare complete properties after
+save/reload. No bar-tab choice or arbitrary leader character is invented.
+Unused flag bits, the alignment character and PAP bytes outside the edited
+table survive; moved descriptors retain all four bytes. A terminator changes
+only its position word, leaving its unused metadata and following bytes alone.
+Unchanged operations retain exact prefixes. New records use the established
+direct Standard prefix and zero descriptor defaults. Duplicate positions,
+malformed tables, a twentieth stop and colliding moves are refused. Existing
+unknown kinds survive unless explicitly changed. Word itself has not reopened
+these edited outputs; the sample and independent encoder checks are internal.
+
 Header names, document options, code page, fAsvFormatted, summary fields and section properties are decoded
 as values and rebuilt from the document; saves use version 3 and omit pagination caches.
 Footnotes, annotations, bookmarks and sequences are decoded as paragraph anchors and rebuilt after editing.

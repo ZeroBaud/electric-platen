@@ -61,6 +61,7 @@ add_library(ep_ui STATIC
   src/ui/commands.cpp
   src/ui/form_dialog.cpp
   src/ui/format_paragraph.cpp
+  src/ui/format_tabs.cpp
   # Menus, boxes and drawing, which know nothing of the document
   src/ui/tui.cpp
   src/ui/colors.cpp

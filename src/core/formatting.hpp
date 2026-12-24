@@ -24,4 +24,22 @@ std::optional<int> measurement_twips(std::string_view text, std::string_view usu
 std::string distance_in_points(int twips);
 // Display inches with enough decimal places to read back to the same twip.
 std::string measurement_label(int twips);
+// A dialog reports missing stops and differing properties as mixed values.
+struct TabState {
+    int position = 0; // Twips from the section's column edge; zero terminates the table.
+    std::optional<unsigned> kind; // Empty if any selected paragraph differs or lacks this stop.
+    std::optional<unsigned> leader; // The four documented leader choices, or mixed.
+};
+// One staged edit leaves every unspecified property alone in each target paragraph.
+struct TabEdit {
+    enum Action { Set, Clear, ClearAll } action = Set; // The operation on the explicit table.
+    int position = 0; // Destination for Set, or the stop to clear.
+    std::optional<int> previous_position; // Moving a chosen stop retains its descriptor bytes.
+    std::optional<unsigned> kind; // Left, centre, right or decimal; omitted retains the old kind.
+    std::optional<unsigned> leader; // None, dots, hyphens or underline; omitted retains the old leader.
+};
+// Summarize only property records, allowing dialogs to preview staged edits without text copies.
+std::vector<TabState> tab_states(const std::vector<FormatBytes>& paragraphs);
+// Apply edits to one table, retaining unrelated paragraph and descriptor bytes.
+FormatBytes tabs_change(const FormatBytes& bytes, const std::vector<TabEdit>& edits);
 } // namespace ep

@@ -115,6 +115,8 @@ public:
     ParagraphPatch paragraph_values() const;
     // Apply only supplied fields to touched paragraphs as one history step.
     void format_paragraph(const ParagraphPatch& patch);
+    // Apply a whole Tabs draft to the touched paragraphs in one history step.
+    void format_tabs(const std::vector<TabEdit>& edits);
 
     // Place a pointer-selected position, clamping untrusted screen coordinates.
     void place_cursor(Position position, bool extend = false);

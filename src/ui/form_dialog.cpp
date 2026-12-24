@@ -22,8 +22,9 @@ struct FormGeometry {
     std::vector<MouseRect> areas; // Shared drawing and hit-test rectangles; empty when scrolled away.
 };
 // Compute fresh bounds after a terminal resize without holding stale mouse targets.
-FormGeometry geometry(const FormState& state, const std::vector<FormField>& fields) {
-    constexpr int form_width = 58, field_column = 30, field_width = 18;
+FormGeometry geometry(const FormState& state, const std::vector<FormField>& fields, const std::vector<std::string>& labels) {
+    const int form_width = labels.size() > 2 ? 66 : 58; // More buttons need more room.
+    constexpr int field_column = 30, field_width = 18;
     const int count = static_cast<int>(fields.size());
     FormGeometry place{};
     int rows = 0;
@@ -38,14 +39,14 @@ FormGeometry geometry(const FormState& state, const std::vector<FormField>& fiel
     place.left = std::max(0, (COLS - place.width) / 2);
     place.first = state.focus < count ? std::max(0, place.rows[static_cast<size_t>(state.focus)] - place.visible + 1)
                                       : rows - place.visible;
-    place.areas.resize(fields.size() + 2);
+    place.areas.resize(fields.size() + labels.size());
     for (size_t field = 0; field < fields.size(); ++field) {
         const int row = place.rows[field] - place.first;
         if (row < 0 || row >= place.visible) continue;
         place.areas[field] = fields[field].check ? MouseRect{place.top + 2 + row, place.left + 4, 1, place.width - 8}
                                                  : MouseRect{place.top + 2 + row, place.left + field_column, 1, field_width};
     }
-    const auto buttons = button_areas(place.top + place.height - 3, place.left, place.width, {"OK", "Cancel"});
+    const auto buttons = button_areas(place.top + place.height - 3, place.left, place.width, labels);
     std::copy(buttons.begin(), buttons.end(), place.areas.begin() + static_cast<std::ptrdiff_t>(count));
     return place;
 }
@@ -65,7 +66,7 @@ bool validate(std::vector<FormField>& fields, FormState& state) {
 // Draw from one field model so labels, keyboard focus and mouse bounds agree.
 void draw_form(const Redraw& redraw, const std::string& title, const std::vector<FormField>& fields,
                const std::vector<std::string>& labels, const FormState& state, const FormGeometry& place,
-               const std::string& note) {
+               const std::string& note, const std::vector<std::string>& buttons) {
     redraw();
     box(place.top, place.left, place.height, place.width, DIALOG, title);
     for (size_t field = 0; field < fields.size(); ++field) {
@@ -95,7 +96,8 @@ void draw_form(const Redraw& redraw, const std::string& title, const std::vector
     attrset(attribute(DIALOG));
     text(place.top + place.height - 5, place.left + 2,
          state.error.empty() ? note : state.error, place.width - 4);
-    buttons_row(place.top + place.height - 3, place.left, place.width, {"OK", "Cancel"}, state.focus - static_cast<int>(fields.size()));
+    buttons_row(place.top + place.height - 3, place.left, place.width, buttons,
+                state.focus - static_cast<int>(fields.size()), -1, static_cast<int>(buttons.size()) - 2);
     hint_line("Tab  Next    Down  List    Enter  OK    Esc  Cancel");
     const bool typing = state.focus < static_cast<int>(fields.size()) && fields[static_cast<size_t>(state.focus)].editable &&
         !fields[static_cast<size_t>(state.focus)].check;
@@ -147,16 +149,30 @@ void edit(FormField& field, FormState& state, int status, wint_t key) {
 } // namespace
 
 // Keep form input local to the dialog until validation and an explicit OK.
-bool form_dialog(const Redraw& redraw, const std::string& title, std::vector<FormField>& fields, const std::string& note) {
+bool form_dialog(const Redraw& redraw, const std::string& title, std::vector<FormField>& fields,
+                 const std::string& note, const FormExtras& extras) {
     FormState state;
     const int count = static_cast<int>(fields.size());
-    std::vector<std::string> plain = {"OK", "Cancel"}; // Reserve button shortcuts first.
+    std::vector<std::string> plain = {"O", "C"}; // Reserve button shortcuts first.
+    std::vector<std::string> buttons;
+    for (const auto& button : extras.buttons) {
+        plain.push_back(std::string(1, static_cast<char>(hot_letter(button.label))));
+        buttons.push_back(button.label);
+    }
+    buttons.insert(buttons.end(), {"OK", "Cancel"});
+    const int ok = count + static_cast<int>(extras.buttons.size()), cancel = ok + 1;
     for (const auto& field : fields) plain.push_back(field.label);
     auto labels = choice_labels(plain);
-    labels.erase(labels.begin(), labels.begin() + 2);
+    labels.erase(labels.begin(), labels.begin() + 2 + static_cast<std::ptrdiff_t>(extras.buttons.size()));
+    // Validation and the pending-edit hook run on every route to OK.
+    const auto accept = [&] {
+        if (!validate(fields, state)) return false;
+        state.error = extras.accept ? extras.accept(fields) : "";
+        return state.error.empty();
+    };
     while (true) {
-        const auto place = geometry(state, fields);
-        draw_form(redraw, title, fields, labels, state, place, note);
+        const auto place = geometry(state, fields, buttons);
+        draw_form(redraw, title, fields, labels, state, place, note, buttons);
         int status = 0;
         wint_t key = 0;
         auto input = read_dialog_key(status, key);
@@ -169,27 +185,33 @@ bool form_dialog(const Redraw& redraw, const std::string& title, std::vector<For
         const auto action = dialog_action(input, state.focus < count, state.focus >= count);
         if (action == DialogAction::Cancel) { curs_set(1); return false; }
         if (action == DialogAction::Next || action == DialogAction::Previous) {
-            state.focus_on((state.focus + count + 2 + (action == DialogAction::Next ? 1 : -1)) % (count + 2));
+            state.focus_on((state.focus + cancel + 1 + (action == DialogAction::Next ? 1 : -1)) % (cancel + 1));
             continue;
         }
         if (action == DialogAction::Shortcut) {
             const wchar_t letter = static_cast<wchar_t>(shortcut_lower(key));
-            if (letter == L'o') { if (validate(fields, state)) { curs_set(1); return true; } }
+            if (letter == L'o') { if (accept()) { curs_set(1); return true; } }
             else if (letter == L'c') { curs_set(1); return false; }
-            else for (int field = 0; field < count; ++field)
-                if (hot_letter(labels[static_cast<size_t>(field)]) == letter) {
-                    state.focus_on(field);
-                    if (fields[static_cast<size_t>(field)].check) toggle(fields[static_cast<size_t>(field)]);
-                }
+            else {
+                for (const auto& button : extras.buttons)
+                    if (hot_letter(button.label) == letter) state.error = button.run(fields);
+                for (int field = 0; field < count; ++field)
+                    if (hot_letter(labels[static_cast<size_t>(field)]) == letter) {
+                        state.focus_on(field);
+                        if (fields[static_cast<size_t>(field)].check) toggle(fields[static_cast<size_t>(field)]);
+                    }
+            }
             continue;
         }
         if (action == DialogAction::Accept) {
-            if (state.focus == count + 1) { curs_set(1); return false; }
-            if (validate(fields, state)) { curs_set(1); return true; }
+            if (state.focus == cancel) { curs_set(1); return false; }
+            if (state.focus >= count && state.focus < ok) state.error = extras.buttons[static_cast<size_t>(state.focus - count)].run(fields);
+            else if (accept()) { curs_set(1); return true; }
             continue;
         }
         if (state.focus >= count || input.alt) continue;
         auto& field = fields[static_cast<size_t>(state.focus)];
+        const auto previous_value = field.value;
         const auto& area = place.areas[static_cast<size_t>(state.focus)];
         if (field.check) {
             if (mouse || (status == OK && key == L' ')) toggle(field);
@@ -211,6 +233,7 @@ bool form_dialog(const Redraw& redraw, const std::string& title, std::vector<For
             const int chosen = next_initial(field.choices, current, static_cast<char>(key));
             if (chosen >= 0) { field.value = field.choices[static_cast<size_t>(chosen)]; field.changed = true; }
         }
+        if (extras.changed && field.value != previous_value) extras.changed(fields, static_cast<size_t>(state.focus));
     }
 }
 } // namespace ep::ui
