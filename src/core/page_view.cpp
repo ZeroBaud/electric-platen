@@ -487,6 +487,20 @@ size_t PageView::screen_target(size_t line, long rows, const Document& document,
             std::abs(candidate.left - current.left);
         if (measured < distance) { best = candidate.line; distance = measured; }
     }
+    // On a page that ends early the nearest text can be where the cursor already is: go on to the next page with text.
+    const size_t reached = locate(best, document, layout).row;
+    if (rows > 0 ? reached > current.row : reached < current.row) return best;
+    while (rows > 0 ? page->next < layout.line_count() : page->top > 0) {
+        page = &at_row(rows > 0 ? page->top + static_cast<size_t>(page->height + 4) : page->top - 1, document, layout);
+        std::optional<size_t> first, last;
+        for (const auto& candidate : page->lines) {
+            const auto& text_line = layout.line(candidate.line);
+            if (text_line.blank || text_line.footnotes) continue;
+            if (!first) first = candidate.line;
+            last = candidate.line;
+        }
+        if (first) return rows > 0 ? *first : *last;
+    }
     return best;
 }
 
