@@ -19,7 +19,7 @@ Draft view, shortened and without colours:
  Esc  Menus    F1  About    Ctrl+S  Save    Ctrl+F  Search
 ```
 
-Version 0.3.0. Early days: editing and files work; printing is next.
+Version 0.3.1. Early days: editing and files work; printing is next.
 
 ## Features
 
