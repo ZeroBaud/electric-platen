@@ -75,16 +75,16 @@ void Screen::draw_title(const ui::ViewGeometry& view, bool everything) {
 void Screen::draw_ruler(const ui::ViewGeometry& view, bool everything) {
     const Layout& layout = editor_.layout();
     const int width = view.text_width;
-    // Measure the actual page without implying editable tab stops or alignment controls.
     const size_t paragraph = editor_.cursor().paragraph;
     const std::pair<int, uint32_t> shown_for{layout.columns_for(paragraph), editor_.document().para_format_id(paragraph)};
     // In Layout the text stands inside the sheet's edge, in one of several columns: the ruler goes over it.
     const int column_left = !settings_.view.layout ? 0 :
         editor_.page_view().locate(editor_.line(), editor_.document(), layout).left;
-    const bool moved = column_left != drawn_ruler_left_;
+    const bool moved = column_left != drawn_ruler_left_ || ruler_preview_ || drawn_ruler_preview_;
     drawn_ruler_left_ = column_left;
+    drawn_ruler_preview_ = ruler_preview_.has_value();
     if (differs(drawn_ruler_, shown_for, everything || moved)) {
-        const auto ruler = ruler_text(shown_for.first, editor_.document().para_format(paragraph));
+        const auto ruler = ruler_text(shown_for.first, ruler_preview_ ? *ruler_preview_ : editor_.document().para_format(paragraph));
         ui::fill(view.ruler_row, view.text_left, 1, width, ui::RULER);
         attrset(ui::attribute(ui::RULER));
         const int start = column_left - static_cast<int>(first_column_); // Negative when scrolled sideways.

@@ -33,6 +33,7 @@ void Screen::handle_mouse(const ui::MouseEvent& event) {
         if (text_area.contains(event.row, event.column)) mouse_scroll(event.kind == ui::MouseKind::WheelUp ? -3 : 3);
         return;
     }
+    if (ruler_mouse(event)) return;
     int hit = -1;
     if (settings_.view.window_borders && ui::close_area(view.window_top, COLS).contains(event.row, event.column)) hit = 0;
     if (view.ribbon_row >= 0) {

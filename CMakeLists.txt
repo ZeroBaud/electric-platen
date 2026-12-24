@@ -19,6 +19,7 @@ add_library(ep_core STATIC
   src/core/settings.cpp
   src/core/character.cpp
   src/core/header_footer_formatting.cpp
+  src/core/ruler.cpp
   src/core/running_layout.cpp
   src/core/formatting.cpp
   src/core/section_formatting.cpp
@@ -70,6 +71,7 @@ add_library(ep_ui STATIC
   src/ui/form_dialog.cpp
   src/ui/format_paragraph.cpp
   src/ui/format_tabs.cpp
+  src/ui/ruler_tabs.cpp
   src/ui/format_borders.cpp
   src/ui/format_margins.cpp
   src/ui/format_header_footer.cpp

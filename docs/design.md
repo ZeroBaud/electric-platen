@@ -494,9 +494,10 @@ To do (not yet placed in the order above):
 - Tapping Alt by itself selects the menu bar, as in Word, on Windows and DOS.
   A terminal doesn't report Alt alone, so Esc and F10 do this there.
 - Built: the Tab key inserts one tab character; Draft expands fields and tabs and shows hidden picture links as named boxes.
-- Tab stops on the ruler, for the paragraph the cursor is in, and a way to
-  set, move and clear them: Format > Tabs, and with the keyboard on the ruler
-  itself. Kept in Word files.
+- Built: tab stops on the ruler, for the paragraph the cursor is in or the whole selection. With the
+  mouse as in today's word processors: click, drag, drag off, double-click for Format > Tabs. With the
+  keys: Format > Tabs on Ruler, a marker moved by the arrows, L C R D and Del. One Undo step each.
+  The ruler has a cell for every tenth of an inch; Format > Tabs sets any other place.
 - Built: a start-up screen: the name typed on a sheet of paper
   behind the platen, about three seconds. Any key skips it and does nothing else;
   not shown when a file is named; can be turned off in Preferences.

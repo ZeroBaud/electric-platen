@@ -33,6 +33,8 @@ Version 0.3.0. Early days: editing and files work; printing is next.
   raised or lowered text. The screen uses fixed-size cells to approximate it.
 - Shows stored paragraph indents, alignment, spacing, borders and shading.
   Tab inserts a real tab; stored tab stops are used and shown on the ruler.
+- **Tab stops on the ruler** (View > Ruler): click to set one, drag to move it, drag it off the ruler
+  to remove it, double-click for Format > Tabs. **Format > Tabs on Ruler** does the same with the keys.
 - Changes paragraph alignment, indents, spacing, page breaks, tab stops, borders and shading.
 - **Format > Header/Footer** makes selected paragraphs running text, chooses first/odd/even
   pages and sets their distance from the page edge. Layout repeats them above and below the body.

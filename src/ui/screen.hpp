@@ -136,6 +136,15 @@ private:
     size_t drawn_position_size_ = 0;       // characters of the numbers in the status bar
     int drawn_printer_column_ = 0;
     int drawn_ruler_left_ = 0;              // where the ruler starts in the page, in Layout view
+    // Tab stops on the ruler (ruler_tabs.cpp).
+    std::optional<FormatBytes> ruler_preview_; // what the ruler shows while stops are being changed
+    bool drawn_ruler_preview_ = false;         // the ruler on the screen is such a preview
+    std::optional<int> ruler_grab_;            // ruler cell where the mouse button went down
+    int ruler_cell(int column) const;
+    void preview_ruler(const std::vector<TabEdit>& edits);
+    void apply_ruler(const std::vector<TabEdit>& edits, const std::string& done);
+    bool ruler_mouse(const ui::MouseEvent& event);
+    void ruler_keys();
     std::pair<int, uint32_t> drawn_ruler_;  // column width, and number of the paragraph's formatting
     int drawn_thumbs_[4] = {-1, -1, -1, -1};   // place and length of both scroll markers
     std::string picture_looked_up_;        // folder and name of the last picture looked for
