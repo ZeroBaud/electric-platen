@@ -3,8 +3,11 @@
 // columns per line and lines per page. Fonts with their own widths come with
 // the printer descriptions.
 #include <vector>
+#include <ctime>
+#include <optional>
 
 #include "core/document.hpp"
+#include "core/gap_list.hpp"
 #include "core/settings.hpp"
 
 namespace ep {
@@ -14,6 +17,7 @@ struct PageSetup {
     int top_margin = 6;      // 1 inch
     int bottom_margin = 6;   // 1 inch
     int columns = 65;        // 6.5-inch line at 10 characters per inch
+    int layout_width = 0; // Zero keeps Draft; otherwise the whole text area scales to this width.
     int body_lines() const { return form_lines - top_margin - bottom_margin; }
 };
 
@@ -26,6 +30,15 @@ struct ParagraphLayout {
     // PAP byte 17 assigns successive low bits to the four sides.
     enum BorderSide { BorderLeft = 1, BorderRight = 2, BorderAbove = 4, BorderBelow = 8 };
     enum Alignment { Left, Centre, Right, Justified };
+    // Word's tab descriptor uses these kind numbers in its low three bits.
+    enum TabKind { LeftTab = 0, CentreTab = 1, RightTab = 2, DecimalTab = 3, BarTab = 4 };
+    // A stored ruler stop, in twips from the column's left margin (Word's TBD).
+    struct TabStop {
+        int position = 0; // Absolute column coordinate, independent of paragraph indent.
+        unsigned kind = 0; // Left, centre, right, decimal or bar.
+        unsigned leader = 0; // None, dots, hyphens or underline.
+    };
+    std::vector<TabStop> tabs; // Explicit stops only; defaults are not ruler marks.
     Alignment alignment = Left; // Placement inside the paragraph boundaries.
     int left = 0; // Left boundary distance in twips.
     int right = 0; // Right boundary distance in twips.
@@ -45,6 +58,17 @@ struct ParagraphLayout {
 // Expand the stored prefix for display without modifying the stored bytes.
 ParagraphLayout paragraph_layout(const FormatBytes& bytes);
 
+// A validated hidden picture-link line; no image contents are loaded.
+struct PicturePlace {
+    size_t end = 0; // Stored boundary after the link and optional new-line separator.
+    std::u32string name; // File name as written by the author.
+    std::u32string size; // Original measurements, for the box label.
+    int width = 0; // Width in thousandths of an inch before screen scaling.
+    int height = 0; // Height in thousandths of an inch before screen scaling.
+};
+// Reject incomplete or ambiguous links so their original text stays editable.
+std::optional<PicturePlace> picture_place(const Document& document, size_t paragraph);
+
 struct Line {
     size_t paragraph;       // paragraph it comes from
     size_t start;      // first character
@@ -55,17 +79,63 @@ struct Line {
     bool footnotes = false; // Display-only divider before the first note; never a cursor position.
     bool blank = false; // Spacing consumes a body line but cannot hold the cursor.
     size_t origin = 0; // Screen column of the first character, including alignment.
-    std::vector<size_t> columns{}; // Justified character boundaries; empty means consecutive cells.
+    std::vector<size_t> columns{}; // Stored-character cell boundaries; empty means consecutive cells.
     bool outside = false; // Space after the paragraph, beyond its borders and shading.
     unsigned border_rule = 0; // Above or below border row; blank keeps it off cursor paths.
+    size_t picture_row = 0; // One-based box row; zero is ordinary text.
+    size_t picture_height = 0; // Total box rows, including its outline.
+    size_t picture_width = 0; // Scaled cell width, including its outline.
     bool automatic_page = false; // draw a boundary only when text fills a page
+    size_t page_used = 0; // Lines used on the page before this one; lets page counting resume here.
+    size_t page_rules = 0; // Automatic page boundaries up to and including the one above this line.
+    bool break_rule = false; // A page or section break drawn as a rule: what follows starts a new page.
+};
+
+// Geometry needed to snake text through a printed section.
+struct SectionGeometry {
+    int count = 1; // Newspaper columns, bounded for damaged files.
+    int gap = 0; // Screen cells between neighbouring columns.
+    int height = 54; // Printable body rows on a page.
+    unsigned start = 0; // Word bkc: same page, column, page, odd page or even page.
 };
 
 class Layout {
 public:
-    void build(const Document& doc, const PageSetup& page);
+    // The caller supplies local time so field display is repeatable in tests.
+    // Building again after an edit redoes only the paragraphs whose stamps or
+    // widths changed; the result is always the same as building from nothing.
+    void build(const Document& doc, const PageSetup& page, const std::tm& clock = {}, int default_tab_twips = 720);
+    // Get ready, a little at a time, for lines being added near this one. True when done.
+    bool prepare(size_t line, size_t most_moves) { return lines_.prepare(line, most_moves); }
+    // Correct field widths after printed pagination discovers an extra page-number digit.
+    bool hint_page_fields(const Document& document, size_t line, size_t page);
+    // Page placement observes edits without scanning unchanged lines.
+    size_t revision() const { return revision_; }
+    // Earliest line replaced by the most recent build.
+    size_t changed_from() const { return changed_from_; }
+    // Section geometry is cached only when Layout view asks for it.
+    const SectionGeometry& section_for(size_t paragraph) const { return sections_[paragraph]; }
+    // Bring the Layout-only paragraph caches near the cursor before the next Enter.
+    bool prepare_page_view(size_t paragraph, size_t budget) {
+        return sections_.prepare(paragraph, budget) && view_field_pages_.prepare(paragraph, budget);
+    }
+    // Whether any date or time field is shown.
+    bool shows_clock() const { return holds(ClockField); }
+    // Resolve one stored character without replacing it in the document.
+    std::u32string field_text(char32_t character, size_t page) const;
 
-    const std::vector<Line>& lines() const { return lines_; }
+    // Page numbers are worked out only as far as somebody asks, because a change near the
+    // start of a long document can move every page after it. All the questions below give
+    // the right answer at any time; the first to ask about a far line does the work.
+    const GapList<Line>& lines() const { settle(lines_.size()); return lines_; }
+    const Line& line(size_t index) const { settle(index + 1); return lines_[index]; }
+    size_t line_count() const { return lines_.size(); }
+    // Whether everything is worked out, and a way to do a little more of it while nobody types.
+    bool settled() const { return numbered_ >= lines_.size() && renumbered_ >= lines_.size(); }
+    void settle_some(size_t lines) const { settle(std::min(numbered_, renumbered_) + lines); }
+    // Totals as last known, for the status and scroll bars while the rest is worked out.
+    size_t last_known_pages() const { return lines_.empty() ? 1 : lines_.back().page_number; }
+    size_t last_known_rows() const { return lines_.empty() ? 0 : lines_.size() + lines_.back().page_rules; }
     int body_lines() const { return body_lines_; }
     // Stable canvas geometry keeps section changes from shifting the viewport.
     int widest_columns() const { return widest_columns_; }
@@ -77,28 +147,87 @@ public:
     size_t screen_column(size_t line, size_t offset) const;
     size_t column_of(Position position) const;         // column on that line
     Position position_at(size_t line, size_t column) const;  // nearest position
-    size_t page_of(size_t line) const { return lines_[line].page_number; }
-    size_t line_on_page(size_t line) const { return lines_[line].page_line; }
+    size_t page_of(size_t index) const { return line(index).page_number; }
+    size_t line_on_page(size_t index) const { return line(index).page_line; }
     size_t pages() const;
 
+    // Rows are lines plus the rules drawn between pages, as the screen shows them.
+    size_t rows() const { return lines_.empty() ? 0 : row_of(lines_.size() - 1) + 1; }
+    size_t row_of(size_t index) const { return index + line(index).page_rules; }
+    // Whether the document reaches this row, without counting further than that.
+    bool has_row(size_t row) const { return !lines_.empty() && row_of(line_at_row(row)) >= row; }
+    // The first line to show along with this one: the bar and blank space standing above it, if any.
+    size_t first_shown_with(size_t index) const;
+    // The line a row belongs to: its own, or the one below it when it is a page rule.
+    size_t line_at_row(size_t row) const;
+    // Whether a paragraph holds a page, date or time field, whose text can change by itself.
+    bool has_fields(size_t paragraph) const { return paragraph_fields_[paragraph] != 0; }
+
 private:
-    std::vector<Line> lines_;
+    // Which changing fields a paragraph holds; both bits can be set.
+    enum FieldKinds : unsigned char { PageField = 1, ClockField = 2 };
+    bool holds(FieldKinds kind) const; // Whether any paragraph has such a field.
+    // Expand tabs and fields without burdening ordinary text wrapping.
+    std::vector<Line> expanded_lines(const Document& document, size_t paragraph,
+        const ParagraphLayout& properties, int left, int right, int first_left) const;
+    // Build a named picture box and its caption with the existing fixed-cell measurements.
+    std::vector<Line> picture_lines(const Document& document, size_t paragraph,
+        const PicturePlace& picture, int left, int right) const;
+    // Append one paragraph's lines, with its borders and spacing, without page numbers.
+    void append_paragraph(const Document& doc, size_t paragraph_index, std::vector<Line>& lines) const;
+    // Whether two neighbouring boxed paragraphs share one box.
+    bool joined(const Document& doc, size_t first, size_t second) const;
+    // Work out each section's width and height for all paragraphs.
+    void measure_sections(const Document& doc, const PageSetup& page, std::vector<int>& columns, std::vector<int>& heights);
+    // Give the lines before `wanted` their final paragraph and page numbers.
+    void settle(size_t wanted) const { if (numbered_ < wanted || renumbered_ < wanted) settle_lines(std::min(wanted, lines_.size())); }
+    void settle_lines(size_t wanted) const;
+    // The paragraph a line belongs to, settled or not.
+    size_t paragraph_of(size_t index) const { return lines_[index].paragraph + (index < renumbered_ ? 0 : renumber_by_); }
+    // The first line of this or a later paragraph.
+    size_t first_line_of(size_t paragraph) const;
+    // Redo only what changed since the last build. False if too much differs for that.
+    bool update(const Document& doc, const PageSetup& page);
+    // Build one pagination pass; the second pass uses the first pass's page hints.
+    void build_pass(const Document& doc, const PageSetup& page);
+    size_t revision_ = 0; // Monotonic edit identity for the page cache.
+    size_t changed_from_ = 0; // First changed wrapped line in that revision.
+    int layout_width_ = 0; // Scale used by the current wrapped lines.
+    GapList<SectionGeometry> sections_; // Cached section facts for Layout view only.
+    std::tm clock_{}; // One clock snapshot for the entire layout.
+    int tab_cells_ = 5; // Half-inch fallback at ten cells per inch.
+    GapList<std::vector<size_t>> view_field_pages_; // Printed field widths follow paragraph edits locally.
+    std::vector<std::vector<size_t>> field_pages_; // First-pass pages indexed by stored offset.
+    // Numbers inside the lines may still be waiting to be brought up to date: see settle().
+    mutable GapList<Line> lines_;
+    mutable size_t numbered_ = 0;   // Lines before this one have their page numbers.
+    mutable size_t renumbered_ = 0; // Lines before this one have their paragraph numbers.
+    mutable size_t renumber_by_ = 0; // What the others must add; wraps round to subtract.
+    mutable size_t changed_until_ = 0; // No line from here on was changed since pages were last counted.
     int body_lines_ = 54;
     int widest_columns_ = 65; // Widest section, independent of cursor position.
     std::vector<int> paragraph_columns_; // Constant-time section width for screen drawing.
     std::vector<int> paragraph_heights_; // Section text height for long-column page counting.
+    std::vector<uint32_t> stamps_; // The paragraph stamps this layout was built from.
+    std::vector<unsigned char> paragraph_breaks_; // Whether each paragraph held a section break then.
+    int page_columns_ = 0, page_lines_ = 0; // The page setup it was built for.
+    // The final section belongs to no paragraph, so its size is compared separately.
+    SectionProperties final_properties_; // Layout also detects count, spacing and start changes.
+    int final_width_ = 0, final_height_ = 0; // In twips; -1 when the page setup decides.
+    std::vector<unsigned char> paragraph_fields_; // FieldKinds of each paragraph.
+    size_t first_note_ = 0; // Paragraph under the footnote divider; the paragraph count if none.
 };
 
 // How a character is drawn on screen. Word's control characters get symbols
 // that also exist in DOS code page 437; fields (page number, date...) show
-// as a bullet. Everything else is drawn as itself.
+// as a bullet here; Layout expands recognised fields. Everything else is drawn as itself.
 char32_t display_char(char32_t character, bool special_field);
 
 // Apply display preferences to one cell without changing the stored character's width.
 char32_t display_char(char32_t character, bool special_field, const ViewSettings& settings);
 
 // A fixed-pitch ruler in page coordinates; callers clip it with the document scroll offset.
-std::u32string ruler_text(int columns);
+std::u32string ruler_text(int columns, const FormatBytes& paragraph = {});
 
 // Lines of one paragraph at a given width: break after the last space that
 // fits (spaces may hang past the edge), or split a word longer than a line. A

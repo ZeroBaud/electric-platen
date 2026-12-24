@@ -6,14 +6,44 @@
 
 namespace ep {
 
-Document::Document() : anchors_(1), paragraphs_(1), char_format_ids_(1), mark_format_ids_(1, 0), para_format_ids_(1, 0) {}
+// Stamps come from one counter for the whole program, so two documents never share one by chance.
+static uint32_t next_stamp() {
+    static uint32_t last_stamp = 0;
+    return ++last_stamp;
+}
+static uint32_t count_section_breaks(std::u32string_view text) {
+    return static_cast<uint32_t>(std::count_if(text.begin(), text.end(), is_section_break));
+}
+void Document::touch(size_t paragraph) { stamps_[paragraph] = next_stamp(); }
+void Document::renew_records() {
+    stamps_.clear();
+    section_counts_.clear();
+    replace_records(0, 0, paragraphs_.size());
+}
+void Document::replace_records(size_t first, size_t removed, size_t added) {
+    const auto start = static_cast<std::ptrdiff_t>(first);
+    const auto finish = start + static_cast<std::ptrdiff_t>(removed);
+    stamps_.erase(stamps_.begin() + start, stamps_.begin() + finish);
+    section_counts_.erase(section_counts_.begin() + start, section_counts_.begin() + finish);
+    stamps_.insert(stamps_.begin() + start, added, 0);
+    section_counts_.insert(section_counts_.begin() + start, added, 0);
+    for (size_t paragraph = first; paragraph < first + added; ++paragraph) {
+        touch(paragraph);
+        section_counts_[paragraph] = count_section_breaks(paragraphs_[paragraph]);
+    }
+}
+
+Document::Document() : anchors_(1), paragraphs_(1), char_format_ids_(1), mark_format_ids_(1, 0), para_format_ids_(1, 0) {
+    renew_records();
+}
 
 Document::Document(std::vector<std::u32string> paragraphs) : paragraphs_(std::move(paragraphs)) {
-    if (paragraphs_.empty()) paragraphs_.emplace_back();
-    for (const auto& paragraph : paragraphs_) char_format_ids_.emplace_back(paragraph.size(), 0);
-    anchors_.resize(paragraphs_.size());
+    if (paragraphs_.empty()) paragraphs_.push_back({});
+    for (const auto& paragraph : paragraphs_) char_format_ids_.push_back(std::vector<uint32_t>(paragraph.size(), 0));
+    anchors_ = GapList<std::vector<Anchor>>(paragraphs_.size());
     mark_format_ids_.assign(paragraphs_.size(), 0);
     para_format_ids_.assign(paragraphs_.size(), 0);
+    renew_records();
 }
 
 Document::Document(std::vector<ParagraphData> paragraphs) {
@@ -29,6 +59,13 @@ Document::Document(std::vector<ParagraphData> paragraphs) {
         anchors_.push_back(std::move(paragraph.anchors));
         paragraphs_.push_back(std::move(paragraph.text));
     }
+    renew_records();
+}
+
+// New properties can change every section's width, so nothing laid out before still counts.
+void Document::set_section_formats(std::vector<SectionProperties> formats) {
+    section_formats_ = std::move(formats);
+    renew_records();
 }
 
 uint32_t Document::find_or_add(std::vector<FormatBytes>& formats, const FormatBytes& format) {
@@ -49,12 +86,8 @@ const SectionProperties& Document::section_format(char32_t section_break) const 
 SectionStart Document::section_after(Position position) const {
     // Its number: one more than the breaks up to and including this one.
     size_t number = 1;
-    for (size_t paragraph = 0; paragraph <= position.paragraph; ++paragraph) {
-        const auto& text = paragraphs_[paragraph];
-        const size_t end = paragraph == position.paragraph ? position.offset + 1 : text.size();
-        number += static_cast<size_t>(std::count_if(text.begin(), text.begin() + static_cast<std::ptrdiff_t>(end),
-                                                    is_section_break));
-    }
+    for (size_t paragraph = 0; paragraph < position.paragraph; ++paragraph) number += section_counts_[paragraph];
+    number += count_section_breaks(std::u32string_view(paragraphs_[position.paragraph]).substr(0, position.offset + 1));
     // Its formatting is held by the next section break. Without one it has
     // Word's default, a single column.
     bool is_empty = position.paragraph + 1 >= paragraphs_.size() ||
@@ -63,6 +96,7 @@ SectionStart Document::section_after(Position position) const {
         const auto& text = paragraphs_[paragraph];
         const size_t start = paragraph == position.paragraph ? position.offset + 1 : 0;
         if (start < text.size()) is_empty = false;
+        if (!section_counts_[paragraph]) continue;
         for (size_t offset = start; offset < text.size(); ++offset) {
             if (!is_section_break(text[offset])) continue;
             const int columns = static_cast<int>(section_format(text[offset]).columns);
@@ -100,26 +134,48 @@ ParagraphData Document::paragraph_data(size_t paragraph) const {
 
 // Reuse the format pools so restoring paragraphs leaves section identities intact.
 void Document::splice(size_t first, size_t count, const std::vector<ParagraphData>& replacement) {
+    std::vector<StoredParagraph> stored;
+    stored.reserve(replacement.size());
+    for (const auto& paragraph : replacement) {
+        StoredParagraph entry;
+        entry.text = paragraph.text;
+        entry.char_format_ids.reserve(paragraph.text.size());
+        for (size_t offset = 0; offset < paragraph.text.size(); ++offset)
+            entry.char_format_ids.push_back(find_or_add(char_formats_, paragraph.char_formats.empty() ?
+                                                        FormatBytes{} : paragraph.char_formats[offset]));
+        entry.mark_format_id = find_or_add(char_formats_, paragraph.mark_format);
+        entry.para_format_id = find_or_add(para_formats_, paragraph.para_format);
+        entry.anchors = paragraph.anchors;
+        stored.push_back(std::move(entry));
+    }
+    restore(first, count, stored);
+}
+
+StoredParagraph Document::stored_paragraph(size_t paragraph) const {
+    return {paragraphs_[paragraph], char_format_ids_[paragraph], mark_format_ids_[paragraph],
+            para_format_ids_[paragraph], anchors_[paragraph]};
+}
+
+// Undo and splice share this one replacement, so every list stays in step.
+void Document::restore(size_t first, size_t count, const std::vector<StoredParagraph>& replacement) {
     const auto start = static_cast<std::ptrdiff_t>(first);
     const auto finish = start + static_cast<std::ptrdiff_t>(count);
-    anchors_.erase(anchors_.begin() + start, anchors_.begin() + finish);
-    paragraphs_.erase(paragraphs_.begin() + start, paragraphs_.begin() + finish);
-    char_format_ids_.erase(char_format_ids_.begin() + start, char_format_ids_.begin() + finish);
+    anchors_.erase(first, count);
+    paragraphs_.erase(first, count);
+    char_format_ids_.erase(first, count);
     mark_format_ids_.erase(mark_format_ids_.begin() + start, mark_format_ids_.begin() + finish);
     para_format_ids_.erase(para_format_ids_.begin() + start, para_format_ids_.begin() + finish);
     size_t destination = first;
     for (const auto& paragraph : replacement) {
-        const auto slot = static_cast<std::ptrdiff_t>(destination++);
-        std::vector<uint32_t> formats;
-        for (size_t offset = 0; offset < paragraph.text.size(); ++offset)
-            formats.push_back(find_or_add(char_formats_, paragraph.char_formats.empty() ?
-                                           FormatBytes{} : paragraph.char_formats[offset]));
-        anchors_.insert(anchors_.begin() + slot, paragraph.anchors);
-        paragraphs_.insert(paragraphs_.begin() + slot, paragraph.text);
-        char_format_ids_.insert(char_format_ids_.begin() + slot, std::move(formats));
-        mark_format_ids_.insert(mark_format_ids_.begin() + slot, find_or_add(char_formats_, paragraph.mark_format));
-        para_format_ids_.insert(para_format_ids_.begin() + slot, find_or_add(para_formats_, paragraph.para_format));
+        const auto slot = static_cast<std::ptrdiff_t>(destination);
+        anchors_.insert(destination, paragraph.anchors);
+        paragraphs_.insert(destination, paragraph.text);
+        char_format_ids_.insert(destination, paragraph.char_format_ids);
+        mark_format_ids_.insert(mark_format_ids_.begin() + slot, paragraph.mark_format_id);
+        para_format_ids_.insert(para_format_ids_.begin() + slot, paragraph.para_format_id);
+        ++destination;
     }
+    replace_records(first, count, replacement.size());
 }
 
 // All places follow inserted text; a note's first paragraph alone stays fixed.
@@ -144,6 +200,7 @@ std::vector<std::string> Document::forward_bookmarks() const {
 
 // Discard only ranges which this deletion has newly reduced to a single place.
 void Document::remove_collapsed(const std::vector<std::string>& names) {
+    if (names.empty()) return;
     for (auto& anchors : anchors_) {
         std::vector<std::string> collapsed;
         for (const auto& start : anchors)
@@ -182,12 +239,15 @@ Position Document::insert(Position position, std::u32string_view text) {
     for (auto& anchor : anchors_[position.paragraph])
         if (moves_after(anchor, position.offset)) anchor.offset += text.size();
     paragraphs_[position.paragraph].insert(position.offset, text);
+    section_counts_[position.paragraph] += count_section_breaks(text);
+    touch(position.paragraph);
     format_ids.insert(format_ids.begin() + static_cast<std::ptrdiff_t>(position.offset), text.size(), format_id);
     return {position.paragraph, position.offset + text.size()};
 }
 
 void Document::set_mark_format(Position position, const FormatBytes& format) {
     mark_format_ids_[clamp(position).paragraph] = find_or_add(char_formats_, format);
+    touch(clamp(position).paragraph);
 }
 
 Position Document::insert_formatted(Position position, std::u32string_view text, const FormatBytes& format) {
@@ -198,6 +258,7 @@ Position Document::insert_formatted(Position position, std::u32string_view text,
     const auto paragraph_ids = char_format_ids_[position.paragraph].begin();
     std::fill(paragraph_ids + static_cast<std::ptrdiff_t>(position.offset),
               paragraph_ids + static_cast<std::ptrdiff_t>(end.offset), format_id);
+    touch(position.paragraph);
     return end;
 }
 
@@ -220,6 +281,7 @@ void Document::format_range(Position first, Position last,
             const FormatBytes changed = change(char_formats_[mark_format_ids_[paragraph]]);
             mark_format_ids_[paragraph] = find_or_add(char_formats_, changed);
         }
+        touch(paragraph);
     }
 }
 
@@ -273,16 +335,17 @@ Position Document::split(Position position) {
         tail_anchors.back().offset -= position.offset;
         return true;
     });
-    anchors_.insert(anchors_.begin() + next_paragraph, std::move(tail_anchors));
+    anchors_.insert(position.paragraph + 1, std::move(tail_anchors));
     std::u32string tail = paragraphs_[position.paragraph].substr(position.offset);
     paragraphs_[position.paragraph].erase(position.offset);
     auto& format_ids = char_format_ids_[position.paragraph];
     std::vector<uint32_t> tail_format_ids(format_ids.begin() + split_at, format_ids.end());
     format_ids.erase(format_ids.begin() + split_at, format_ids.end());
-    paragraphs_.insert(paragraphs_.begin() + next_paragraph, std::move(tail));
-    char_format_ids_.insert(char_format_ids_.begin() + next_paragraph, std::move(tail_format_ids));
+    paragraphs_.insert(position.paragraph + 1, std::move(tail));
+    char_format_ids_.insert(position.paragraph + 1, std::move(tail_format_ids));
     mark_format_ids_.insert(mark_format_ids_.begin() + next_paragraph, mark_format_ids_[position.paragraph]);
     para_format_ids_.insert(para_format_ids_.begin() + next_paragraph, para_format_ids_[position.paragraph]);
+    replace_records(position.paragraph, 1, 2);
     return {position.paragraph + 1, 0};
 }
 
@@ -297,17 +360,22 @@ void Document::join(size_t paragraph) {
         anchor.offset += paragraphs_[paragraph].size();
         anchors_[paragraph].push_back(std::move(anchor));
     }
-    anchors_.erase(anchors_.begin() + next_paragraph);
+    anchors_.erase(paragraph + 1);
     remove_collapsed(forward);
     paragraphs_[paragraph] += paragraphs_[paragraph + 1];
     const auto& next_format_ids = char_format_ids_[paragraph + 1];
     char_format_ids_[paragraph].insert(char_format_ids_[paragraph].end(), next_format_ids.begin(), next_format_ids.end());
     mark_format_ids_[paragraph] = mark_format_ids_[paragraph + 1];
     para_format_ids_[paragraph] = para_format_ids_[paragraph + 1];
-    paragraphs_.erase(paragraphs_.begin() + next_paragraph);
-    char_format_ids_.erase(char_format_ids_.begin() + next_paragraph);
+    paragraphs_.erase(paragraph + 1);
+    char_format_ids_.erase(paragraph + 1);
     mark_format_ids_.erase(mark_format_ids_.begin() + next_paragraph);
     para_format_ids_.erase(para_format_ids_.begin() + next_paragraph);
+    // Add the counts instead of counting again: a long deletion joins many times.
+    section_counts_[paragraph] += section_counts_[paragraph + 1];
+    section_counts_.erase(section_counts_.begin() + next_paragraph);
+    stamps_.erase(stamps_.begin() + next_paragraph);
+    touch(paragraph);
 }
 
 Position Document::erase_before(Position position) {
@@ -316,7 +384,9 @@ Position Document::erase_before(Position position) {
         const auto forward = forward_bookmarks();
         erase_anchors({position.paragraph, position.offset - 1});
         remove_collapsed(forward);
+        section_counts_[position.paragraph] -= is_section_break(paragraphs_[position.paragraph][position.offset - 1]);
         paragraphs_[position.paragraph].erase(position.offset - 1, 1);
+        touch(position.paragraph);
         auto& format_ids = char_format_ids_[position.paragraph];
         format_ids.erase(format_ids.begin() + static_cast<std::ptrdiff_t>(position.offset) - 1);
         return {position.paragraph, position.offset - 1};
@@ -335,7 +405,9 @@ Position Document::erase_at(Position position) {
         const auto forward = forward_bookmarks();
         erase_anchors(position);
         remove_collapsed(forward);
+        section_counts_[position.paragraph] -= is_section_break(paragraphs_[position.paragraph][position.offset]);
         paragraphs_[position.paragraph].erase(position.offset, 1);
+        touch(position.paragraph);
         auto& format_ids = char_format_ids_[position.paragraph];
         format_ids.erase(format_ids.begin() + static_cast<std::ptrdiff_t>(position.offset));
     } else if (position.paragraph + 1 < paragraphs_.size()) {

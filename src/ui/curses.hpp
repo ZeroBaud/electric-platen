@@ -1,0 +1,214 @@
+#pragma once
+// Keep byte-only DOS curses compatibility entirely behind the screen layer.
+#include <curses.h>
+#include <cwchar>
+#include <cwctype>
+#include "core/codepage.hpp"
+#if defined(__DJGPP__)
+#include <time.h>
+#include <dpmi.h>
+#include <go32.h>
+#include <sys/farptr.h>
+#include "dos_screen.hpp"
+
+#undef getch
+using cchar_t = chtype;
+#ifndef CCHARW_MAX
+#define CCHARW_MAX 2
+#endif
+// PDCurses shows bold as "colour number plus eight". That is brighter only among the
+// standard colours, so a scheme with sixteen of its own switches bold off here and
+// shows it by ink instead.
+inline chtype dos_bold = A_BOLD;
+#undef A_BOLD
+#define A_BOLD dos_bold
+inline void use_bright_bold(bool bright) { dos_bold = bright ? 0x00800000ul : 0; }
+// Give the PC back as it was found: blinking text is on when a DOS program ends.
+inline void restore_blinking() {
+    __dpmi_regs registers{};
+    registers.x.ax = 0x1003; // BIOS video: choose blinking or bright backgrounds.
+    registers.x.bx = 1;      // Blinking.
+    __dpmi_int(0x10, &registers);
+}
+// Characters 1-31 have pictures in video memory but not in the code page table.
+inline unsigned char dos_screen_byte(char32_t character) {
+    static const char32_t low[] = U"\0\u263a\u263b\u2665\u2666\u2663\u2660\u2022\u25d8\u25cb\u25d9\u2642\u2640\u266a\u266b\u263c\u25ba\u25c4\u2195\u203c\u00b6\u00a7\u25ac\u21a8\u2191\u2193\u2192\u2190\u221f\u2194\u25b2\u25bc";
+    if (character >= 32 && character < 127) return static_cast<unsigned char>(character);
+    // Rules and borders repeat one symbol many times: remember the last answer.
+    static char32_t last_character = 0;
+    static unsigned char last_byte = 0;
+    if (character == last_character) return last_byte;
+    const auto found = [&](unsigned char byte) { last_character = character; return last_byte = byte; };
+    for (int index = 1; index < 32; ++index)
+        if (low[index] == character) return found(static_cast<unsigned char>(index));
+    if (character == U'\u25cf') return found(7);
+    if (auto byte = ep::encode_char(character, 437)) return found(*byte);
+    return found('?');
+}
+// Write Unicode through the core code page table on byte screens. The cells are
+// made first and copied in one call: one call per character is slow on a 386.
+inline int mvaddnwstr(int row, int column, const wchar_t* text, int count) {
+    constexpr int widest_screen = 256;
+    static chtype cells[widest_screen];
+    if (move(row, column) == ERR) return ERR;
+    const chtype attributes = getattrs(stdscr);
+    const int limit = std::min({std::max(count, 0), COLS - column, widest_screen});
+    int length = ep::ui::dos::ascii(text, cells, limit, attributes, sizeof(wchar_t));
+    while (length < count && length < COLS - column && length < widest_screen && text[length]) {
+        cells[length] = dos_screen_byte(text[length]) | attributes;
+        ++length;
+        length += ep::ui::dos::ascii(text + length, cells + length, limit - length, attributes, sizeof(wchar_t));
+    }
+    return length ? mvaddchnstr(row, column, cells, length) : OK;
+}
+// Read a cell for shadow restoration.
+inline int mvin_wch(int row, int column, cchar_t* cell) {
+    *cell = mvinch(row, column);
+    return OK;
+}
+// Split a saved byte cell into its glyph and attributes.
+inline int getcchar(const cchar_t* cell, wchar_t* text, attr_t* attributes, short* pair, void*) {
+    text[0] = static_cast<wchar_t>(*cell & 0xff);
+    text[1] = 0;
+    *attributes = *cell & A_ATTRIBUTES & ~A_COLOR;
+    *pair = PAIR_NUMBER(*cell);
+    return OK;
+}
+// Restore an already encoded byte without translating it twice.
+inline int setcchar(cchar_t* cell, const wchar_t* text, attr_t attributes, short pair, void*) {
+    if (pair < 0 || pair > 255) return ERR;
+    *cell = static_cast<unsigned char>(text[0]) | attributes | COLOR_PAIR(pair);
+    return OK;
+}
+// Restore a saved cell with its own attributes.
+inline int mvadd_wch(int row, int column, const cchar_t* cell) {
+    attrset(A_NORMAL);
+    return mvaddrawch(row, column, *cell);
+}
+// Normalize native DOS keys to the common screen key policy.
+// Ctrl+I and Tab send the same byte. DOS shows whether Ctrl is held, so there it is a key of its own.
+inline constexpr wint_t kCtrlIKey = KEY_F(62);
+// Whether Alt has just been pressed and let go with no other key, which opens the menus. PDCurses can
+// report that itself, but only while Num Lock and Caps Lock are off.
+struct AltTap {
+    bool held = false;  // Alt was down when last looked at.
+    bool alone = false; // No other key has come since it went down.
+    bool finished() {
+        constexpr unsigned keyboard_flags = 0x417, alt_flag = 8;  // BIOS data area
+        constexpr unsigned next_key = 0x41a, free_place = 0x41c;  // equal while no key is waiting
+        const bool down = _farpeekb(_dos_ds, keyboard_flags) & alt_flag;
+        if (down && !held) alone = true;
+        const bool released = held && !down;
+        held = down;
+        // Alt with digits types a character on release, and that is waiting now.
+        return released && alone && _farpeekw(_dos_ds, next_key) == _farpeekw(_dos_ds, free_place);
+    }
+};
+inline AltTap alt_tap;
+inline int get_wch(wint_t* key) {
+    static int pending = -1; // Second half of a native Alt shortcut.
+    if (pending >= 0) {
+        *key = pending;
+        pending = -1;
+        return OK;
+    }
+    int code;
+    // getch.c refreshes before inspecting its pushback queue. Refresh here too,
+    // then use its nonblocking path so filtering and ungetch keep their meaning.
+    // Timed windows and halfdelay retain PDCurses' original timing policy.
+    if (SP && stdscr && !stdscr->_nodelay && !stdscr->_delayms &&
+        !SP->delaytenths && (SP->raw_inp || SP->cbreak)) {
+        refresh();
+        stdscr->_nodelay = TRUE;
+        do {
+            code = wgetch(stdscr);
+            if (code == ERR && alt_tap.finished()) code = KEY_F(10);
+            if (code == ERR) __dpmi_yield();
+        } while (code == ERR);
+        stdscr->_nodelay = FALSE;
+    } else {
+        code = wgetch(stdscr);
+        if (code == ERR && alt_tap.finished()) code = KEY_F(10);
+    }
+    if (code == ERR) return ERR;
+    alt_tap.alone = false;
+    if (code == 9 && (PDC_get_key_modifiers() & PDC_KEY_MODIFIER_CONTROL)) code = kCtrlIKey;
+    if (code >= ALT_A && code <= ALT_Z) {
+        pending = 'a' + code - ALT_A;
+        *key = 27;
+        return OK;
+    }
+    if (code == KEY_SUP) code = KEY_SR;
+    if (code == KEY_SDOWN) code = KEY_SF;
+    if (code == PADENTER) {
+        *key = 13;
+        return OK;
+    }
+    // Backspace and Ctrl+H both arrive as 8; only the held Ctrl key tells them apart.
+    if (code == 8 && !(PDC_get_key_modifiers() & PDC_KEY_MODIFIER_CONTROL)) code = KEY_BACKSPACE;
+    if (code >= 256) {
+        *key = code;
+        return KEY_CODE_YES;
+    }
+    *key = code < 128 ? code : ep::decode_byte(static_cast<unsigned char>(code), 437);
+    return OK;
+}
+#endif
+
+namespace ep::ui {
+// Move screen rows top to bottom by `count` lines, up when positive, leaving blank ones.
+inline void scroll_rows(int top, int bottom, int count) {
+#if defined(__DJGPP__)
+    if (dos::scroll_rows(top, bottom, count)) return;
+#endif
+    scrollok(stdscr, TRUE);
+    // PDCurses refuses these limits, and would scroll the whole screen, unless the cursor is within them.
+    move(top, 0);
+    setscrreg(top, bottom);
+    scrl(count);
+    setscrreg(0, LINES - 1);
+    scrollok(stdscr, FALSE);
+}
+// Wait for a key for so many milliseconds, or without end when negative. PDCurses on DOS looks
+// for keys, and at the time, too seldom for a moving picture, so there we look all the time.
+inline int wait_for_key(wint_t* key, int milliseconds) {
+#if defined(__DJGPP__)
+    if (milliseconds >= 0) {
+        const uclock_t started = uclock();
+        const uclock_t enough = static_cast<uclock_t>(milliseconds) * UCLOCKS_PER_SEC / 1000;
+        nodelay(stdscr, TRUE);
+        int status = ERR;
+        while ((status = get_wch(key)) == ERR && uclock() - started < enough) __dpmi_yield();
+        nodelay(stdscr, FALSE);
+        return status;
+    }
+#endif
+    timeout(milliseconds);
+    return get_wch(key);
+}
+// DOS shortcuts are ASCII; other screens retain locale-aware case conversion.
+inline wint_t shortcut_lower(wint_t character) {
+#if defined(__DJGPP__)
+    return character >= 'A' && character <= 'Z' ? character + ('a' - 'A') : character;
+#else
+    return std::towlower(character);
+#endif
+}
+// Capitalize ASCII labels on DOS without adding missing functions to std.
+inline wint_t shortcut_upper(wint_t character) {
+#if defined(__DJGPP__)
+    return character >= 'a' && character <= 'z' ? character - ('a' - 'A') : character;
+#else
+    return std::towupper(character);
+#endif
+}
+// Only letters participate in native DOS dialog shortcuts.
+inline bool shortcut_alpha(wint_t character) {
+#if defined(__DJGPP__)
+    const auto lower = shortcut_lower(character);
+    return lower >= 'a' && lower <= 'z';
+#else
+    return std::iswalpha(character);
+#endif
+}
+}

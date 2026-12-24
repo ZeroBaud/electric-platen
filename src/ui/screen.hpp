@@ -2,7 +2,10 @@
 // The editor screen in the style of Word 5.5: menu bar, ribbon, blue document
 // window with title and scroll bars, status bar and help line.
 #include <cwchar>
+#include <array>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "core/editor.hpp"
 #include "core/printer.hpp"
@@ -11,10 +14,14 @@
 
 namespace ep {
 
+struct LayoutCanvas; // Private curses scratch surface, defined in layout_view.cpp.
+
 class Screen {
 public:
     explicit Screen(std::string start_file, std::string printer_folder, const std::string& program_path);
     int run();
+    // Release the row surface used by Layout view.
+    ~Screen();
 
 private:
     // Apply the Preferences draft only on OK and save accepted changes.
@@ -23,10 +30,97 @@ private:
     void save_settings();
     // Compute the one shared rectangle for drawing, movement and cursor placement.
     ui::ViewGeometry geometry() const;
+    bool named_start_file_ = false; // A named file bypasses the startup picture.
     SettingsFile settings_;       // original lines preserve future settings on save
     std::string settings_path_;    // chosen once by the UI for this platform
     bool menu_active_ = false;     // reveal a hidden menu only while it is in use
-    void draw_base();            // everything except placing the cursor
+    // Draws everything except placing the cursor. Parts that look the same as
+    // last time are skipped, unless something else was drawn over them.
+    void draw_base();
+    // Its parts, each drawn when switched on. `everything` means the screen was cleared,
+    // so that nothing may be skipped as unchanged.
+    void draw_ribbon(const ui::ViewGeometry& view, bool everything);
+    void draw_title(const ui::ViewGeometry& view, bool everything);
+    void draw_ruler(const ui::ViewGeometry& view, bool everything);
+    void draw_page(const ui::ViewGeometry& view, bool everything);
+    void draw_scroll_bars(const ui::ViewGeometry& view);
+    void draw_status_bar(const ui::ViewGeometry& view, bool everything);
+    // One row of the document window as last drawn; equal pictures need no redrawing.
+    struct RowPicture {
+        enum Kind { Unknown, Empty, PageRule, Text } kind = Unknown;
+        uint32_t stamp = 0;          // the paragraph's stamp in the document
+        uint32_t content = 0;        // checksum of the line's characters and their formatting
+        uint32_t paragraph_format = 0; // number of the paragraph's formatting in the document
+        int section_width = 0;       // columns of its section, for borders
+        size_t page_number = 0;      // for page rules and page fields only
+        size_t selected_from = 0, selected_to = 0; // selected characters of the line
+        bool mark_selected = false;  // the paragraph mark at its end is selected
+        Line line{};                 // where the line begins and how it is arranged
+        // Whether both would put the same characters and colours on the screen.
+        bool same_as(const RowPicture& other) const;
+    };
+    // A visible column row remembers its arrangement for cheap cursor-only redraws.
+    struct LayoutPicture {
+        PageLine place; // Printed location of this row.
+        RowPicture picture; // Shared Draft checksum and selection description.
+        int row = 0; // Screen row after vertical scrolling.
+        int left = 0; // Screen left edge after horizontal scrolling.
+        int width = 0; // Visible cells, clipped to the viewport.
+    };
+    size_t drawn_layout_revision_ = 0; // Cursor-only keys reuse the entire visible page picture.
+    bool drawn_layout_selected_ = false; // Clearing a selection must repaint its old highlight.
+    std::string drawn_layout_status_; // Printed-page status changes independently of text rows.
+    std::vector<LayoutPicture> layout_pictures_; // Visible rows only, never the document tail.
+    std::optional<ui::ViewGeometry> column_geometry_; // Temporary rectangle for Draft's renderer.
+    LayoutCanvas* layout_canvas_ = nullptr; // Reused scratch row; owned by this screen.
+    // Paint sheet edges and gaps on some screen rows, from the first to one past the last.
+    void draw_layout_background(const ui::ViewGeometry& view, int screen_top, int screen_end);
+    // Move the drawn page along after scrolling a little; returns the screen rows left empty.
+    std::pair<int, int> scroll_layout(const ui::ViewGeometry& view, size_t previous_row);
+    // Paint the bars with printed-page totals.
+    void draw_layout_bars(const ui::ViewGeometry& view, bool everything);
+    // Draw the editable sheet and its screen furniture.
+    void draw_layout();
+    // Share Draft's complete row renderer through a clipped scratch surface.
+    void draw_layout_line(const LayoutPicture& tile);
+    // Describe what belongs on a window row, given the line it shows.
+    // `drawn` is what the row shows now; an unchanged paragraph's checksum is taken from it.
+    RowPicture picture_of(size_t row, size_t line_index, const RowPicture& drawn) const;
+    // Whether a window row still shows what it should; quicker than making its picture.
+    bool row_unchanged(size_t row, size_t line_index, const RowPicture& drawn) const;
+    // Put a typed letter, or the gap a deleted one leaves, on the screen before the
+    // lines are worked out again. For slow computers; draw() then sets everything right.
+    void show_key_first(int status, wint_t key);
+    // Finish counting pages while no key is waiting. True if the screen needs drawing again.
+    bool settle_while_idle();
+    // Move rows that are already on the screen to where `wanted` needs them.
+    void shift_drawn_rows(const std::vector<RowPicture>& wanted, int first, int last, int text_top);
+    void move_drawn_rows(int first, int last, int text_top, int shift);
+    void shift_scrolled_rows(int text_top);
+    // A paragraph's decoded layout, remembered because neighbouring rows ask for the same one.
+    const ParagraphLayout& paragraph_layout_of(size_t paragraph) const;
+    mutable FormatBytes known_layout_format_;
+    mutable ParagraphLayout known_layout_ = paragraph_layout({});
+    void draw_row(int window_row, const RowPicture& picture, size_t line_index);
+    void draw_text_line(int screen_row, const Line& line, const RowPicture& picture);
+    bool picture_file_found(const std::string& name);  // looked up once, not at every redraw
+    std::vector<RowPicture> drawn_rows_;   // one per window row
+    size_t drawn_first_row_ = 0; // document row at the top of the window when it was last drawn
+    bool screen_valid_ = false;            // false after a menu, box or splash covered the page
+    int drawn_lines_ = 0, drawn_columns_ = 0;   // screen size drawn for
+    size_t drawn_first_column_ = 0;
+    int drawn_page_width_ = 0;             // widest section; it decides where the page sits
+    ViewSettings drawn_settings_;
+    std::string drawn_help_, drawn_title_, drawn_ribbon_;
+    std::array<size_t, 4> drawn_status_{};  // page, pages, line and column
+    std::string drawn_printer_;
+    size_t drawn_position_size_ = 0;       // characters of the numbers in the status bar
+    int drawn_printer_column_ = 0;
+    int drawn_ruler_left_ = 0;              // where the ruler starts in the page, in Layout view
+    std::pair<int, uint32_t> drawn_ruler_;  // column width, and number of the paragraph's formatting
+    int drawn_thumbs_[4] = {-1, -1, -1, -1};   // place and length of both scroll markers
+    std::string picture_looked_up_;        // folder and name of the last picture looked for
+    bool picture_found_ = false;
     void draw();                 // draw_base, cursor, refresh
     void handle_key(int status, wint_t key);
     void open_menu(int menu);    // -1: just highlight the bar
@@ -38,7 +132,10 @@ private:
     void character_dialog();     // Format > Character
     void printer_dialog();       // File > Printer Setup
     void message(const std::string& text) { message_ = text; }   // shown on the help line until the next key
-    ui::Redraw redraw() { return [this] { draw_base(); }; }
+    // A box may ask where the cursor is, to stay clear of the text it stands in.
+    ui::Redraw redraw() { return [this] { draw_behind(); move_to_cursor(); }; }
+    void move_to_cursor();
+    void draw_behind();          // the whole page, for a menu or box about to cover part of it
 
     PrinterDescription printer_;     // the printer whose fonts are offered
     std::string printer_folder_;     // where the .epf files are

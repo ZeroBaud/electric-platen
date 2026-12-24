@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <ctime>
 #include <filesystem>
 
 #include "core/textio.hpp"
@@ -99,12 +100,43 @@ std::string Editor::style_notice() const {
     return {};
 }
 
+// Rewrap only when the view or its available width actually changes.
+void Editor::view_width(int width) {
+    if (page_.layout_width == width) return;
+    page_.layout_width = width;
+    relayout();
+    moved();
+}
+
 void Editor::relayout() {
-    layout_.build(document_, page_);
+    constexpr int default_tab_twips = 720; // A half inch, as used by a new document.
+    const int tab_width = word_info_.default_tab_width ? word_info_.default_tab_width : default_tab_twips;
+    // Asking DOS for the time is slow, so it is asked only while a field shows it.
+    // One reading serves the whole rebuild, so every field agrees.
+    const auto read_clock = [&] {
+        const auto now = std::time(nullptr);
+        clock_ = *std::localtime(&now);
+    };
+    const bool showed_clock = layout_.shows_clock();
+    if (showed_clock) read_clock();
+    layout_.build(document_, page_, clock_, tab_width);
+    // The first date or time field has just arrived: lay it out with the real time.
+    if (!showed_clock && layout_.shows_clock()) {
+        read_clock();
+        layout_.build(document_, page_, clock_, tab_width);
+    }
     cursor_ = document_.clamp(cursor_);
+    if (page_.layout_width) page_view_.sync(layout_);
 }
 
 void Editor::moved() {
+    // Search may land inside a hidden link; expose only the object's outer boundaries.
+    const auto picture = picture_place(document_, cursor_.paragraph);
+    if (picture && cursor_.offset > 0 && cursor_.offset < picture->end) cursor_.offset = picture->end;
+    if (selection_start_) {
+        const auto selected_picture = picture_place(document_, selection_start_->paragraph);
+        if (selected_picture && selection_start_->offset < selected_picture->end) selection_start_->offset = 0;
+    }
     goal_column_ = layout_.column_of(cursor_);
 }
 
@@ -162,7 +194,10 @@ void Editor::backspace() {
             cursor_ = document_.erase_before(cursor_);
     }
     Position before = cursor_;
-    cursor_ = document_.erase_before(cursor_);
+    const auto picture = picture_place(document_, cursor_.paragraph);
+    if (picture && cursor_.offset == picture->end)
+        cursor_ = document_.erase_range({cursor_.paragraph, 0}, cursor_);
+    else cursor_ = document_.erase_before(cursor_);
     if (!(cursor_ == before)) modified_ = true;
     relayout();
     moved();
@@ -178,7 +213,10 @@ void Editor::delete_char() {
     // Deleting the rule also removes its paragraph boundary, restoring the text flow.
     const bool joins_break = cursor_.offset < text.size() && is_break(text[cursor_.offset]) &&
                              cursor_.offset + 1 == text.size() && cursor_.paragraph + 1 < document_.size();
-    cursor_ = document_.erase_at(cursor_);
+    const auto picture = picture_place(document_, cursor_.paragraph);
+    if (picture && cursor_.offset == 0)
+        cursor_ = document_.erase_range(cursor_, {cursor_.paragraph, picture->end});
+    else cursor_ = document_.erase_at(cursor_);
     if (joins_break) cursor_ = document_.erase_at(cursor_);
     if (document_.size() != paragraphs_before || document_[cursor_.paragraph].size() != length_before) modified_ = true;
     relayout();
@@ -188,7 +226,9 @@ void Editor::delete_char() {
 void Editor::left() {
     break_group();
     pending_format_.reset();
-    if (cursor_.offset > 0) --cursor_.offset;
+    const auto picture = picture_place(document_, cursor_.paragraph);
+    if (picture && cursor_.offset == picture->end) cursor_.offset = 0;
+    else if (cursor_.offset > 0) --cursor_.offset;
     else if (cursor_.paragraph > 0) cursor_ = {cursor_.paragraph - 1, document_[cursor_.paragraph - 1].size()};
     moved();
 }
@@ -196,7 +236,9 @@ void Editor::left() {
 void Editor::right() {
     break_group();
     pending_format_.reset();
-    if (cursor_.offset < document_[cursor_.paragraph].size()) ++cursor_.offset;
+    const auto picture = picture_place(document_, cursor_.paragraph);
+    if (picture && cursor_.offset == 0) cursor_.offset = picture->end;
+    else if (cursor_.offset < document_[cursor_.paragraph].size()) ++cursor_.offset;
     else if (cursor_.paragraph + 1 < document_.size()) cursor_ = {cursor_.paragraph + 1, 0};
     moved();
 }
@@ -205,20 +247,43 @@ void Editor::vertical(long delta) {
     break_group();
     pending_format_.reset();
     long target_line = static_cast<long>(line()) + delta;
-    long last_line = static_cast<long>(layout_.lines().size()) - 1;
+    long last_line = static_cast<long>(layout_.line_count()) - 1;
     target_line = std::clamp(target_line, 0L, last_line);
     while (target_line >= 0 && target_line <= last_line &&
-           (layout_.lines()[static_cast<size_t>(target_line)].footnotes ||
-            layout_.lines()[static_cast<size_t>(target_line)].blank))
+           (layout_.line(static_cast<size_t>(target_line)).footnotes ||
+            layout_.line(static_cast<size_t>(target_line)).blank))
         target_line += delta < 0 ? -1 : 1;
     if (target_line < 0 || target_line > last_line) return;
-    cursor_ = layout_.position_at(static_cast<size_t>(target_line), goal_column_);
+    const auto& target = layout_.line(static_cast<size_t>(target_line));
+    cursor_ = target.picture_row ? Position{target.paragraph, 0} : layout_.position_at(static_cast<size_t>(target_line), goal_column_);
 }
 
-void Editor::up() { vertical(-1); }
-void Editor::down() { vertical(1); }
-void Editor::page_up(size_t rows) { vertical(-static_cast<long>(std::max<size_t>(rows, 1))); }
-void Editor::page_down(size_t rows) { vertical(static_cast<long>(std::max<size_t>(rows, 1))); }
+// Physical column order can differ from stored order around a linked picture.
+void Editor::up() {
+    if (!page_.layout_width) { vertical(-1); return; }
+    const auto target = page_view_.vertical_target(line(), false, document_, layout_);
+    vertical(static_cast<long>(target) - static_cast<long>(line()));
+}
+// Continue at the next column's top when the current one ends.
+void Editor::down() {
+    if (!page_.layout_width) { vertical(1); return; }
+    const auto target = page_view_.vertical_target(line(), true, document_, layout_);
+    vertical(static_cast<long>(target) - static_cast<long>(line()));
+}
+// Page movement follows physical rows in Layout and reading-order rows in Draft.
+void Editor::page_up(size_t rows) {
+    const long distance = -static_cast<long>(std::max<size_t>(rows, 1));
+    if (!page_.layout_width) { vertical(distance); return; }
+    const size_t target = page_view_.screen_target(line(), distance, document_, layout_);
+    vertical(static_cast<long>(target) - static_cast<long>(line()));
+}
+// Keep the current column when moving one screen toward later pages.
+void Editor::page_down(size_t rows) {
+    const long distance = static_cast<long>(std::max<size_t>(rows, 1));
+    if (!page_.layout_width) { vertical(distance); return; }
+    const size_t target = page_view_.screen_target(line(), distance, document_, layout_);
+    vertical(static_cast<long>(target) - static_cast<long>(line()));
+}
 
 void Editor::line_start() {
     break_group();
@@ -230,7 +295,7 @@ void Editor::line_start() {
 void Editor::line_end() {
     break_group();
     pending_format_.reset();
-    const Line& current_line = layout_.lines()[line()];
+    const Line& current_line = layout_.line(line());
     const size_t text_end = current_line.start + current_line.length;
     const auto& paragraph = document_[current_line.paragraph];
     // Before a rule, End reaches the insertion point after all the text. That

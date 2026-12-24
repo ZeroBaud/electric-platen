@@ -1,13 +1,17 @@
 #pragma once
 // Editing commands on a document, with the cursor kept on the laid-out lines.
 // No terminal code here: the screen calls these.
+#include <algorithm>
+#include <ctime>
 #include <optional>
+#include <utility>
 #include <functional>
 #include <string>
 
 #include "core/character.hpp"
 #include "core/document.hpp"
 #include "core/layout.hpp"
+#include "core/page_view.hpp"
 #include "core/worddoc.hpp"
 
 namespace ep {
@@ -18,6 +22,12 @@ public:
 
     const Document& document() const { return document_; }
     const Layout& layout() const { return layout_; }
+    // Switch wrapping scale without moving the stored cursor or selection.
+    void view_width(int width);
+    // Refine printed page-field widths in a bounded idle-time batch.
+    bool settle_page_fields(size_t budget) { return page_view_.adjust_fields(document_, layout_, budget); }
+    // Page rectangles are lazy even through const status queries.
+    PageView& page_view() const { return page_view_; }
     const PageSetup& page() const { return page_; }
     Position cursor() const { return cursor_; }
     bool modified() const { return modified_; }
@@ -72,6 +82,18 @@ public:
     // false drops it.
     void select(bool extend);
     bool selected(Position position) const;
+    // Both ends of the selection in document order, or nothing.
+    std::optional<std::pair<Position, Position>> selection() const {
+        if (!has_selection()) return {};
+        return std::pair(std::min(*selection_start_, cursor_), std::max(*selection_start_, cursor_));
+    }
+    // Get ready, a little at a time, for typing at the cursor, so that the first Enter in
+    // a long document is as quick as the next. For idle moments; true when done.
+    bool prepare_typing(size_t most_moves) {
+        const bool text = document_.prepare(cursor_.paragraph, most_moves);
+        if (page_.layout_width && !layout_.prepare_page_view(cursor_.paragraph, most_moves)) return false;
+        return layout_.prepare(line(), most_moves) && text;
+    }
     bool has_selection() const { return selection_start_ && *selection_start_ != cursor_; }
 
     // Character formatting. current_format() is what text typed next gets
@@ -115,8 +137,13 @@ public:
     static FileFormat file_format_for(const std::string& path);   // .DOC is Word; any other name plain text
 
     // Where the cursor is, for the status line (all 1-based).
-    size_t page_number() const { return layout_.page_of(line()) ; }
-    size_t line_on_page() const { return layout_.line_on_page(line()); }
+    size_t page_number() const { return page_.layout_width ? page_view_.locate(line(), document_, layout_).page : layout_.page_of(line()); }
+    // In Layout the line number is a physical row inside the printed body.
+    size_t line_on_page() const {
+        if (!page_.layout_width) return layout_.line_on_page(line());
+        const auto place = page_view_.locate(line(), document_, layout_);
+        return place.row - page_view_.at_row(place.row, document_, layout_).top;
+    }
     size_t column() const { return layout_.column_of(cursor_) + 1; }
     size_t line() const { return layout_.line_of(cursor_); }
 
@@ -124,13 +151,14 @@ private:
     // Disjoint paragraph changes avoid retaining untouched paragraphs between matches.
     struct ParagraphChange {
         size_t paragraph;
-        ParagraphData before, after;
+        StoredParagraph before, after;
     };
     // A step owns only its changed paragraph range and both selection endpoints.
     struct Step {
         std::vector<ParagraphChange> separate;
         size_t first = 0;
-        std::vector<ParagraphData> before, after;
+        std::vector<StoredParagraph> before, after;
+        size_t bytes = 0; // Memory held, counted once when the step is made or extended.
         Position cursor_before, cursor_after;
         std::optional<Position> selection_before, selection_after;
         size_t state_before = 0, state_after = 0;
@@ -161,6 +189,8 @@ private:
     Document document_;
     PageSetup page_;
     Layout layout_;
+    mutable PageView page_view_; // Printed-page cache is unused in Draft view.
+    std::tm clock_{};       // local time shown by date and time fields
     Position cursor_;
     size_t goal_column_ = 0;       // column kept while moving up and down
     bool modified_ = false;

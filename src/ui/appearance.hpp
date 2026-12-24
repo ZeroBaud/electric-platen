@@ -6,10 +6,11 @@
 #include <ctime>
 #include <string>
 #include "core/utf8.hpp"
+#include "core/settings.hpp"
 
 namespace ep::ui {
 // All new Unicode furniture has an explicit CP437 substitute for DOS screens.
-enum class Symbol { LeftEdge, RightEdge, Bottom, Top, HalfLower, HalfUpper, RadioOn, RadioOff, Step, Ellipsis, Check, Folder, Place, Up, Home, BorderSingle, BorderDouble, BorderBlock, BorderSide, BorderDoubleSide, BorderTopLeft, BorderTopRight, BorderBottomLeft, BorderBottomRight, BorderDoubleTopLeft, BorderDoubleTopRight, BorderDoubleBottomLeft, BorderDoubleBottomRight };
+enum class Symbol { KnobLeft, KnobRight, RulerTick, CarriageMarker, MiddleDot, Copyright, LeftEdge, RightEdge, Bottom, Top, HalfLower, HalfUpper, RadioOn, RadioOff, Step, Ellipsis, Check, Folder, Place, Up, Home, BorderSingle, BorderDouble, BorderBlock, BorderSide, BorderDoubleSide, BorderTopLeft, BorderTopRight, BorderBottomLeft, BorderBottomRight, BorderDoubleTopLeft, BorderDoubleTopRight, BorderDoubleBottomLeft, BorderDoubleBottomRight };
 // Choose a glyph without asking the terminal to render unsupported characters.
 inline std::string symbol(Symbol kind, bool dos =
 #if defined(__DJGPP__) || defined(__MSDOS__)
@@ -18,9 +19,22 @@ true
 false
 #endif
 ) {
-    constexpr std::array<const char*, 28> unicode = {"▏", "▕", "▁", "▔", "▄", "▀", "◉", "○", "▸", "…", "√", "▪", "◊", "↑", "⌂", "─", "═", "█", "│", "║", "┌", "┐", "└", "┘", "╔", "╗", "╚", "╝"};
-    constexpr std::array<const char*, 28> cp437 = {"│", "│", "─", "─", "▄", "▀", "●", "○", ">", "...", "√", "■", "♦", "↑", "⌂", "─", "═", "█", "│", "║", "┌", "┐", "└", "┘", "╔", "╗", "╚", "╝"};
+    constexpr std::array<const char*, 34> unicode = {"▐", "▌", "┴", "▲", "·", "©", "▏", "▕", "▁", "▔", "▄", "▀", "◉", "○", "▸", "…", "√", "▪", "◊", "↑", "⌂", "─", "═", "█", "│", "║", "┌", "┐", "└", "┘", "╔", "╗", "╚", "╝"};
+    constexpr std::array<const char*, 34> cp437 = {"▐", "▌", "┴", "▲", "·", "C", "│", "│", "─", "─", "▄", "▀", "●", "○", ">", "...", "√", "■", "♦", "↑", "⌂", "─", "═", "█", "│", "║", "┌", "┐", "└", "┘", "╔", "╗", "╚", "╝"};
     return (dos ? cp437 : unicode)[static_cast<size_t>(kind)];
+}
+// Negative scheme identifiers are headings, never choices for keyboard navigation.
+inline std::vector<std::pair<std::string, int>> scheme_list_entries() {
+    std::vector<std::pair<std::string, int>> entries;
+    std::string_view previous;
+    for (int scheme = 0; scheme < kColorSchemeCount; ++scheme) {
+        if (scheme_group(scheme) != previous) {
+            previous = scheme_group(scheme);
+            entries.push_back({std::string(previous), -1});
+        }
+        entries.push_back({std::string(scheme_name(scheme)), scheme});
+    }
+    return entries;
 }
 // A thumb describes visible content, rather than the cursor within it.
 struct ScrollThumb {

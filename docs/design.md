@@ -33,9 +33,8 @@ Not aims: Word for Windows `.doc` files, a mouse-driven graphical interface.
   and CUPS on Linux.
 - MS-DOS means a 386 or newer, built with DJGPP (GCC for 32-bit DOS), which
   keeps the current code. 8088 and 286 PCs are not supported: they would need
-  a 16-bit compiler and a much bigger rewrite. It must still be confirmed
-  that the DOS compiler's library has everything the code uses
-  (`std::filesystem` in particular).
+  a 16-bit compiler and a much bigger rewrite. The DOS build has run in
+  DOSBox-X only, not yet on a real PC.
 
 ## Screen
 
@@ -106,8 +105,7 @@ appearance depends on the screen palette. Bright black is named dark grey.
 Bold and Underline inherit document text unless assigned an explicit colour.
 Existing formatting kinds keep their colour when either attribute is added; when
 both optional colours apply, bold wins. Terminal attributes remain attached.
-DOS uses bright cyan for underline, behind the settings-path platform check;
-this default has not been run there. DOS bold brightens text, so an already bright
+DOS uses bright cyan for underline, behind the settings-path platform check. DOS bold brightens text, so an already bright
 formatting colour cannot also visibly brighten for bold.
 Blue uses bright green for double underline and section breaks, and bright magenta
 for combinations.
@@ -115,6 +113,13 @@ Blue changes strikethrough from red to bright red and hidden from black to
 dark grey. Black changes only hidden from blue to dark grey. Other defaults stay
 as before, apart from the DOS underline default. Preview rules use the editor's
 CP437 solid and double line characters.
+On DOS with VGA, `choose_screen_colors` picks sixteen exact shades for the scheme in
+use and the screen layer loads them; other DOS screens use the standard sixteen.
+
+Speed is part of the design: a 386SX without a maths chip must keep up with typing.
+Only changed rows are drawn, only the changed paragraph is laid out again, and
+the program's own arithmetic uses whole numbers. Tests compare the quick layout with a
+full one after random edits.
 
 Shortcut letters use Menu letter colour and underline, retaining the item's
 background. Highlighted letter defaults to bright yellow in the four original schemes
@@ -376,18 +381,28 @@ To do (not yet placed in the order above):
   In a terminal the two are the same key, so Ctrl+T stays.
 - Tapping Alt by itself selects the menu bar, as in Word, on Windows and DOS.
   A terminal doesn't report Alt alone, so Esc and F10 do this there.
-- Real tabs: the Tab key puts in one tab character instead of four spaces, and
-  the text after it lines up at the next tab stop, in Word files too.
+- Built: the Tab key inserts one tab character; Draft expands fields and tabs and shows hidden picture links as named boxes.
 - Tab stops on the ruler, for the paragraph the cursor is in, and a way to
   set, move and clear them: Format > Tabs, and with the keyboard on the ruler
   itself. Kept in Word files.
-- A start-up screen, after Draft view: the name typed on a sheet of paper
+- Built: a start-up screen: the name typed on a sheet of paper
   behind the platen, about three seconds. Any key skips it and does nothing else;
   not shown when a file is named; can be turned off in Preferences.
+- After the start-up screen: date, time and page number fields show their value,
+  lightly shaded (the file keeps the field); pictures show a box of the right
+  size with their file name; real tabs.
+- Linked spreadsheet tables: Word marks one with hidden `.L.` text, the file name
+  and the cells (REPORT has `.L.SALES.XLS,a3..c7`), and keeps the last values as
+  ordinary text below it. Show the link as a quiet label instead of raw text, and
+  later insert a table from a spreadsheet and update it. The link is always kept.
 - Two views, after the colour schemes and before the mouse. **Draft** (built): one long
   column at each section's true width, with stored borders and shading; page counts follow that long column.
-  **Layout**: the whole page, columns side by side, scaled to the window.
+  **Layout** (built, Ctrl+L): the whole page, columns side by side, scaled to the window.
+  Still to do there: footnotes at the foot of their page, and speed on a 386.
   A document opens in Draft; one key switches, and the choice is remembered.
+- Speed on a 386, until every key is as fast as Word 5.5 or faster, timed the same way: scrolling first, then
+  Enter in long documents, and a more compact way to hold text in memory. No new
+  feature may make typing or scrolling slower.
 - Pictures. Word 5.5 keeps only a link in the text (`.G.`, then the file
   name, width, height and kind). Shown in
   its place in both views: the real picture where the screen can, blocks where

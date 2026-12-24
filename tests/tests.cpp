@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,7 @@
 #include "core/layout.hpp"
 #include "core/printer.hpp"
 #include "core/settings.hpp"
+#include "core/splash.hpp"
 #include "ui/view.hpp"
 #include "core/textio.hpp"
 #include "core/worddoc.hpp"
@@ -39,6 +41,13 @@ struct Register {
 };
 int failures = 0;
 bool skipped = false;   // set by a test that can't run here
+
+// Tests that repeat something thousands of times do less of it on a real or emulated 386.
+#if defined(__DJGPP__)
+constexpr bool kSlowComputer = true;
+#else
+constexpr bool kSlowComputer = false;
+#endif
 
 #define TEST(name)                                     \
     static void name();                                \
@@ -842,21 +851,22 @@ TEST(damaged_word_files_fail_cleanly) {
     // Cut and corrupted copies of every sample must open or give an error,
     // never crash.
     size_t tried = 0;
+    const size_t cut_step = kSlowComputer ? 1999 : 61, damage_step = kSlowComputer ? 151 : 7;
     for (auto sample_name : kWordSamples) {
         std::string original = sample(sample_name);
-        for (size_t length = 128; length < original.size(); length += 61) {
+        for (size_t length = 128; length < original.size(); length += cut_step) {
             std::string damaged = original.substr(0, length);
             try { WordInfo info; parse_word(damaged, info); } catch (const std::runtime_error&) {}
             ++tried;
         }
-        for (size_t damaged_at = 0; damaged_at < original.size(); damaged_at += 7) {
+        for (size_t damaged_at = 0; damaged_at < original.size(); damaged_at += damage_step) {
             std::string damaged = original;
             damaged[damaged_at] = static_cast<char>(damaged[damaged_at] ^ 0xA5);
             try { WordInfo info; if (is_word_file(damaged)) parse_word(damaged, info); } catch (const std::runtime_error&) {}
             ++tried;
         }
     }
-    CHECK(tried > 1000);
+    CHECK(tried > (kSlowComputer ? 100 : 1000));
 }
 
 // --- Character formatting, selection and printer fonts ----------------------
@@ -1317,6 +1327,8 @@ TEST(formatting_toggle_includes_marks_and_preserves_fields) {
 }
 
 int main() {
+    // Keep the last completed test visible when a slow target stops or stalls.
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
     size_t skips = 0;
     for (const auto& test : registry()) {
         int before = failures;
@@ -1692,10 +1704,18 @@ TEST(optional_formatting_colors) {
     for (int scheme_index = 0; scheme_index < kColorSchemeCount; ++scheme_index) {
         const auto scheme = static_cast<ColorScheme>(scheme_index);
         auto palette = color_scheme(scheme);
-        CHECK(formatting_part(palette, ColorPart::Text, true, false) == ColorPart::Text);
-        CHECK(formatting_part(palette, ColorPart::Text, false, true) == ColorPart::Text);
+        const auto bold_default = palette.parts[static_cast<size_t>(ColorPart::Bold)].foreground;
+        CHECK(formatting_part(palette, ColorPart::Text, true, false) ==
+              (bold_default == Color::Inherit ? ColorPart::Text : ColorPart::Bold));
+        // DOS uses colour for underline because colour text mode lacks that attribute.
+        const auto underline_default = palette.parts[static_cast<size_t>(ColorPart::Underline)].foreground;
+        CHECK(formatting_part(palette, ColorPart::Text, false, true) ==
+              (underline_default == Color::Inherit ? ColorPart::Text : ColorPart::Underline));
         for (const auto optional : {ColorPart::Bold, ColorPart::Underline}) {
-            palette.parts[static_cast<size_t>(optional)].foreground = Color::BrightCyan;
+            // Always change the default, including DOS schemes already using bright cyan.
+            const auto original = palette.parts[static_cast<size_t>(optional)].foreground;
+            palette.parts[static_cast<size_t>(optional)].foreground =
+                original == Color::BrightCyan ? Color::BrightGreen : Color::BrightCyan;
             CHECK(matching_scheme(palette) == -1);
             CHECK(formatting_part(palette, ColorPart::Text, optional == ColorPart::Bold,
                                   optional == ColorPart::Underline) == optional);
@@ -1711,7 +1731,13 @@ TEST(optional_formatting_colors) {
     }
     const auto inherited = parse_settings("color_bold = same as document text\n"
                                           "color_underline = same as document text\n");
-    CHECK(inherited.palette == color_scheme(ColorScheme::Platen));
+    // Settings that equal the old default scheme move to the new one. On DOS that scheme
+    // colours underlined text, so these lines are a choice there and stay as they are.
+    const bool old_default = color_scheme(ColorScheme::Blue).parts[static_cast<size_t>(ColorPart::Underline)].foreground == Color::Inherit;
+    auto explicit_inheritance = color_scheme(old_default ? ColorScheme::Platen : ColorScheme::Blue);
+    explicit_inheritance.parts[static_cast<size_t>(ColorPart::Bold)].foreground = Color::Inherit;
+    explicit_inheritance.parts[static_cast<size_t>(ColorPart::Underline)].foreground = Color::Inherit;
+    CHECK(inherited.palette == explicit_inheritance);
     auto palette = inherited.palette;
     palette.parts[static_cast<size_t>(ColorPart::Text)].foreground = Color::BrightGreen;
     CHECK(effective_color(palette, ColorPart::Bold).foreground == Color::BrightGreen);
@@ -1842,6 +1868,12 @@ TEST(file_browser_names) {
     const auto existing = std::filesystem::absolute("existing");
     CHECK(accepted_file_path(existing, true, existing) == existing);
     CHECK(accepted_file_path(existing, true, {}) == existing.string() + ".DOC");
+    // DOS paths, wherever the tests run: "C:/" is a drive's top folder.
+    CHECK(full_path("C:/LETTERS/MAY.DOC", true) == "C:/LETTERS/MAY.DOC");
+    CHECK(containing_folder("C:/MAY.DOC", true) == "C:/");
+    CHECK(containing_folder("C:/LETTERS/MAY.DOC", true) == "C:/LETTERS");
+    CHECK(is_top_folder("C:/", true) && !is_top_folder("C:/LETTERS", true));
+    CHECK(is_top_folder("/", false) && !is_top_folder("/letters", false));
     CHECK(accepted_file_path("letter.txt", true, {}) == "letter.txt");
     const auto parent = parent_folder(std::filesystem::path("/letters/drafts/../archive"));
     CHECK(parent.first == std::filesystem::path("/letters"));
@@ -1953,6 +1985,48 @@ TEST(editing_search_replace) {
     editor.undo(); CHECK(editing_snapshot(editor.document()) == before);
     editor.redo(); CHECK(editor.document()[1] == U"catcat");
     editor.search.text.clear(); CHECK(editor.replace_all() == 0);
+}
+
+// The quick search must choose exactly what trying every place in turn would choose.
+TEST(editing_search_matches_plain_search) {
+    std::mt19937 random(20261224);
+    const std::u32string letters = U"aAbB éÉ";
+    const auto any = [&](size_t limit) { return static_cast<size_t>(random() % limit); };
+    for (int round = 0; round < 1500; ++round) {
+        Editor editor;
+        for (size_t left = any(40); left > 0; --left) {
+            const size_t choice = any(letters.size() + 1);
+            if (choice == letters.size()) editor.enter(); else editor.type(letters[choice]);
+        }
+        for (size_t left = any(45); left > 0; --left) editor.left();
+        editor.search.text.clear();
+        for (size_t left = 1 + any(3); left > 0; --left) editor.search.text += letters[any(letters.size())];
+        editor.search.match_case = any(2); editor.search.up = any(2);
+        const auto lower = [](char32_t letter) { return letter == U'É' ? U'é' : letter == U'A' || letter == U'B' ? letter + 32 : letter; };
+        std::vector<Position> places;
+        for (size_t paragraph = 0; paragraph < editor.document().size(); ++paragraph)
+            for (size_t offset = 0; offset + editor.search.text.size() <= editor.document()[paragraph].size(); ++offset) {
+                bool same = true;
+                for (size_t index = 0; index < editor.search.text.size(); ++index) {
+                    const char32_t found = editor.document()[paragraph][offset + index], wanted = editor.search.text[index];
+                    same = same && (editor.search.match_case ? found == wanted : lower(found) == lower(wanted));
+                }
+                if (same) places.push_back({paragraph, offset});
+            }
+        const Position start = editor.cursor();
+        bool wrapped = false;
+        const bool found = editor.find_next(wrapped);
+        CHECK(found == !places.empty());
+        if (places.empty()) { CHECK(editor.cursor() == start && !wrapped); continue; }
+        Position expected = editor.search.up ? places.back() : places.front();
+        bool expected_wrap = true;
+        for (const auto& place : places) {
+            if (editor.search.up && place < start) { expected = place; expected_wrap = false; }
+            if (!editor.search.up && !(place < start)) { expected = place; expected_wrap = false; break; }
+        }
+        CHECK(wrapped == expected_wrap);
+        CHECK(editor.cursor() == Position(expected.paragraph, expected.offset + editor.search.text.size()));
+    }
 }
 
 // A fixed generator makes a few hundred varied edits reproducible and cheap.
@@ -2397,7 +2471,7 @@ TEST(anchors_insert_split_and_character_deletion) {
 
 // Distinguish empty and backwards ranges from forward ranges erased to nothing.
 TEST(anchors_empty_backwards_and_collapsed_bookmarks) {
-    for (const auto endpoints : {std::pair<size_t, size_t>{1, 1}, {2, 1}, {1, 2}}) {
+    for (const auto& endpoints : {std::pair<size_t, size_t>{1, 1}, {2, 1}, {1, 2}}) {
         ParagraphData paragraph;
         paragraph.text = U"abcd";
         paragraph.anchors = {test_anchor(Anchor::BookmarkStart, endpoints.first, "mark"),
@@ -2781,7 +2855,8 @@ TEST(anchor_seeded_editing) {
     }
     while (editor.can_undo()) editor.undo();
     CHECK(editing_snapshot(editor.document()) == before);
-    CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(2));
+    // Far more than it should need: this only catches editing that has become hopelessly slow.
+    CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(kSlowComputer ? 60 : 2));
     std::filesystem::remove(path);
 }
 
@@ -3160,7 +3235,7 @@ TEST(paragraph_shading_is_visible_and_readable) {
         for (unsigned percent : {10u, 80u}) {
             const auto shaded = paragraph_shade_color(palette, percent);
             CHECK(!(shaded == entry(page.background)));
-            CHECK(color_contrast(entry(page.foreground), shaded) >= (percent == 10 ? 3.0 : 2.0));
+            CHECK(color_contrast(entry(page.foreground), shaded) >= (percent == 10 ? 300 : 200));
         }
     }
 }
@@ -3193,9 +3268,16 @@ TEST(platen_display_measurements) {
     CHECK(ui::scroll_thumb(100, 20, 0, 10).length == 2);
     CHECK(ui::scroll_thumb(100, 20, 80, 10).offset == 8);
     CHECK(ui::scroll_thumb(100, 20, 40, 10).offset == 4);
+#if defined(__DJGPP__)
+    // The DOS furniture table uses three ASCII cells for the ellipsis.
+    CHECK(ui::shortened_name("abcdefgh", 5) == "ab...");
+    CHECK(ui::shortened_name("abcdefgh", 5, true) == "...gh");
+    CHECK(ui::shortened_name("éééééé", 4) == "é...");
+#else
     CHECK(ui::shortened_name("abcdefgh", 5) == "abcd…");
     CHECK(ui::shortened_name("abcdefgh", 5, true) == "…efgh");
     CHECK(ui::shortened_name("éééééé", 4) == "ééé…");
+#endif
     CHECK(ui::file_size_label(0) == "0 B");
     CHECK(ui::file_size_label(1024) == "1 K");
     CHECK(ui::file_size_label(1025) == "2 K");
@@ -3246,14 +3328,14 @@ TEST(all_scheme_settings) {
 }
 // Named limits distinguish ordinary ink, shortcut letters and break rules.
 TEST(scheme_reduction_readability) {
-    constexpr double kTextContrast=4.5, kSurfaceContrast=3.6, kLetterContrast=2.8, kBreakContrast=3.0;
+    constexpr int kTextContrast=450, kSurfaceContrast=360, kLetterContrast=280, kBreakContrast=300; // hundredths
     for(int scheme=4;scheme<kColorSchemeCount;++scheme) {
         const auto palette=color_scheme(static_cast<ColorScheme>(scheme));
         const auto reduced=terminal_palette(palette);
         for(size_t part=0;part<kColorPartCount;++part) {
             const auto exact=effective_color(palette,static_cast<ColorPart>(part));
             const auto shown=effective_color(reduced,static_cast<ColorPart>(part));
-            const double limit=part==6||part==12?kLetterContrast:part>=13&&part<=15?kBreakContrast:kTextContrast;
+            const int limit=part==6||part==12?kLetterContrast:part>=13&&part<=15?kBreakContrast:kTextContrast;
             CHECK(color_contrast(exact.foreground,exact.background)>=(part>0&&part<13&&part!=6&&part!=12?kSurfaceContrast:limit));
             CHECK(color_contrast(shown.foreground,shown.background)>=limit);
         }
@@ -3345,4 +3427,441 @@ TEST(normal_view_section_geometry) {
     CHECK(layout.widest_columns() == 65);
     CHECK(layout.lines().size() == 1);
     CHECK(ruler_text(5) == U"[....]");
+}
+
+TEST(splash_sheet_schedule_preferences) {
+    const auto sheet = splash_sheet("test-version");
+    int duration = 0;
+    for (const auto& step : sheet.steps) {
+        CHECK(step.showing > 0 && step.showing <= kSplashHeight);
+        CHECK(step.typed >= 0 && step.typed <= kSplashWidth);
+        duration += step.milliseconds;
+    }
+    CHECK(duration >= 2700 && duration <= 3500);
+    CHECK(sheet.steps.back().showing == kSplashHeight);
+    CHECK(sheet.steps.back().typing == kSplashHeight);
+    for (const auto& row : sheet.rows) CHECK(row.size() == kSplashWidth);
+    // The clock alone decides what shows, so every computer takes the same time.
+    long whole = 0;
+    for (size_t step = 0; step < sheet.steps.size(); ++step) {
+        CHECK(splash_moment(sheet, whole).step == step);
+        whole += sheet.steps[step].milliseconds;
+        CHECK(splash_moment(sheet, whole - 1).step == step && splash_moment(sheet, whole - 1).remaining == 1);
+    }
+    CHECK(splash_moment(sheet, whole).step == sheet.steps.size());
+    CHECK(splash_moment(sheet, whole + 100000).step == sheet.steps.size());
+    CHECK(parse_settings("").view.splash_screen);
+    auto settings = parse_settings("splash_screen = off\n");
+    CHECK(!settings.view.splash_screen);
+    CHECK(!parse_settings(format_settings(settings)).view.splash_screen);
+    CHECK(show_splash(true, false, true, true));
+    CHECK(!show_splash(false, false, true, true));
+    CHECK(!show_splash(true, true, true, true));
+    CHECK(!show_splash(true, false, false, true));
+    CHECK(!show_splash(true, false, true, false));
+    for (int scheme = 0; scheme < kColorSchemeCount; ++scheme) {
+        const auto colors = splash_colors(color_scheme(static_cast<ColorScheme>(scheme)));
+        for (int count : {8, 16, 256}) {
+            for (int ink : {1, 2, 3, 11, 12}) {
+                const auto reduced = display_color(colors[ink], count);
+                CHECK(reduced.foreground != reduced.background);
+            }
+        }
+    }
+}
+
+TEST(splash_bounds_and_scheme_headings) {
+    for (const auto& dimensions : {std::pair{80, 25}, std::pair{145, 57}, std::pair{209, 51}}) {
+        const int left = (dimensions.first - kSplashWidth) / 2;
+        const int roller = std::max(kSplashHeight, (dimensions.second - kSplashHeight - 5) / 2 + kSplashHeight);
+        // Knobs clip at the edge, exactly as in the approved eighty-column drawing.
+        CHECK(left - 3 >= 0);
+        CHECK(left + kSplashWidth + 3 <= dimensions.first);
+        CHECK(roller - kSplashHeight >= 0);
+        CHECK(roller + 3 < dimensions.second);
+    }
+    const auto entries = ep::ui::scheme_list_entries();
+    CHECK(entries.front().second == -1);
+    CHECK(entries[1].second == 0);
+    int selectable = 0;
+    int headings = 0;
+    for (const auto& entry : entries) {
+        if (entry.second < 0) {
+            ++headings;
+            CHECK(entry.first != scheme_name(0));
+        } else {
+            CHECK(entry.first == scheme_name(entry.second));
+            ++selectable;
+        }
+    }
+    CHECK(headings == 4);
+    CHECK(selectable == kColorSchemeCount);
+}
+
+TEST(splash_custom_inks_stay_readable) {
+    for (const auto paper : {rgb_color(2, 3, 4), rgb_color(250, 251, 252)}) {
+        auto palette = color_scheme(ColorScheme::Platen);
+        palette.parts[static_cast<size_t>(ColorPart::Text)] = {paper, paper};
+        palette.parts[static_cast<size_t>(ColorPart::DialogHighlight)] = {paper, paper};
+        const auto surfaces = splash_colors(palette);
+        CHECK(color_contrast(surfaces[SplashPaper].foreground, surfaces[SplashPaper].background) >= 450);
+        CHECK(color_contrast(surfaces[SplashAccent].foreground, surfaces[SplashAccent].background) >= 270);
+        CHECK(color_contrast(surfaces[SplashSoft].foreground, surfaces[SplashSoft].background) >= 450);
+    }
+}
+
+// Wide fields retain one editable character and use a fixed clock in layout tests.
+TEST(draft_fields_use_cells_without_replacing_text) {
+    ParagraphData paragraph;
+    paragraph.text = U"a\2b\3c\1";
+    paragraph.char_formats.assign(paragraph.text.size(), FormatBytes(4, '\0'));
+    for (size_t offset : {size_t(1), size_t(3), size_t(5)}) paragraph.char_formats[offset][3] = 0x40;
+    Document document(std::vector<ParagraphData>{paragraph});
+    std::tm clock{};
+    clock.tm_year = 126;
+    clock.tm_mon = 11;
+    clock.tm_mday = 23;
+    clock.tm_hour = 15;
+    clock.tm_min = 5;
+    Layout layout;
+    layout.build(document, {}, clock);
+    CHECK(layout.field_text(2, 1) == U"December 23, 2026");
+    CHECK(layout.field_text(3, 1) == U"3:05 PM");
+    CHECK(layout.screen_column(0, 2) == 18);
+    CHECK(layout.position_at(0, 4).offset == 1);
+    CHECK(layout.position_at(0, 16).offset == 2);
+    CHECK(document[0] == paragraph.text);
+    CHECK(format_text(document).find(char(2)) != std::string::npos);
+}
+
+// Stored stops and default tabs map one character onto a gap of screen cells.
+TEST(draft_tabs_have_single_character_boundaries) {
+    Document document(std::vector<std::u32string>{U"a\tb"});
+    Layout layout;
+    layout.build(document, {});
+    CHECK(layout.screen_column(0, 2) == 5);
+    CHECK(layout.position_at(0, 2).offset == 1);
+    CHECK(layout.position_at(0, 4).offset == 2);
+    ParagraphData paragraph;
+    paragraph.text = U"a\tb";
+    paragraph.para_format.assign(26, '\0');
+    paragraph.para_format[22] = char(1440 & 255);
+    paragraph.para_format[23] = char(1440 >> 8);
+    document = Document(std::vector<ParagraphData>{paragraph});
+    layout.build(document, {});
+    CHECK(layout.screen_column(0, 2) == 10);
+    CHECK(ruler_text(65, paragraph.para_format)[10] == U'L');
+    Editor editor;
+    editor.type(U"a\tb");
+    editor.left();
+    editor.backspace();
+    CHECK(editor.document()[0] == U"ab");
+    editor.undo();
+    CHECK(editor.document()[0] == U"a\tb");
+}
+
+// Only a complete hidden link becomes an object; uncertain text remains editable.
+TEST(draft_picture_links_are_bounded_and_atomic) {
+    ParagraphData paragraph;
+    paragraph.text = U".G.ART.SCR;3.25\";2.333\";Capture\vcaption words";
+    paragraph.char_formats.assign(paragraph.text.size(), character_change({}, CharacterField::Hidden, 1));
+    Document document(std::vector<ParagraphData>{paragraph});
+    // Like Word's NEWS link, only the introducer needs the hidden attribute.
+    document.format_range({0, 3}, {0, paragraph.text.size()}, [](const FormatBytes& format) {
+        return character_change(format, CharacterField::Hidden, 0);
+    });
+    const auto picture = picture_place(document, 0);
+    CHECK(picture.has_value());
+    CHECK(picture->name == U"ART.SCR");
+    Layout layout;
+    layout.build(document, {});
+    CHECK(layout.lines()[0].picture_width == 33);
+    CHECK(layout.lines()[0].picture_height == 14);
+    CHECK(layout.lines()[14].start == picture->end);
+    CHECK(document[0] == paragraph.text);
+    for (const auto& bad : {U".G.a;1\";Capture", U".G.a;-1\";2\";Capture", U".G.a;999999999999999999\";2\";Capture", U".G.a;1\";2\";unknown"}) {
+        paragraph.text = bad;
+        paragraph.char_formats.assign(paragraph.text.size(), character_change({}, CharacterField::Hidden, 1));
+        CHECK(!picture_place(Document(std::vector<ParagraphData>{paragraph}), 0));
+    }
+}
+
+// Editing a box removes its stored link in one undoable operation.
+TEST(draft_picture_movement_deletion_and_undo) {
+    ParagraphData paragraph;
+    paragraph.text = U".G.TEST.SCR;1\";1\";Capture\vcaption";
+    paragraph.char_formats.assign(paragraph.text.size(), character_change({}, CharacterField::Hidden, 1));
+    const auto path = std::filesystem::temp_directory_path() / "ep-draft-picture.doc";
+    size_t lost = 0;
+    write_file(path.string(), format_word(Document(std::vector<ParagraphData>{paragraph}), {}, lost));
+    Editor editor;
+    editor.load(path.string());
+    const size_t end = picture_place(editor.document(), 0)->end;
+    editor.right();
+    CHECK(editor.cursor().offset == end);
+    editor.left();
+    CHECK(editor.cursor().offset == 0);
+    editor.down();
+    CHECK(editor.cursor().offset == end);
+    editor.up();
+    CHECK(editor.cursor().offset == 0);
+    editor.delete_char();
+    CHECK(editor.document()[0] == U"caption");
+    editor.undo();
+    CHECK(editor.document()[0] == paragraph.text);
+    editor.right();
+    editor.backspace();
+    CHECK(editor.document()[0] == U"caption");
+    editor.undo();
+    CHECK(editor.document()[0] == paragraph.text);
+    std::filesystem::remove(path);
+}
+
+// Alignment changes the tab gap, without shifting or dropping its following text.
+TEST(draft_tab_kinds_and_narrow_lines) {
+    for (unsigned kind = 0; kind < 4; ++kind) {
+        ParagraphData paragraph;
+        paragraph.text = U"a\t12.34";
+        paragraph.para_format.assign(26, '\0');
+        constexpr unsigned stop_twips = 1440;
+        paragraph.para_format[22] = char(stop_twips & 255);
+        paragraph.para_format[23] = char(stop_twips >> 8);
+        paragraph.para_format[24] = char(kind);
+        Layout layout;
+        Document document(std::vector<ParagraphData>{paragraph});
+        layout.build(document, {});
+        const size_t expected[] = {10, 8, 5, 8};
+        CHECK(layout.screen_column(0, 2) == expected[kind]);
+        PageSetup narrow;
+        narrow.columns = 3;
+        layout.build(document, narrow);
+        size_t count = 0;
+        for (const auto& line : layout.lines()) count += line.length;
+        CHECK(count == paragraph.text.size());
+    }
+}
+
+// Replacing an 8.3 target must preserve complete contents and clean up its sibling.
+TEST(save_replaces_short_name) {
+    const auto folder = std::filesystem::temp_directory_path() / "epsave";
+    std::filesystem::create_directories(folder);
+    const auto target = folder / "letter.doc";
+    write_file(target.string(), "original");
+    write_file(target.string(), "replacement");
+    CHECK(read_file(target.string()) == "replacement");
+    size_t entries = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(folder)) {
+        CHECK(entry.path().filename() == target.filename());
+        ++entries;
+    }
+    CHECK(entries == 1);
+    std::filesystem::remove(target);
+    std::filesystem::remove(folder);
+}
+
+// The quick rebuild after an edit must never differ from laying the document out anew.
+static bool same_layout(const Layout& reused, const Layout& fresh) {
+    if (reused.lines().size() != fresh.lines().size() || reused.pages() != fresh.pages() ||
+        reused.widest_columns() != fresh.widest_columns() || reused.body_lines() != fresh.body_lines() ||
+        reused.rows() != fresh.rows()) return false;
+    for (size_t index = 0; index < fresh.lines().size(); ++index) {
+        const Line &one = reused.lines()[index], &other = fresh.lines()[index];
+        if (one.paragraph != other.paragraph || one.start != other.start || one.length != other.length ||
+            one.last != other.last || one.page_number != other.page_number || one.page_line != other.page_line ||
+            one.footnotes != other.footnotes || one.blank != other.blank || one.origin != other.origin ||
+            one.columns != other.columns || one.outside != other.outside || one.border_rule != other.border_rule ||
+            one.picture_row != other.picture_row || one.picture_height != other.picture_height ||
+            one.picture_width != other.picture_width || one.automatic_page != other.automatic_page ||
+            one.page_used != other.page_used || one.page_rules != other.page_rules) return false;
+        if (reused.columns_for(one.paragraph) != fresh.columns_for(one.paragraph)) return false;
+    }
+    return true;
+}
+// The list with a movable gap must behave like an ordinary list, wherever its gap is.
+TEST(gap_list_matches_an_ordinary_list) {
+    std::mt19937 random(20261224);
+    const auto pick = [&](size_t choices) { return static_cast<size_t>(random() % choices); };
+    for (int round = 0; round < (kSlowComputer ? 3 : 40); ++round) {
+        std::vector<std::u32string> expected(pick(60), U"start");
+        ep::GapList<std::u32string> list(expected);
+        for (int step = 0; step < 200; ++step) {
+            const std::u32string item(pick(12), static_cast<char32_t>(U'a' + pick(26)));
+            const size_t place = pick(expected.size() + 1);
+            const auto spot = expected.begin() + static_cast<std::ptrdiff_t>(place);
+            const size_t removed = std::min(pick(5), expected.size() - place);
+            switch (pick(5)) {
+                case 0: list.insert(place, item); expected.insert(spot, item); break;
+                case 1: list.erase(place, removed); expected.erase(spot, spot + static_cast<std::ptrdiff_t>(removed)); break;
+                case 2: {
+                    // Now and then more items than the spare room holds.
+                    const std::vector<std::u32string> added(pick(8) ? pick(6) : 90, item);
+                    list.replace(place, removed, added);
+                    const auto after = expected.erase(spot, spot + static_cast<std::ptrdiff_t>(removed));
+                    expected.insert(after, added.begin(), added.end());
+                    break;
+                }
+                case 3: list.push_back(item); expected.push_back(item); break;
+                default: {
+                    // Getting ready in small steps ends, and changes no item.
+                    size_t steps = 0;
+                    while (!list.prepare(place, 1 + pick(9))) ++steps;
+                    CHECK(steps <= expected.size());
+                    break;
+                }
+            }
+            CHECK(list.size() == expected.size());
+            size_t index = 0;
+            for (const auto& held : list) { CHECK(held == expected[index]); ++index; }
+            CHECK(index == expected.size());
+            CHECK(list == ep::GapList<std::u32string>(expected));
+        }
+    }
+}
+
+TEST(quick_layout_matches_full_layout) {
+    // A fixed generator, so a failure can be repeated: Numerical Recipes' 32-bit constants.
+    uint32_t state = 12345;
+    const auto pick = [&](size_t limit) {
+        state = state * 1664525u + 1013904223u;
+        return static_cast<size_t>(state >> 8) % limit;
+    };
+    // Paragraph properties: plain, boxed, boxed with space around, centred, and with tab stops.
+    const auto properties = [](std::initializer_list<std::pair<size_t, int>> bytes) {
+        FormatBytes format(30, '\0');
+        for (const auto& [index, value] : bytes) format[index] = static_cast<char>(value);
+        return format;
+    };
+    const std::vector<FormatBytes> kinds = {{}, properties({{16, 0x10}}), properties({{16, 0x10}, {12, 240}, {14, 240}}),
+        properties({{1, 1}, {7, 2}}), properties({{22, 0x40}, {23, 6}, {24, 2}})};
+    std::vector<Document> documents;
+    std::vector<ParagraphData> made;
+    for (size_t index = 0; index < 90; ++index) {
+        ParagraphData paragraph;
+        for (size_t word = pick(40); word > 0; --word) paragraph.text += word % 7 == 3 ? U"tab\tstop " : U"some words ";
+        paragraph.para_format = kinds[pick(kinds.size())];
+        made.push_back(paragraph);
+    }
+    documents.emplace_back(made);
+    Anchor note;
+    note.kind = Anchor::NoteText;
+    made[80].anchors.push_back(note);
+    documents.emplace_back(made);
+    SectionProperties narrow;
+    narrow.column_width = 2160;
+    narrow.text_height = 4800;
+    for (const auto* name : {"NEWS.DOC", "REPORT.DOC", "OCTOBER.DOC", "LETTER.DOC"}) {
+        const auto path = std::filesystem::path(samples_dir()) / name;
+        if (!std::filesystem::exists(path)) continue;
+        WordInfo info;
+        documents.push_back(parse_word(read_file(path.string()), info));
+    }
+    for (auto& document : documents) {
+        Layout reused;
+        Layout unhurried; // Asked only now and then, so work piles up over several edits.
+        for (int edit = 0; edit < (kSlowComputer ? 12 : 400); ++edit) {
+            const size_t paragraph = pick(document.size());
+            const Position place{paragraph, pick(document[paragraph].size() + 1)};
+            switch (pick(12)) {
+                case 0: case 1: case 2: document.insert(place, U"a"); break;
+                case 3: document.insert(place, U"longer words to wrap "); break;
+                case 4: document.split(place); break;
+                case 5: case 6: document.erase_before(place); break;
+                case 7: document.erase_at(place); break;
+                case 8: document.erase_range(place, document.clamp({paragraph + pick(3), pick(50)})); break;
+                case 9: document.insert(place, std::u32string(1, pick(3) ? U'\f' : document.import_section(narrow))); break;
+                case 10: {
+                    auto data = document.paragraph_data(paragraph);
+                    data.para_format = kinds[pick(kinds.size())];
+                    document.splice(paragraph, 1, {data});
+                    break;
+                }
+                default: {
+                    const auto stored = document.stored_paragraph(paragraph);
+                    document.restore(pick(document.size()), 0, {stored});
+                    break;
+                }
+            }
+            reused.build(document, {});
+            Layout fresh;
+            fresh.build(document, {});
+            const bool same = same_layout(reused, fresh);
+            CHECK(same);
+            if (pick(3) == 0) document.prepare(pick(document.size()), pick(30));
+            unhurried.build(document, {});
+            if (pick(3) == 0) unhurried.prepare(pick(unhurried.line_count()), pick(50));
+            CHECK(unhurried.line_count() == fresh.line_count());
+            switch (pick(6)) {
+                case 0: unhurried.settle_some(pick(40)); break;
+                case 1: {
+                    const size_t line = pick(fresh.line_count());
+                    CHECK(unhurried.row_of(line) == fresh.row_of(line));
+                    CHECK(unhurried.page_of(line) == fresh.page_of(line));
+                    CHECK(unhurried.line_on_page(line) == fresh.line_on_page(line));
+                    break;
+                }
+                case 2: {
+                    const size_t row = pick(fresh.rows() + 5);
+                    CHECK(unhurried.has_row(row) == fresh.has_row(row));
+                    CHECK(unhurried.line_at_row(row) == fresh.line_at_row(row));
+                    break;
+                }
+                case 3: {
+                    const Position where = document.clamp({pick(document.size()), pick(80)});
+                    CHECK(unhurried.line_of(where) == fresh.line_of(where));
+                    CHECK(unhurried.column_of(where) == fresh.column_of(where));
+                    break;
+                }
+                default: break; // Leave it all for later.
+            }
+            if (pick(12) == 0) CHECK(same_layout(unhurried, fresh));
+            for (size_t line = 0; line < fresh.lines().size(); line += 1 + pick(9)) {
+                CHECK(fresh.line_at_row(fresh.row_of(line)) == line);
+                if (fresh.lines()[line].automatic_page) CHECK(fresh.line_at_row(fresh.row_of(line) - 1) == line);
+            }
+            if (!same) return; // One difference is enough to show.
+        }
+    }
+}
+
+// A sample of a colour is left out where the screen has nothing like it.
+TEST(screen_color_samples_are_honest) {
+    ScreenColors greys;
+    for (size_t number = 0; number < greys.size(); ++number) {
+        const int level = static_cast<int>(number) * 17; // Sixteen even steps from 0 to 255.
+        greys[number] = rgb_color(level, level, level);
+    }
+    CHECK(screen_can_show(greys, Color::White) && !screen_can_show(greys, Color::BrightRed));
+    CHECK(screen_can_show(standard_screen_colors(), Color::BrightRed));
+}
+
+// A VGA text screen shows sixteen colours, so each scheme chooses its own.
+TEST(sixteen_screen_colors_serve_every_scheme) {
+    for (int scheme = 0; scheme < kColorSchemeCount; ++scheme) {
+        const auto palette = color_scheme(static_cast<ColorScheme>(scheme));
+        const auto screen = choose_screen_colors(palette);
+        const auto number_of = [&](ColorPart part) { return screen_color_numbers(screen, effective_color(palette, part)); };
+        // The page and its text are what is looked at all day: they are never merged away.
+        const auto page = number_of(ColorPart::Text);
+        CHECK(screen[static_cast<size_t>(page.second)] == used_colors(palette)[0].colors.background);
+        // Boxes stand out from the page, and the chosen line stands out in its box.
+        CHECK(number_of(ColorPart::Dialog).second != page.second);
+        CHECK(number_of(ColorPart::DialogHighlight).second != number_of(ColorPart::Dialog).second);
+        CHECK(number_of(ColorPart::MenuHighlight).second != number_of(ColorPart::Menu).second);
+        const auto fixed = terminal_palette(palette);
+        CHECK(effective_color(fixed, ColorPart::MenuHighlight).background != effective_color(fixed, ColorPart::Menu).background);
+        for (const auto& used : used_colors(palette)) {
+            const auto [ink, surface] = screen_color_numbers(screen, used.colors);
+            const int before = color_contrast(used.colors.foreground, used.colors.background);
+            const int after = color_contrast(screen[static_cast<size_t>(ink)], screen[static_cast<size_t>(surface)]);
+            // Text stays as readable as it was, up to the usual 4.5 to 1.
+            CHECK(after >= std::min(before, 450));
+        }
+        CHECK(screen_can_show(screen, used_colors(palette)[0].colors.background));
+        // Nothing may disappear on the PC's standard colours either.
+        for (const auto& used : used_colors(palette)) {
+            const auto [ink, surface] = screen_color_numbers(standard_screen_colors(), used.colors);
+            const int after = color_contrast(standard_screen_colors()[static_cast<size_t>(ink)], standard_screen_colors()[static_cast<size_t>(surface)]);
+            CHECK(after >= std::min(color_contrast(used.colors.foreground, used.colors.background), 280));
+        }
+    }
 }

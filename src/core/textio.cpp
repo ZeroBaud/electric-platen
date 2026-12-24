@@ -61,7 +61,20 @@ std::string read_file(const std::string& path) {
 
 void write_file(const std::string& path, std::string_view bytes) {
     // Write beside the target and rename, so a failed save never leaves half a file.
+#if defined(__DJGPP__)
+    // DOS without long names needs an unused 8.3 sibling, never an appended suffix.
+    std::string temporary_path;
+    for (unsigned candidate = 0; candidate < 1000000; ++candidate) {
+        char name[13];
+        std::snprintf(name, sizeof(name), "EP%06u.TMP", candidate);
+        temporary_path = (std::filesystem::path(path).parent_path() / name).string();
+        if (!std::filesystem::exists(temporary_path)) break;
+        temporary_path.clear();
+    }
+    if (temporary_path.empty()) throw std::runtime_error("No temporary name for " + path);
+#else
     const std::string temporary_path = path + ".ep-saving";
+#endif
     {
         std::ofstream output(temporary_path, std::ios::binary | std::ios::trunc);
         if (!output) throw std::runtime_error("Can't write " + path);

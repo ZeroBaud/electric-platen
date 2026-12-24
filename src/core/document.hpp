@@ -12,6 +12,8 @@
 #include <string>
 #include <vector>
 
+#include "core/gap_list.hpp"
+
 namespace ep {
 
 struct Position {
@@ -117,14 +119,34 @@ struct ParagraphData {
     bool operator==(const ParagraphData&) const = default;
 };
 
+// A paragraph as undo keeps it: formatting as numbers into its own document's
+// tables, which only ever grow. Copying and comparing it is far cheaper than
+// ParagraphData, but it means nothing to another document.
+struct StoredParagraph {
+    std::u32string text;
+    std::vector<uint32_t> char_format_ids; // One per character.
+    uint32_t mark_format_id = 0; // Formatting of the paragraph mark.
+    uint32_t para_format_id = 0; // Formatting of the paragraph itself.
+    std::vector<Anchor> anchors; // Places in the paragraph.
+    bool operator==(const StoredParagraph&) const = default;
+};
+
 class Document {
 public:
     Document();
     explicit Document(std::vector<std::u32string> paragraphs);
     explicit Document(std::vector<ParagraphData> paragraphs);
 
-    const std::vector<std::u32string>& paragraphs() const { return paragraphs_; }
+    const GapList<std::u32string>& paragraphs() const { return paragraphs_; }
     size_t size() const { return paragraphs_.size(); }
+    // Get ready, a little at a time, for an edit in this paragraph. Changes nothing
+    // that can be seen; true once there is no more to do.
+    bool prepare(size_t paragraph, size_t most_moves) {
+        const bool text = paragraphs_.prepare(paragraph, most_moves);
+        const bool formats = char_format_ids_.prepare(paragraph, most_moves);
+        const bool anchors = anchors_.prepare(paragraph, most_moves);
+        return text && formats && anchors;
+    }
     const std::u32string& operator[](size_t index) const { return paragraphs_[index]; }
 
     // Bookmark ends, note and sequence marks in one paragraph, without copying its text.
@@ -133,6 +155,19 @@ public:
     ParagraphData paragraph_data(size_t paragraph) const;
     // Replace complete paragraphs for history and formatted clipboard insertion.
     void splice(size_t first, size_t count, const std::vector<ParagraphData>& replacement);
+    // The same pair for undo, within this document only.
+    StoredParagraph stored_paragraph(size_t paragraph) const;
+    void restore(size_t first, size_t count, const std::vector<StoredParagraph>& replacement);
+
+    // A number that changes whenever the paragraph does, and is never used twice,
+    // even by another document. Layout and the screen compare it to find what to redo.
+    uint32_t stamp(size_t paragraph) const { return stamps_[paragraph]; }
+    // How many section breaks the paragraph holds, kept up to date by every edit.
+    size_t section_breaks(size_t paragraph) const { return section_counts_[paragraph]; }
+    // Equal numbers mean the same formatting; cheaper to compare than the bytes.
+    uint32_t char_format_id(size_t paragraph, size_t offset) const { return char_format_ids_[paragraph][offset]; }
+    const std::vector<uint32_t>& char_format_ids(size_t paragraph) const { return char_format_ids_[paragraph]; }
+    uint32_t para_format_id(size_t paragraph) const { return para_format_ids_[paragraph]; }
 
     // Formatting
     const FormatBytes& char_format(size_t paragraph, size_t offset) const {
@@ -144,7 +179,7 @@ public:
     // Sections. A section's formatting belongs to the break that ends it, as in
     // Word: these are the file's "SEP" (section properties).
     // Keep the imported properties indexed by the internal section markers.
-    void set_section_formats(std::vector<SectionProperties> formats) { section_formats_ = std::move(formats); }
+    void set_section_formats(std::vector<SectionProperties> formats);
     // Intern copied section properties and return a valid marker in this document.
     char32_t import_section(const SectionProperties& properties);
     // Find the properties for a marker; unknown markers use defaults.
@@ -184,20 +219,26 @@ private:
     // Many characters share the same formatting, so each different one is kept
     // once in char_formats_ or para_formats_, and characters and paragraphs
     // hold its index there (its "id").
-    std::vector<std::vector<Anchor>> anchors_; // One collection of places per paragraph.
+    GapList<std::vector<Anchor>> anchors_; // One collection of places per paragraph.
     // Remove character-owned places and move the remaining places after deletion.
     void erase_anchors(Position position);
     // Remove formerly forward bookmarks that deletion has collapsed.
     void remove_collapsed(const std::vector<std::string>& names);
     // Names of bookmarks whose start currently precedes their end.
     std::vector<std::string> forward_bookmarks() const;
-    std::vector<std::u32string> paragraphs_;
-    std::vector<std::vector<uint32_t>> char_format_ids_;   // [paragraph][character], into char_formats_
+    GapList<std::u32string> paragraphs_;
+    GapList<std::vector<uint32_t>> char_format_ids_;   // [paragraph][character], into char_formats_
     std::vector<uint32_t> mark_format_ids_;                // [paragraph], into char_formats_
     std::vector<uint32_t> para_format_ids_;                // [paragraph], into para_formats_
     std::vector<FormatBytes> char_formats_{FormatBytes()};   // index 0 is the default
     std::vector<FormatBytes> para_formats_{FormatBytes()};   // index 0 is the default
     std::vector<SectionProperties> section_formats_;               // see kFirstSectionBreak
+    std::vector<uint32_t> stamps_;                                 // [paragraph], see stamp()
+    std::vector<uint32_t> section_counts_;                         // [paragraph], see section_breaks()
+    void touch(size_t paragraph);   // gives a changed paragraph a new stamp
+    void renew_records();           // stamps and counts for a whole new document
+    // Keep stamps and counts in step with paragraphs replaced from `first` on.
+    void replace_records(size_t first, size_t removed, size_t added);
 };
 
 }  // namespace ep

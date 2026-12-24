@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <sstream>
 #include <cstdio>
 
@@ -16,7 +15,9 @@ struct SettingName {
 };
 
 // Keep file names in one list so reading and writing always agree.
-constexpr std::array<SettingName, 12> kSettingNames = {{
+constexpr std::array<SettingName, 14> kSettingNames = {{
+    {"splash_screen", &ViewSettings::splash_screen},
+    {"layout", &ViewSettings::layout},
     {"ruler", &ViewSettings::ruler}, {"ribbon", &ViewSettings::ribbon},
     {"status_bar", &ViewSettings::status_bar},
     {"tabs", &ViewSettings::tabs}, {"paragraph_marks", &ViewSettings::paragraph_marks},
@@ -92,65 +93,141 @@ std::string_view scheme_group(int scheme) { return schemes[scheme].group; }
 Color rgb_color(int red, int green, int blue) { return static_cast<Color>(0x1000000 + (red << 16) + (green << 8) + blue); }
 // Unpack a channel without depending on terminal libraries.
 static int channel(Color color, int shift) { return (static_cast<int>(color) >> shift) & 255; }
-// Mix in sRGB, matching the approved preview's shade construction.
-static Color blend(Color first, Color second, double share) {
-    return rgb_color(static_cast<int>(std::nearbyint(channel(first,16)*(1-share)+channel(second,16)*share)),
-        static_cast<int>(std::nearbyint(channel(first,8)*(1-share)+channel(second,8)*share)),
-        static_cast<int>(std::nearbyint(channel(first,0)*(1-share)+channel(second,0)*share)));
+// Mix two channels as whole numbers: `parts` of `whole` come from the second.
+// Rounds to nearest, choosing the even value at ties, as the approved preview did.
+static int mixed_channel(int first, int second, int parts, int whole) {
+    const int sum = first * (whole - parts) + second * parts;
+    const int lower = sum / whole, twice_rest = 2 * (sum % whole);
+    return lower + (twice_rest > whole || (twice_rest == whole && lower % 2 != 0));
 }
-// Relative luminance supplies the preview's readability measure.
-static double light(Color color) {
-    const auto linear = [](int value) { const double scaled=value/255.0; return scaled<=0.04045 ? scaled/12.92 : std::pow((scaled+.055)/1.055,2.4); };
-    return .2126*linear(channel(color,16))+.7152*linear(channel(color,8))+.0722*linear(channel(color,0));
+// Mix in sRGB, matching the approved preview's shade construction. Shares are
+// hundredths unless another whole is given: a 386 often has no maths chip, so
+// nothing in the program uses decimals.
+static Color blend(Color first, Color second, int parts, int whole = 100) {
+    return rgb_color(mixed_channel(channel(first, 16), channel(second, 16), parts, whole),
+        mixed_channel(channel(first, 8), channel(second, 8), parts, whole),
+        mixed_channel(channel(first, 0), channel(second, 0), parts, whole));
 }
-// Contrast is independent of which colour is lighter.
-static double contrast(Color first, Color second) { return (std::max(light(first),light(second))+.05)/(std::min(light(first),light(second))+.05); }
+// Linear light of each sRGB channel value in millionths, from the WCAG 2
+// relative-luminance formula: v/12.92, or ((v+0.055)/1.055)^2.4 above 0.04045.
+constexpr int linear_light[256] = {
+    0,304,607,911,1214,1518,1821,2125,2428,2732,3035,3347,3677,4025,4391,4777,
+    5182,5605,6049,6512,6995,7499,8023,8568,9134,9721,10330,10960,11612,12286,12983,13702,
+    14444,15209,15996,16807,17642,18500,19382,20289,21219,22174,23153,24158,25187,26241,27321,28426,
+    29557,30713,31896,33105,34340,35601,36889,38204,39546,40915,42311,43735,45186,46665,48172,49707,
+    51269,52861,54480,56128,57805,59511,61246,63010,64803,66626,68478,70360,72272,74214,76185,78187,
+    80220,82283,84376,86500,88656,90842,93059,95307,97587,99899,102242,104616,107023,109462,111932,114435,
+    116971,119538,122139,124772,127438,130136,132868,135633,138432,141263,144128,147027,149960,152926,155926,158961,
+    162029,165132,168269,171441,174647,177888,181164,184475,187821,191202,194618,198069,201556,205079,208637,212231,
+    215861,219526,223228,226966,230740,234551,238398,242281,246201,250158,254152,258183,262251,266356,270498,274677,
+    278894,283149,287441,291771,296138,300544,304987,309469,313989,318547,323143,327778,332452,337164,341914,346704,
+    351533,356400,361307,366253,371238,376262,381326,386429,391572,396755,401978,407240,412543,417885,423268,428690,
+    434154,439657,445201,450786,456411,462077,467784,473531,479320,485150,491021,496933,502886,508881,514918,520996,
+    527115,533276,539479,545724,552011,558340,564712,571125,577580,584078,590619,597202,603827,610496,617207,623960,
+    630757,637597,644480,651406,658375,665387,672443,679542,686685,693872,701102,708376,715694,723055,730461,737910,
+    745404,752942,760525,768151,775822,783538,791298,799103,806952,814847,822786,830770,838799,846873,854993,863157,
+    871367,879622,887923,896269,904661,913099,921582,930111,938686,947307,955973,964686,973445,982251,991102,1000000,
+};
+constexpr int light_scale = 1000000;
+constexpr int light_offset = light_scale / 20; // The formula's 0.05 for stray room light.
+// Relative luminance in millionths supplies the preview's readability measure.
+static int light(Color color) {
+    // The formula's weights, .2126, .7152 and .0722.
+    const int red = linear_light[channel(color, 16)], green = linear_light[channel(color, 8)], blue = linear_light[channel(color, 0)];
+    return static_cast<int>((static_cast<long long>(red) * 2126 + static_cast<long long>(green) * 7152 + static_cast<long long>(blue) * 722) / 10000);
+}
+// Contrast in hundredths, rounded down: 450 or more means at least 4.5 to 1.
+// It is independent of which colour is lighter.
+static int contrast(Color first, Color second) {
+    const int one = light(first) + light_offset, other = light(second) + light_offset;
+    return std::max(one, other) * 100 / std::min(one, other);
+}
 // Move an ink toward the more readable endpoint in the preview's twenty steps.
-static Color readable(Color ink, Color back, double least=4.5) {
-    const auto white=rgb_color(255,255,255), black=rgb_color(0,0,0);
-    const auto goal=contrast(white,back)>contrast(black,back)?white:black;
-    for(int step=0;step<=20;++step) { const auto tried=blend(ink,goal,step/20.0); if(contrast(tried,back)>=least) return tried; }
+static Color readable(Color ink, Color back, int least = 450) {
+    constexpr int steps = 20;
+    const auto white = rgb_color(255, 255, 255), black = rgb_color(0, 0, 0);
+    // White and black read equally well where (light + .05) squared is 1.05 * .05, at .179129.
+    constexpr int equal_light = 179129;
+    const auto goal = light(back) < equal_light ? white : black;
+    for (int step = 0; step <= steps; ++step) {
+        const auto tried = blend(ink, goal, step, steps);
+        if (contrast(tried, back) >= least) return tried;
+    }
     return goal;
 }
 // Surface lettering follows the preview, including white lettering on strong blues.
 static Color surface_ink(Color text, Color back) {
     const auto white=rgb_color(255,255,255);
-    if(light(back)>.1 && light(back)<.5 && contrast(white,back)>=3.6) return white;
-    return readable(contrast(text,back)>=4.5?text:back,back,9);
+    if(light(back)>light_scale/10 && light(back)<light_scale/2 && contrast(white,back)>=360) return white;
+    return readable(contrast(text,back)>=450?text:back,back,900);
 }
 // Name the part being read or changed instead of its number.
 static PartColor& part_of(Palette& palette, ColorPart part) { return palette.parts[static_cast<size_t>(part)]; }
+static Color exact_color(Color color);
+// Squared distance between two exact colours.
+static long color_distance(Color first, Color second) {
+    long distance=0;
+    for(int shift:{16,8,0}) { const long delta=channel(first,shift)-channel(second,shift); distance+=delta*delta; }
+    return distance;
+}
+// A DOS colour screen cannot underline, and shows bold only as a brighter standard
+// colour, so there both need an ink of their own. Elsewhere this changes nothing.
+static void color_dos_emphasis([[maybe_unused]] Palette& palette, [[maybe_unused]] std::initializer_list<Color> accents) {
+#if defined(__MSDOS__) || defined(__DJGPP__)
+    constexpr long clearly_different=9000; // Squared distance at which two inks look different.
+    const auto text=effective_color(palette,ColorPart::Text);
+    const auto page=exact_color(text.background), ink=exact_color(text.foreground);
+    std::vector<Color> taken={ink,exact_color(effective_color(palette,ColorPart::Italic).foreground)};
+    // Pure white or black comes first, as bold looked in the programs of the time.
+    std::vector<Color> candidates={light(page)<light_scale/5?rgb_color(255,255,255):rgb_color(0,0,0)};
+    candidates.insert(candidates.end(),accents);
+    for(const auto part:{ColorPart::Bold,ColorPart::Underline}) {
+        Color best=ink; long best_distance=-1;
+        for(const auto candidate:candidates) {
+            const auto tried=readable(candidate,page);
+            long nearest=clearly_different;
+            for(const auto other:taken) nearest=std::min(nearest,color_distance(tried,other));
+            if(nearest>best_distance) { best=tried; best_distance=nearest; }
+        }
+        part_of(palette,part).foreground=best;
+        taken.push_back(best);
+    }
+#endif
+}
 // Derive all editable parts together so new schemes need only one data row.
 static Palette derived_scheme(int scheme) {
     const auto& base=schemes[scheme].base;
     const auto get=[&](size_t part) { return static_cast<Color>(0x1000000+base[part]); };
-    const auto page=get(Page), text=readable(get(PageText),page,std::string_view(schemes[scheme].name).find("Solarized")==0?4.5:7), accent=get(Accent);
+    const auto page=get(Page), text=readable(get(PageText),page,std::string_view(schemes[scheme].name).find("Solarized")==0?450:700), accent=get(Accent);
     Palette palette{}; palette.scheme=scheme;
     const auto surface=[&](ColorPart part, Color back) { palette.parts[static_cast<size_t>(part)]={surface_ink(text,back),back}; };
     surface(ColorPart::Text,page); part_of(palette,ColorPart::Text).foreground=text;
     surface(ColorPart::Frame,get(TitleBack)); surface(ColorPart::Ribbon,get(RibbonBack));
-    surface(ColorPart::Ruler,blend(page,text,.14));
-    part_of(palette,ColorPart::Ruler).foreground=readable(blend(text,page,.25),part_of(palette,ColorPart::Ruler).background); surface(ColorPart::Menu,get(Bar));
-    surface(ColorPart::MenuHighlight,accent); surface(ColorPart::MenuLetter,get(Bar));
-    part_of(palette,ColorPart::MenuLetter).foreground=readable(get(Letter),get(Bar),3.2);
+    surface(ColorPart::Ruler,blend(page,text,14));
+    part_of(palette,ColorPart::Ruler).foreground=readable(blend(text,page,25),part_of(palette,ColorPart::Ruler).background); surface(ColorPart::Menu,get(Bar));
+    // A menu as blue as its highlight would hide which line is chosen.
+    constexpr int darker=45; // hundredths of black
+    surface(ColorPart::MenuHighlight,get(Bar)==accent?blend(accent,rgb_color(0,0,0),darker):accent); surface(ColorPart::MenuLetter,get(Bar));
+    part_of(palette,ColorPart::MenuLetter).foreground=readable(get(Letter),get(Bar),320);
     surface(ColorPart::Status,get(Bar)); surface(ColorPart::Message,get(TitleBack));
     surface(ColorPart::Dialog,get(Panel)); surface(ColorPart::Field,get(FieldBack));
     surface(ColorPart::DialogHighlight,accent); surface(ColorPart::HighlightedLetter,accent);
-    part_of(palette,ColorPart::HighlightedLetter).foreground=readable(get(Letter),accent,2.8);
+    part_of(palette,ColorPart::HighlightedLetter).foreground=readable(get(Letter),accent,280);
     // Each formatting kind takes a different mix of this scheme's own inks.
     for(size_t part=first_formatting;part<kColorPartCount;++part) {
-        const auto ink=part==static_cast<size_t>(ColorPart::Italic)?get(ItalicBase):blend(get(Rule),get(Letter),(part-first_formatting)/11.0);
-        auto chosen=readable(ink,page,part<=static_cast<size_t>(ColorPart::SectionBreak)?3:4.5);
+        const auto ink=part==static_cast<size_t>(ColorPart::Italic)?get(ItalicBase):blend(get(Rule),get(Letter),static_cast<int>(part-first_formatting),11);
+        auto chosen=readable(ink,page,part<=static_cast<size_t>(ColorPart::SectionBreak)?300:450);
         // Closely related source inks still need distinct formatting cues.
         for(int step=1;step<=20;++step) {
             bool duplicate=false;
             for(size_t earlier=first_formatting;earlier<part;++earlier) duplicate=duplicate||palette.parts[earlier].foreground==chosen;
             if(!duplicate) break;
-            chosen=readable(blend(ink,text,step/20.0),page,part<=static_cast<size_t>(ColorPart::SectionBreak)?3:4.5);
+            chosen=readable(blend(ink,text,step,20),page,part<=static_cast<size_t>(ColorPart::SectionBreak)?300:450);
         }
         palette.parts[part]={chosen,page};
     }
     part_of(palette,ColorPart::Bold).foreground=Color::Inherit; part_of(palette,ColorPart::Underline).foreground=Color::Inherit;
+    color_dos_emphasis(palette,{get(Icon),get(Letter),accent});
     return palette;
 }
 
@@ -167,7 +244,39 @@ Color terminal_rgb(int entry) {
 // Convert explicit DOS choices before mixing them with exact scheme colours.
 static Color exact_color(Color color) { return static_cast<int>(color)>=0x1000000?color:terminal_rgb(shade_index(color,256)); }
 // Expose the same luminance calculation used by readability rules.
-double color_contrast(Color first, Color second) { return contrast(first,second); }
+int color_contrast(Color first, Color second) { return contrast(first,second); }
+// Derive paper, inks and mechanical shading without terminal dependencies.
+std::array<PartColor, 13> splash_colors(const Palette& palette) {
+    const auto baseline = color_scheme(static_cast<ColorScheme>(palette.scheme));
+    // Unchanged parts retain the drawing's base colours; edits use the saved choices.
+    const auto base = [&](ColorPart part, SchemeBase slot, bool foreground = false) {
+        const auto chosen = effective_color(palette, part);
+        const auto original = effective_color(baseline, part);
+        const auto value = foreground ? chosen.foreground : chosen.background;
+        if (value != (foreground ? original.foreground : original.background)) return exact_color(value);
+        return static_cast<Color>(0x1000000 + schemes[palette.scheme].base[slot]);
+    };
+    const auto page = base(ColorPart::Text, Page);
+    const auto text = base(ColorPart::Text, PageText, true);
+    const auto white = rgb_color(255, 255, 255);
+    const auto black = rgb_color(0, 0, 0);
+    auto paper = light(text) > light(page) ? text : page;
+    const auto ink = light(text) > light(page) ? page : text;
+    if (light(paper) < light_scale * 3 / 10) paper = blend(paper, white, 40);
+    const auto desk = light(page) < light_scale * 3 / 10 ? page : blend(page, text, 30);
+    const auto accent = base(ColorPart::DialogHighlight, Accent);
+    const auto ribbon = base(ColorPart::Ribbon, RibbonBack);
+    const auto strip = light(ribbon) < light_scale * 3 / 10 ? ribbon : base(ColorPart::Frame, TitleBack);
+    const auto roller = light(page) > light_scale / 50 || channel(page, 0) > 100 ? rgb_color(58, 58, 58) : rgb_color(78, 78, 78);
+    // The desk's ink is for the legal lines under the roller in the About picture.
+    return {{{readable(text, desk), desk}, {readable(ink, paper, 900), paper},
+        {readable(accent, paper, accent == text ? 270 : 400), paper}, {readable(blend(ink, paper, 35), paper), paper},
+        {blend(desk, black, 55), blend(desk, black, 55)},
+        {roller, blend(roller, white, 35)}, {roller, roller}, {roller, blend(roller, black, 45)},
+        {roller, blend(roller, white, 55)}, {roller, blend(roller, white, 25)}, {roller, blend(roller, black, 20)},
+        {readable(blend(strip, white, 60), strip, 350), strip},
+        {readable(base(ColorPart::Italic, ItalicBase, true), strip), strip}}};
+}
 // Quantisation is a display operation; saved exact colours remain untouched.
 Palette terminal_palette(const Palette& palette) {
     if(palette.scheme<4) return palette;
@@ -194,17 +303,18 @@ Palette terminal_palette(const Palette& palette) {
         occupied[surface]=nearest;
         reduced.parts[static_cast<size_t>(surfaces[surface])].background=terminal_rgb(nearest);
     }
-    reduced.parts[static_cast<size_t>(ColorPart::MenuHighlight)].background=part_of(reduced,ColorPart::DialogHighlight).background;
+    if(effective_color(palette,ColorPart::MenuHighlight).background==effective_color(palette,ColorPart::DialogHighlight).background)
+        reduced.parts[static_cast<size_t>(ColorPart::MenuHighlight)].background=part_of(reduced,ColorPart::DialogHighlight).background;
     std::vector<int> formatting_inks; // Prevent adjacent decoration cues collapsing after reduction.
     for(size_t part=0;part<kColorPartCount;++part) {
         auto chosen=effective_color(reduced,static_cast<ColorPart>(part));
         chosen.background=terminal_rgb(shade_index(chosen.background,256));
         // Quantisation may lower contrast; keep text readable on its final surface.
-        const double minimum=part==static_cast<size_t>(ColorPart::MenuLetter)||part==static_cast<size_t>(ColorPart::HighlightedLetter)?2.8:part>=first_formatting&&part<=static_cast<size_t>(ColorPart::SectionBreak)?3:4.5;
+        const int minimum=part==static_cast<size_t>(ColorPart::MenuLetter)||part==static_cast<size_t>(ColorPart::HighlightedLetter)?280:part>=first_formatting&&part<=static_cast<size_t>(ColorPart::SectionBreak)?300:450;
         const auto original=exact_color(chosen.foreground);
         Color ink=terminal_rgb(shade_index(original,256));
         for(int step=0;step<=20 && contrast(ink,chosen.background)<minimum;++step)
-            ink=terminal_rgb(shade_index(readable(original,chosen.background,minimum+step*.1),256));
+            ink=terminal_rgb(shade_index(readable(original,chosen.background,minimum+step*10),256));
         if(part>=first_formatting && part<=static_cast<size_t>(ColorPart::Combination)) {
             long best_distance=1000000;
             for(int candidate=16;candidate<256;++candidate) {
@@ -233,15 +343,15 @@ Color scheme_shade(const Palette& palette, Color shade) {
     const auto field=exact_color(effective_color(palette,ColorPart::Field).background);
     const auto white=rgb_color(255,255,255), black=rgb_color(0,0,0);
     switch(shade) {
-        case Color::EdgeLight: return blend(panel,white,light(panel)<.2?.18:.8);
-        case Color::EdgeDark: return blend(panel,black,.5);
-        case Color::ButtonGrey: return blend(panel,ink,.22);
-        case Color::InkBlack: return surface_ink(get(PageText),blend(panel,ink,.22));
-        case Color::ControlGrey: return blend(panel,ink,.12);
-        case Color::TrackGrey: return blend(get(Page),get(PageText),.14);
-        case Color::ShadowBack: return blend(get(Page),black,light(get(Page))<.2?.62:.38);
-        case Color::ShadowInk: return blend(blend(get(PageText),get(Page),.45),black,light(get(Page))<.2?.62:.38);
-        case Color::Yellow: return readable(get(Icon),field,3);
+        case Color::EdgeLight: return blend(panel,white,light(panel)<light_scale/5?18:80);
+        case Color::EdgeDark: return blend(panel,black,50);
+        case Color::ButtonGrey: return blend(panel,ink,22);
+        case Color::InkBlack: return surface_ink(get(PageText),blend(panel,ink,22));
+        case Color::ControlGrey: return blend(panel,ink,12);
+        case Color::TrackGrey: return blend(get(Page),get(PageText),14);
+        case Color::ShadowBack: return blend(get(Page),black,light(get(Page))<light_scale/5?62:38);
+        case Color::ShadowInk: return blend(blend(get(PageText),get(Page),45),black,light(get(Page))<light_scale/5?62:38);
+        case Color::Yellow: return readable(get(Icon),field,300);
         case Color::AccentBlue: return readable(get(Accent),field);
         default: return shade;
     }
@@ -250,7 +360,7 @@ Color scheme_shade(const Palette& palette, Color shade) {
 Color paragraph_shade_color(const Palette& palette, unsigned percent) {
     // Two steps are enough to tell light from heavy shading and keep text readable.
     constexpr unsigned heavy_percent = 30;
-    const double share = percent > heavy_percent ? .32 : .18;
+    const int share = percent > heavy_percent ? 32 : 18; // hundredths
     const auto page = effective_color(palette, ColorPart::Text);
     const auto back = exact_color(page.background);
     const auto wanted = blend(back, exact_color(page.foreground), share);
@@ -276,9 +386,9 @@ Color paragraph_shade_color(const Palette& palette, unsigned percent) {
 
 // Shadows mix the covered ink into its own background before dimming both.
 PartColor shadow_colors(PartColor covered, bool dark_page) {
-    const double depth=dark_page?.62:.38;
+    const int depth=dark_page?62:38; // hundredths of black
     const auto black=rgb_color(0,0,0);
-    return {blend(blend(covered.foreground,covered.background,.45),black,depth),blend(covered.background,black,depth)};
+    return {blend(blend(covered.foreground,covered.background,45),black,depth),blend(covered.background,black,depth)};
 }
 
 // Soft and accent lettering belongs to its surface, independently of edge and shadow shades.
@@ -291,11 +401,11 @@ std::array<PartColor,5> scheme_tints(const Palette& palette) {
     const auto& base=schemes[palette.scheme].base;
     const auto accent=static_cast<Color>(0x1000000+base[Accent]);
     const auto icon=static_cast<Color>(0x1000000+base[Icon]);
-    return {{{readable(blend(exact_color(field.foreground),exact_color(field.background),.4),exact_color(field.background)),field.background},
-        {readable(icon,exact_color(field.background),3),field.background},
+    return {{{readable(blend(exact_color(field.foreground),exact_color(field.background),40),exact_color(field.background)),field.background},
+        {readable(icon,exact_color(field.background),300),field.background},
         {readable(accent,exact_color(field.background)),field.background},
         {readable(accent,exact_color(panel.background)),panel.background},
-        {readable(blend(exact_color(menu.foreground),exact_color(menu.background),.4),exact_color(menu.background)),menu.background}}};
+        {readable(blend(exact_color(menu.foreground),exact_color(menu.background),40),exact_color(menu.background)),menu.background}}};
 }
 
 // Blue's defaults changed a few times while every colour was written to the
@@ -582,6 +692,7 @@ Palette color_scheme(ColorScheme scheme) {
             {Cyan, PageBlue}, {Yellow, PageBlue}, {BrightGreen, PageBlue}, {ItalicInk, PageBlue},
             {BrightGreen, PageBlue}, {BrightRed, PageBlue}, {Cyan, PageBlue}, {DarkGrey, PageBlue},
             {BrightMagenta, PageBlue}, {Inherit, PageBlue}, {Inherit, PageBlue}}};
+        color_dos_emphasis(palette, {rgb_color(255, 215, 95), rgb_color(95, 215, 255), rgb_color(95, 255, 175)});
         return palette;
     }
     if (scheme == ColorScheme::Blue) return palette;
@@ -661,6 +772,157 @@ PartColor display_color(PartColor chosen, int available_colors) {
     return chosen;
 }
 // Bold wins when both optional colours are set; established formatting colours win over both.
+ScreenColors standard_screen_colors() {
+    ScreenColors screen;
+    // VGA shows dark yellow as brown and has brighter bright colours than xterm's list.
+    constexpr unsigned standard[]={0x000000,0xaa0000,0x00aa00,0xaa5500,0x0000aa,0xaa00aa,0x00aaaa,0xaaaaaa,
+        0x555555,0xff5555,0x55ff55,0xffff55,0x5555ff,0xff55ff,0x55ffff,0xffffff};
+    for(size_t index=0;index<screen.size();++index) screen[index]=static_cast<Color>(0x1000000+standard[index]);
+    return screen;
+}
+std::vector<UsedColors> used_colors(const Palette& palette) {
+    // Weights follow the share of a usual screen: the page and its text first,
+    // bars and boxes next, then letters, rules and formatting.
+    constexpr int page_weight=100, text_weight=60, bar_weight=35, ink_weight=20, detail_weight=8;
+    std::vector<UsedColors> used;
+    for(size_t index=0;index<kColorPartCount;++index) {
+        const auto part=static_cast<ColorPart>(index);
+        const auto chosen=effective_color(palette,part);
+        const bool formatting=index>=first_formatting;
+        used.push_back({{exact_color(chosen.foreground),exact_color(chosen.background)},
+            part==ColorPart::Text?text_weight:formatting?detail_weight*2:ink_weight,
+            part==ColorPart::Text?page_weight:formatting?0:bar_weight});
+    }
+    const auto panel=effective_color(palette,ColorPart::Dialog).background;
+    const auto shade=[&](Color name) { return exact_color(scheme_shade(palette,name)); };
+    used.push_back({{shade(Color::EdgeLight),exact_color(panel)},detail_weight,0});
+    used.push_back({{shade(Color::EdgeDark),exact_color(panel)},detail_weight,0});
+    used.push_back({{shade(Color::ShadowInk),shade(Color::ShadowBack)},detail_weight,ink_weight});
+    used.push_back({{shade(Color::InkBlack),shade(Color::ButtonGrey)},detail_weight,ink_weight});
+    for(const auto& tint:scheme_tints(palette))
+        used.push_back({{exact_color(tint.foreground),exact_color(tint.background)},detail_weight,0});
+    return used;
+}
+ScreenColors choose_screen_colors(const Palette& palette) {
+    std::vector<Color> surfaces;
+    for(const auto part:{ColorPart::Text,ColorPart::Dialog,ColorPart::DialogHighlight,ColorPart::MenuHighlight,ColorPart::Menu})
+        surfaces.push_back(exact_color(effective_color(palette,part).background));
+    return choose_screen_colors(used_colors(palette),surfaces);
+}
+// One attempt at merging down to sixteen, by weight and distance alone.
+static ScreenColors merge_colors(const std::vector<UsedColors>& used, const std::vector<Color>& kept_apart) {
+    struct Candidate { Color color; int weight; bool merged; };
+    std::vector<Candidate> candidates;
+    const auto place_of=[&](Color color, int weight) {
+        for(size_t place=0;place<candidates.size();++place)
+            if(candidates[place].color==color) { candidates[place].weight+=weight; return place; }
+        candidates.push_back({color,weight,false});
+        return candidates.size()-1;
+    };
+    std::vector<std::pair<size_t,size_t>> together; // Text and surface of each combination.
+    for(const auto& entry:used) {
+        const size_t ink=place_of(entry.colors.foreground,entry.ink_weight);
+        together.push_back({ink,place_of(entry.colors.background,entry.surface_weight)});
+    }
+    std::vector<size_t> surfaces;
+    for(const auto color:kept_apart) surfaces.push_back(place_of(color,0));
+    const size_t count=candidates.size();
+    std::vector<unsigned char> apart(count*count,0);
+    const auto keep_apart=[&](size_t first, size_t second) { if(first!=second) apart[first*count+second]=apart[second*count+first]=1; };
+    constexpr int faint=150; // Edges and shadows below this contrast may melt into their surface.
+    for(const auto& [ink,surface]:together)
+        if(contrast(candidates[ink].color,candidates[surface].color)>=faint) keep_apart(ink,surface);
+    for(const auto first:surfaces) for(const auto second:surfaces) keep_apart(first,second);
+    // Distances never change, so they are worked out once: this must be quick on a 386.
+    std::vector<long> distances(count*count,0);
+    for(size_t first=0;first<count;++first)
+        for(size_t second=first+1;second<count;++second)
+            distances[first*count+second]=color_distance(candidates[first].color,candidates[second].color);
+    size_t remaining=count;
+    while(remaining>kScreenColorCount) {
+        size_t best_first=count, best_second=count;
+        long long best_cost=0;
+        // Without a pair that may merge, the second round ignores what should stay apart.
+        for(int round=0;round<2 && best_first==count;++round)
+            for(size_t first=0;first<count;++first) {
+                if(candidates[first].merged) continue;
+                for(size_t second=first+1;second<count;++second) {
+                    if(candidates[second].merged || (!round && apart[first*count+second])) continue;
+                    const long long cost=static_cast<long long>(distances[first*count+second])*(1+std::min(candidates[first].weight,candidates[second].weight));
+                    if(best_first==count || cost<best_cost) { best_first=first; best_second=second; best_cost=cost; }
+                }
+            }
+        // The colour used more survives exactly; the other one is shown as it.
+        const bool first_stays=candidates[best_first].weight>=candidates[best_second].weight;
+        const size_t stays=first_stays?best_first:best_second, goes=first_stays?best_second:best_first;
+        candidates[stays].weight+=candidates[goes].weight;
+        candidates[goes].merged=true;
+        for(size_t other=0;other<count;++other) if(apart[goes*count+other]) keep_apart(stays,other);
+        --remaining;
+    }
+    ScreenColors screen=standard_screen_colors();
+    size_t number=0;
+    for(const auto& candidate:candidates) if(!candidate.merged) screen[number++]=candidate.color;
+    // The monitor's border shows colour zero, so that is the darkest one.
+    std::swap(screen[0],*std::min_element(screen.begin(),screen.end(),[](Color first, Color second) { return light(first)<light(second); }));
+    return screen;
+}
+ScreenColors choose_screen_colors(const std::vector<UsedColors>& used, const std::vector<Color>& kept_apart) {
+    auto weighed=used;
+    auto screen=merge_colors(weighed,kept_apart);
+    // Colours are later looked up by nearness, which can still bring two together.
+    // Whatever suffered counts for more in the next attempt.
+    constexpr int attempts=8, more=6, readable_text=450;
+    for(int attempt=1;attempt<attempts;++attempt) {
+        bool good=true;
+        for(auto& entry:weighed) {
+            const auto [ink,surface]=screen_color_numbers(screen,entry.colors);
+            const int needed=std::min(readable_text,contrast(entry.colors.foreground,entry.colors.background));
+            if(contrast(screen[static_cast<size_t>(ink)],screen[static_cast<size_t>(surface)])>=needed) continue;
+            entry.ink_weight=entry.ink_weight*more+1;
+            entry.surface_weight=entry.surface_weight*more+1;
+            good=false;
+        }
+        for(const auto first:kept_apart) for(const auto second:kept_apart) {
+            if(first==second || screen_color_numbers(screen,{first,first}).second!=screen_color_numbers(screen,{second,second}).second) continue;
+            for(auto& entry:weighed)
+                if(entry.colors.background==first || entry.colors.background==second) entry.surface_weight=entry.surface_weight*more+1;
+            good=false;
+        }
+        if(good) break;
+        screen=merge_colors(weighed,kept_apart);
+    }
+    return screen;
+}
+std::pair<int,int> screen_color_numbers(const ScreenColors& screen, PartColor chosen) {
+    // Choices from the PC's own sixteen need no search on a screen showing those.
+    const int first=static_cast<int>(chosen.foreground), second=static_cast<int>(chosen.background);
+    if(first<static_cast<int>(kScreenColorCount) && second<static_cast<int>(kScreenColorCount) && first!=second &&
+        screen==standard_screen_colors()) return {first,second};
+    const auto ink=exact_color(chosen.foreground), surface=exact_color(chosen.background);
+    size_t surface_number=0;
+    for(size_t number=1;number<screen.size();++number)
+        if(color_distance(screen[number],surface)<color_distance(screen[surface_number],surface)) surface_number=number;
+    constexpr int readable_text=450;
+    const int needed=std::min(readable_text,contrast(ink,surface));
+    size_t ink_number=surface_number, clearest=surface_number;
+    long nearest=-1;
+    int clearest_contrast=0;
+    for(size_t number=0;number<screen.size();++number) {
+        const int reached=contrast(screen[number],screen[surface_number]);
+        if(reached>clearest_contrast) { clearest=number; clearest_contrast=reached; }
+        if(reached<needed) continue;
+        const long distance=color_distance(screen[number],ink);
+        if(nearest<0 || distance<nearest) { ink_number=number; nearest=distance; }
+    }
+    return {static_cast<int>(nearest<0?clearest:ink_number),static_cast<int>(surface_number)};
+}
+bool screen_can_show(const ScreenColors& screen, Color color) {
+    constexpr long still_alike=4800; // Squared distance: about 40 of 255 in each of red, green and blue.
+    // The PC's idea of a standard colour, which differs a little from a terminal's.
+    const auto wanted=static_cast<size_t>(color)<kScreenColorCount?standard_screen_colors()[static_cast<size_t>(color)]:exact_color(color);
+    return std::any_of(screen.begin(),screen.end(),[&](Color shown) { return color_distance(shown,wanted)<=still_alike; });
+}
 ColorPart formatting_part(const Palette& palette, ColorPart kind, bool bold, bool underline) {
     if (kind != ColorPart::Text) return kind;
     if (bold && palette.parts[static_cast<size_t>(ColorPart::Bold)].foreground != Color::Inherit)
@@ -681,11 +943,6 @@ std::optional<Color> color_from_letter(char letter, int available) {
     if (position < 0 || position >= available || position >= kColorCount) return std::nullopt;
     return color_grid_entry(position % kBasicColorCount, position / kBasicColorCount);
 }
-// Convert a standard VGA channel to linear light for the relative-luminance ratio.
-static double linear_channel(int channel) {
-    const double scaled = channel / 255.0;
-    return scaled <= 0.04045 ? scaled / 12.92 : std::pow((scaled + 0.055) / 1.055, 2.4);
-}
 // Standard VGA RGB values follow the stored colour order, including brown (Yellow).
 bool hard_to_read(PartColor chosen) {
     // Eight base and eight bright RGB triples are data, independent of terminal mappings.
@@ -700,15 +957,10 @@ bool hard_to_read(PartColor chosen) {
     if ((chosen.foreground == Color::Yellow && chosen.background == Color::Blue) ||
         (chosen.foreground == Color::Blue && chosen.background == Color::Yellow)) return false;
     // Callers resolve inheritance before comparing the two actual colours.
-    // Weight linear light by the standard relative-luminance channel sensitivities.
-    const auto luminance = [&](Color color) {
-        color = static_cast<Color>(shade_index(color, 16));
-        const auto& channels = kVgaRgb[static_cast<int>(color)];
-        return 0.2126 * linear_channel(channels[0]) + 0.7152 * linear_channel(channels[1]) +
-               0.0722 * linear_channel(channels[2]);
+    const auto shown = [&](Color color) {
+        const auto& channels = kVgaRgb[shade_index(color, 16)];
+        return rgb_color(channels[0], channels[1], channels[2]);
     };
-    const double foreground = luminance(chosen.foreground);
-    const double background = luminance(chosen.background);
-    return (std::max(foreground, background) + 0.05) / (std::min(foreground, background) + 0.05) < 3.0;
+    return contrast(shown(chosen.foreground), shown(chosen.background)) < 300;
 }
 }

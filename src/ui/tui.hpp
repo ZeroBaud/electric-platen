@@ -39,6 +39,8 @@ enum Pair : short {
     BUTTON_SEL,     // focused button or list item: white on black
 };
 
+// Give a DOS screen its own colours and blinking back before leaving the program.
+void restore_screen_colors();
 // Apply a complete palette to the screen pairs.
 void init_theme(const Palette& palette);
 // Whether formatting should use terminal attribute approximations.
@@ -51,6 +53,8 @@ int attribute(Pair pair);   // the attribute to use for a pair
 // `row` and `column` are where the top left corner goes; both count from 0.
 void fill(int row, int column, int height, int width, Pair pair);
 void box(int row, int column, int height, int width, Pair pair, const std::string& title = "");
+// Writes characters already decoded, with the attributes set last.
+void put(int row, int column, const std::u32string& characters);
 void text(int row, int column, const std::string& utf8_text, int max_width = -1);
 int width_of(const std::string& utf8_text);
 
@@ -62,6 +66,9 @@ void paragraph_shade(int row, int left, int width, unsigned percent);
 void shadow(int top, int left, int height, int width);
 // Draw a sunken control, with a truthful optional vertical scroll thumb.
 void well(int top, int left, int height, int width, int total = 0, int first = 0);
+// Show the paper animation or the finished About picture, consuming the closing key.
+void splash(const Palette& palette, const std::string& version, bool animate);
+
 // --- Menus -------------------------------------------------------------------
 
 struct MenuItem {

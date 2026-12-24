@@ -1,36 +1,42 @@
 // History, clipboard and searching share the editor's mutation boundary.
 #include "core/editor.hpp"
 #include <algorithm>
+#include <string_view>
 
 namespace ep {
 namespace {
 // Temporary note-link identity, used only inside a compound change.
 constexpr char kReferenceTag[] = "\x01reference";
-// Estimate retained bytes including per-character formatting storage.
-size_t paragraph_bytes(const std::vector<ParagraphData>& paragraphs) {
-    size_t bytes = 0;
-    for (const auto& paragraph : paragraphs) {
-        for (const auto& anchor : paragraph.anchors)
-            bytes += sizeof(Anchor) + anchor.name.size() + anchor.bookmark_name.size();
-        bytes += sizeof(ParagraphData) + paragraph.text.size() * sizeof(char32_t);
-        bytes += paragraph.mark_format.size() + paragraph.para_format.size();
-        for (const auto& format : paragraph.char_formats) bytes += sizeof(FormatBytes) + format.size();
-    }
+// Estimate the memory one paragraph of history holds.
+size_t paragraph_bytes(const StoredParagraph& paragraph) {
+    size_t bytes = sizeof(StoredParagraph) + paragraph.text.size() * (sizeof(char32_t) + sizeof(uint32_t));
+    for (const auto& anchor : paragraph.anchors)
+        bytes += sizeof(Anchor) + anchor.name.size() + anchor.bookmark_name.size();
     return bytes;
 }
 // CP437 letters with uppercase partners, independent of the host locale.
+constexpr std::u32string_view kAccentedUpper = U"ÇÜÉÄÅÆÖÑΣΦΘΩ";
+constexpr std::u32string_view kAccentedLower = U"çüéäåæöñσφθω";
+constexpr char32_t kFirstAccented = 128, kCaseDistance = U'a' - U'A';
 char32_t folded(char32_t character) {
-    const std::u32string upper = U"ABCDEFGHIJKLMNOPQRSTUVWXYZÇÜÉÄÅÆÖÑΣΦΘΩ";
-    const std::u32string lower = U"abcdefghijklmnopqrstuvwxyzçüéäåæöñσφθω";
-    const size_t found = upper.find(character);
-    return found == std::u32string::npos ? character : lower[found];
+    if (character < kFirstAccented)
+        return character >= U'A' && character <= U'Z' ? character + kCaseDistance : character;
+    const size_t found = kAccentedUpper.find(character);
+    return found == std::u32string_view::npos ? character : kAccentedLower[found];
+}
+// The other direction: the capital of a small letter, or the character itself.
+char32_t raised(char32_t character) {
+    if (character < kFirstAccented)
+        return character >= U'a' && character <= U'z' ? character - kCaseDistance : character;
+    const size_t found = kAccentedLower.find(character);
+    return found == std::u32string_view::npos ? character : kAccentedUpper[found];
 }
 // Accented CP437 letters count as word characters too.
 bool word_character(char32_t character) {
     return (character >= U'a' && character <= U'z') || (character >= U'A' && character <= U'Z') ||
            (character >= U'0' && character <= U'9') || character == U'_' ||
-           std::u32string(U"ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜáíóúñÑαΓπΣσµτΦΘΩδφεß").find(character) !=
-               std::u32string::npos;
+           std::u32string_view(U"ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜáíóúñÑαΓπΣσµτΦΘΩδφεß").find(character) !=
+               std::u32string_view::npos;
 }
 // Match within a paragraph, checking word edges against the original text.
 bool matches(const std::u32string& text, size_t offset, const Editor::Search& search) {
@@ -42,6 +48,31 @@ bool matches(const std::u32string& text, size_t offset, const Editor::Search& se
     const size_t end = offset + search.text.size();
     return !search.whole_word || ((offset == 0 || !word_character(text[offset - 1])) &&
                                  (end == text.size() || !word_character(text[end])));
+}
+constexpr size_t kNoMatch = static_cast<size_t>(-1);
+// The first match at or after a place in one paragraph. Nearly every character fails on its first
+// letter, so that is all this looks at until one fits: a long document must search fast on a 386.
+size_t first_match(const std::u32string& text, size_t from, const Editor::Search& search) {
+    if (search.text.empty() || text.size() < search.text.size()) return kNoMatch;
+    const char32_t first = search.match_case ? search.text[0] : folded(search.text[0]);
+    const char32_t other = search.match_case ? first : raised(first);
+    const char32_t* const begin = text.data();
+    const char32_t* const end = begin + (text.size() - search.text.size() + 1);
+    for (const char32_t* place = begin + std::min(from, text.size()); place < end; ++place) {
+        if (*place != first && *place != other) continue;
+        const size_t offset = static_cast<size_t>(place - begin);
+        if (matches(text, offset, search)) return offset;
+    }
+    return kNoMatch;
+}
+// The last match that starts before a place in one paragraph.
+size_t last_match(const std::u32string& text, size_t before, const Editor::Search& search) {
+    if (search.text.empty() || text.size() < search.text.size()) return kNoMatch;
+    const char32_t first = search.match_case ? search.text[0] : folded(search.text[0]);
+    const char32_t other = search.match_case ? first : raised(first);
+    for (size_t offset = std::min(before, text.size() - search.text.size() + 1); offset-- > 0;)
+        if ((text[offset] == first || text[offset] == other) && matches(text, offset, search)) return offset;
+    return kNoMatch;
 }
 }
 
@@ -55,18 +86,28 @@ void Editor::change(const std::string& kind, const std::function<void()>& operat
         last = std::max(last, selection_start_->paragraph);
     }
     // Joins can consume the adjacent paragraph; include it before mutating.
-    if (kind == "backspace" && first > 0) --first;
-    if (kind == "delete" && last + 1 < original_size) ++last;
+    if (kind == "backspace" && first > 0 && (has_selection() || cursor_.offset == 0)) --first;
+    // Deleting a page or section break takes its paragraph's end with it.
+    const auto& cursor_text = document_[cursor_.paragraph];
+    const bool deletes_end = cursor_.offset >= cursor_text.size() ||
+        (cursor_.offset + 1 == cursor_text.size() && is_break(cursor_text[cursor_.offset]));
+    if (kind == "delete" && last + 1 < original_size && (has_selection() || deletes_end)) ++last;
     if (kind == "replace all") { first = 0; last = original_size - 1; }
     // References can remove distant note paragraphs; capture them before trimming the step.
     bool whole = kind == "paste";
-    for (size_t paragraph = first; paragraph <= last; ++paragraph)
+    // Typing at the cursor removes nothing, and one deleted character removes at
+    // most its own reference; copying a long document for those would be felt.
+    const bool inserts = !has_selection() && (kind == "typing" || kind == "enter");
+    const bool deletes_one = !has_selection() && (kind == "backspace" || kind == "delete");
+    const Position deleted = kind == "backspace" && cursor_.offset ? Position{cursor_.paragraph, cursor_.offset - 1} : cursor_;
+    for (size_t paragraph = first; !inserts && paragraph <= last; ++paragraph)
         for (const auto& anchor : document_.anchors(paragraph))
-            whole = whole || anchor.kind == Anchor::NoteReference;
+            whole = whole || (anchor.kind == Anchor::NoteReference &&
+                              (!deletes_one || Position{paragraph, anchor.offset} == deleted));
     if (whole) { first = 0; last = original_size - 1; }
     step.first = first;
     for (size_t paragraph = first; paragraph <= last; ++paragraph)
-        step.before.push_back(document_.paragraph_data(paragraph));
+        step.before.push_back(document_.stored_paragraph(paragraph));
     step.cursor_before = cursor_;
     step.selection_before = selection_start_;
     step.state_before = state_;
@@ -100,7 +141,7 @@ void Editor::change(const std::string& kind, const std::function<void()>& operat
     changing_ = true;
     try { operation(); } catch (...) {
         changing_ = false;
-        if (whole) document_.splice(0, document_.size(), step.before);
+        if (whole) document_.restore(0, document_.size(), step.before);
         throw;
     }
     changing_ = false;
@@ -138,7 +179,7 @@ void Editor::change(const std::string& kind, const std::function<void()>& operat
     }
     const size_t after_count = last - first + 1 + document_.size() - original_size;
     for (size_t paragraph = first; paragraph < first + after_count; ++paragraph)
-        step.after.push_back(document_.paragraph_data(paragraph));
+        step.after.push_back(document_.stored_paragraph(paragraph));
     while (!step.before.empty() && !step.after.empty() && step.before.back() == step.after.back()) {
         step.before.pop_back(); step.after.pop_back();
     }
@@ -150,7 +191,9 @@ void Editor::change(const std::string& kind, const std::function<void()>& operat
     step.cursor_after = cursor_; step.selection_after = selection_start_;
     step.state_after = state_ = next_state_++;
     if (!history_.empty() && group_ == kind && step.first == history_.back().first &&
-        step.before == history_.back().after && step.cursor_before == history_.back().cursor_after &&
+        // The same state and range mean the same text, without comparing every character.
+        step.state_before == history_.back().state_after && step.before.size() == history_.back().after.size() &&
+        step.cursor_before == history_.back().cursor_after &&
         (kind == "typing" || kind == "backspace" || kind == "delete")) {
         Step& previous = history_.back();
         previous.after = std::move(step.after);
@@ -168,6 +211,11 @@ void Editor::change(const std::string& kind, const std::function<void()>& operat
                     std::move(retained.before[paragraph]), std::move(retained.after[paragraph])});
         retained.before.clear(); retained.after.clear();
     }
+    retained.bytes = sizeof(Step);
+    for (const auto& paragraph : retained.before) retained.bytes += paragraph_bytes(paragraph);
+    for (const auto& paragraph : retained.after) retained.bytes += paragraph_bytes(paragraph);
+    for (const auto& paragraph : retained.separate)
+        retained.bytes += sizeof(ParagraphChange) + paragraph_bytes(paragraph.before) + paragraph_bytes(paragraph.after);
     group_ = kind;
     history_position_ = history_.size();
     history_limit(history_limit_);
@@ -178,16 +226,9 @@ void Editor::change(const std::string& kind, const std::function<void()>& operat
 void Editor::history_limit(size_t bytes) {
     history_limit_ = bytes;
     size_t used = 0;
-    // Include disjoint records in the same byte budget as ordinary edits.
-    const auto step_bytes = [](const Step& step) {
-        size_t bytes = sizeof(Step) + paragraph_bytes(step.before) + paragraph_bytes(step.after);
-        for (const auto& paragraph : step.separate)
-            bytes += sizeof(ParagraphChange) + paragraph_bytes({paragraph.before, paragraph.after});
-        return bytes;
-    };
-    for (const auto& step : history_) used += step_bytes(step);
+    for (const auto& step : history_) used += step.bytes;
     while (used > bytes && history_.size() > 1) {
-        used -= step_bytes(history_.front());
+        used -= history_.front().bytes;
         history_.erase(history_.begin());
         if (history_position_) --history_position_;
     }
@@ -198,9 +239,9 @@ void Editor::undo() {
     break_group();
     if (!can_undo()) return;
     const Step& step = history_[--history_position_];
-    if (step.separate.empty()) document_.splice(step.first, step.after.size(), step.before);
+    if (step.separate.empty()) document_.restore(step.first, step.after.size(), step.before);
     else for (const auto& paragraph : step.separate)
-        document_.splice(paragraph.paragraph, 1, {paragraph.before});
+        document_.restore(paragraph.paragraph, 1, {paragraph.before});
     cursor_ = step.cursor_before; selection_start_ = step.selection_before; state_ = step.state_before;
     pending_format_.reset(); modified_ = state_ != saved_state_; relayout(); moved();
 }
@@ -210,9 +251,9 @@ void Editor::redo() {
     break_group();
     if (!can_redo()) return;
     const Step& step = history_[history_position_++];
-    if (step.separate.empty()) document_.splice(step.first, step.before.size(), step.after);
+    if (step.separate.empty()) document_.restore(step.first, step.before.size(), step.after);
     else for (const auto& paragraph : step.separate)
-        document_.splice(paragraph.paragraph, 1, {paragraph.after});
+        document_.restore(paragraph.paragraph, 1, {paragraph.after});
     cursor_ = step.cursor_after; selection_start_ = step.selection_after; state_ = step.state_after;
     pending_format_.reset(); modified_ = state_ != saved_state_; relayout(); moved();
 }
@@ -376,23 +417,25 @@ void Editor::paste() {
 bool Editor::find_next(bool& wrapped) {
     break_group(); wrapped = false;
     if (search.text.empty()) return false;
-    std::vector<Position> found;
-    for (size_t paragraph = 0; paragraph < document_.size(); ++paragraph)
-        for (size_t offset = 0; offset < document_[paragraph].size(); ++offset)
-            if (matches(document_[paragraph], offset, search)) found.push_back({paragraph, offset});
-    if (found.empty()) return false;
     Position start = cursor_;
     if (search.up && has_selection()) start = std::min(cursor_, *selection_start_);
-    auto chosen = found.end();
-    if (search.up) {
-        for (auto candidate = found.begin(); candidate != found.end(); ++candidate)
-            if (*candidate < start) chosen = candidate;
-        if (chosen == found.end()) { chosen = found.end() - 1; wrapped = true; }
-    } else {
-        chosen = std::lower_bound(found.begin(), found.end(), start);
-        if (chosen == found.end()) { chosen = found.begin(); wrapped = true; }
+    // Go from the cursor to the end of the document, then on from the other end, back to where it
+    // began. That paragraph comes round twice: first from the cursor on, last as a whole.
+    const size_t paragraphs = document_.size();
+    size_t paragraph = start.paragraph, offset = kNoMatch;
+    for (size_t visited = 0; visited <= paragraphs; ++visited) {
+        const auto& text = document_[paragraph];
+        offset = search.up ? last_match(text, visited ? text.size() : start.offset, search)
+                           : first_match(text, visited ? 0 : start.offset, search);
+        if (offset != kNoMatch) break;
+        const size_t edge = search.up ? 0 : paragraphs - 1;
+        if (paragraph == edge) {
+            wrapped = true;
+            paragraph = paragraphs - 1 - edge;
+        } else paragraph = search.up ? paragraph - 1 : paragraph + 1;
     }
-    selection_start_ = *chosen; cursor_ = {chosen->paragraph, chosen->offset + search.text.size()};
+    if (offset == kNoMatch) { wrapped = false; return false; }
+    selection_start_ = {paragraph, offset}; cursor_ = {paragraph, offset + search.text.size()};
     pending_format_.reset(); moved(); return true;
 }
 
@@ -411,11 +454,9 @@ size_t Editor::replace_all() {
     if (search.text.empty()) return 0;
     std::vector<Position> found;
     for (size_t paragraph = 0; paragraph < document_.size(); ++paragraph)
-        for (size_t offset = 0; offset < document_[paragraph].size();) {
-            if (matches(document_[paragraph], offset, search)) {
-                found.push_back({paragraph, offset}); offset += search.text.size();
-            } else ++offset;
-        }
+        for (size_t offset = 0; (offset = first_match(document_[paragraph], offset, search)) != kNoMatch;
+             offset += search.text.size())
+            found.push_back({paragraph, offset});
     change("replace all", [&] {
         for (auto match = found.rbegin(); match != found.rend(); ++match) {
             // Each match takes its own first character, not the previous replacement's format.

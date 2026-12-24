@@ -10,6 +10,9 @@ namespace ep {
 
 // Choices that affect the screen without changing document contents or pagination.
 struct ViewSettings {
+    // Let returning users go straight to their document.
+    bool splash_screen = true;
+    bool layout = false; // Reopen documents in the last chosen editing view.
     bool ruler = false;
     bool ribbon = true;
     bool status_bar = true;
@@ -98,8 +101,8 @@ Color rgb_color(int red, int green, int blue);
 Color terminal_rgb(int entry);
 // Quantise a complete draft and separate its structural surfaces.
 Palette terminal_palette(const Palette& palette);
-// Relative contrast for exact RGB scheme inks and reduction tests.
-double color_contrast(Color first, Color second);
+// Contrast between exact RGB colours in hundredths, rounded down: 450 means 4.5 to 1.
+int color_contrast(Color first, Color second);
 // Soft metadata, icons and accents retain contrast on their actual surfaces.
 std::array<PartColor,5> scheme_tints(const Palette& palette);
 // Darken covered cells without losing the underlying surface or text.
@@ -135,6 +138,34 @@ PartColor display_color(PartColor chosen, int available_colors);
 ColorPart formatting_part(const Palette& palette, ColorPart kind, bool bold, bool underline);
 // Return the first invisible part, if any.
 std::optional<ColorPart> invisible_part(const Palette& palette);
+
+// Number of colours a PC text screen shows at once. VGA lets a program choose each of them.
+constexpr size_t kScreenColorCount = 16;
+// The exact colours a screen is showing, by colour number.
+using ScreenColors = std::array<Color, kScreenColorCount>;
+// Text and surface drawn together, and how much of the screen they cover.
+struct UsedColors {
+    PartColor colors;   // exact RGB
+    int ink_weight;     // the bigger, the closer it is matched
+    int surface_weight;
+};
+// Every combination the editor draws with a palette, in exact colours.
+std::vector<UsedColors> used_colors(const Palette& palette);
+// Choose the sixteen colours that serve these best. The nearest ones are merged,
+// but never a text with its own surface, nor two of the surfaces kept apart.
+ScreenColors choose_screen_colors(const std::vector<UsedColors>& used, const std::vector<Color>& kept_apart);
+// The sixteen colours for a palette.
+ScreenColors choose_screen_colors(const Palette& palette);
+// The PC's own sixteen colours, in the order of Color.
+ScreenColors standard_screen_colors();
+// Colour numbers for a combination: the nearest surface, then the nearest text that
+// stays as readable as it was, up to a contrast of 4.5 to 1.
+std::pair<int, int> screen_color_numbers(const ScreenColors& screen, PartColor chosen);
+// Whether the screen has a colour near enough to stand for this one in a sample of it.
+bool screen_can_show(const ScreenColors& screen, Color color);
+
+// Splash surfaces follow the approved paper and platen drawing.
+std::array<PartColor, 13> splash_colors(const Palette& palette);
 
 // Original lines accompany the choices so future settings survive an older program.
 struct SettingsFile {

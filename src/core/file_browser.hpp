@@ -37,10 +37,37 @@ inline std::string change_file_ending(const std::string& name, bool word, bool a
         path.replace_extension(word ? ".DOC" : ".TXT");
     return path.string();
 }
+// DJGPP's library takes "C:" for an ordinary folder name, unlike the one on Windows.
+#if defined(__DJGPP__)
+constexpr bool kDriveLettersNeedHelp = true;
+#else
+constexpr bool kDriveLettersNeedHelp = false;
+#endif
+// Whether a path begins with a drive's own top folder, such as "C:/".
+inline bool starts_at_drive(const std::string& path) {
+    return path.size() > 2 && std::isalpha(static_cast<unsigned char>(path[0])) && path[1] == ':' &&
+        (path[2] == '/' || path[2] == '\\');
+}
+// The full path of a file or folder; a path that begins with a drive already is one.
+inline std::filesystem::path full_path(const std::filesystem::path& path, bool drive_letters = kDriveLettersNeedHelp) {
+    return drive_letters && starts_at_drive(path.string()) ? path : std::filesystem::absolute(path);
+}
+// The folder holding a file or folder. The top folder keeps its slash: "C:" alone lists nothing.
+inline std::filesystem::path containing_folder(const std::filesystem::path& path, bool drive_letters = kDriveLettersNeedHelp) {
+    const auto parent = path.parent_path();
+    const auto name = parent.string();
+    return drive_letters && name.size() == 2 && name[1] == ':' ? std::filesystem::path(name + "/") : parent;
+}
+// Whether a folder has nothing above it.
+inline bool is_top_folder(const std::filesystem::path& folder, bool drive_letters = kDriveLettersNeedHelp) {
+    constexpr size_t top_length = 3; // As in "C:/".
+    const auto name = folder.string();
+    return folder == folder.root_path() || (drive_letters && name.size() == top_length && starts_at_drive(name));
+}
 // Append an ending on acceptance, preserving a document's existing full name.
 inline std::filesystem::path accepted_file_path(const std::filesystem::path& path, bool word,
                                                const std::filesystem::path& existing) {
-    if (!existing.empty() && path == std::filesystem::absolute(existing).lexically_normal()) return path;
+    if (!existing.empty() && path == full_path(existing).lexically_normal()) return path;
     if (!path.extension().empty()) return path;
     return change_file_ending(path.string(), word, true);
 }
@@ -48,9 +75,9 @@ inline std::filesystem::path accepted_file_path(const std::filesystem::path& pat
 inline std::pair<std::filesystem::path, std::string> parent_folder(const std::filesystem::path& folder) {
     auto normalized = folder.lexically_normal();
     // A trailing separator must not turn the current folder into its own parent.
-    while (normalized != normalized.root_path() && normalized.filename().empty())
+    while (!is_top_folder(normalized) && normalized.filename().empty())
         normalized = normalized.parent_path();
-    return {normalized.parent_path(), normalized.filename().string()};
+    return {containing_folder(normalized), normalized.filename().string()};
 }
 // Find the child just left in a freshly sorted parent list, defaulting to its first row.
 inline int folder_selection(const std::vector<std::string>& folders, const std::string& child) {
