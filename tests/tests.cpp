@@ -3660,6 +3660,45 @@ TEST(save_replaces_short_name) {
 }
 
 // The quick rebuild after an edit must never differ from laying the document out anew.
+// Whatever the document says no edit touched must really be the same, however many edits lie between.
+TEST(document_knows_what_edits_left_alone) {
+    std::mt19937 random(386);
+    const auto pick = [&](size_t choices) { return static_cast<size_t>(random() % choices); };
+    Document document(std::vector<std::u32string>(12, U"some words"));
+    struct Moment { uint32_t version; std::vector<uint32_t> stamps; };
+    std::vector<Moment> moments;
+    size_t known = 0;
+    for (int round = 0; round < 3000; ++round) {
+        Moment now{document.version(), {}};
+        for (size_t paragraph = 0; paragraph < document.size(); ++paragraph) now.stamps.push_back(document.stamp(paragraph));
+        for (const Moment& earlier : moments) {
+            const auto untouched = document.untouched_since(earlier.version);
+            if (!untouched) continue;
+            ++known;
+            CHECK(untouched->before <= now.stamps.size() && untouched->after <= now.stamps.size());
+            const size_t shorter = std::min(earlier.stamps.size(), now.stamps.size());
+            for (size_t index = 0; index < std::min(untouched->before, shorter); ++index)
+                CHECK(earlier.stamps[index] == now.stamps[index]);
+            for (size_t index = 0; index < std::min(untouched->after, shorter); ++index)
+                CHECK(earlier.stamps[earlier.stamps.size() - 1 - index] == now.stamps[now.stamps.size() - 1 - index]);
+        }
+        moments.push_back(now);
+        if (moments.size() > 12) moments.erase(moments.begin());
+        const Position place{pick(document.size()), pick(12)};
+        switch (pick(6)) {
+            case 0: document.split(place); break;
+            case 1: document.erase_before({place.paragraph, 0}); break;
+            case 2: document.insert(place, U"x"); break;
+            case 3: document.erase_at(place); break;
+            case 4: document.set_mark_format(place, FormatBytes(1, static_cast<char>(pick(3)))); break;
+            default: document.splice(place.paragraph, document.size() > 9 ? 1 : 0, pick(2) ? std::vector<ParagraphData>{} : std::vector<ParagraphData>(2));
+        }
+        if (document.size() < 2) document.split({0, 0});
+    }
+    CHECK(known > 3000);
+    // A document that never shared this one's past cannot tell.
+    CHECK(!Document().untouched_since(document.version()));
+}
 static bool same_layout(const Layout& reused, const Layout& fresh) {
     if (reused.lines().size() != fresh.lines().size() || reused.pages() != fresh.pages() ||
         reused.widest_columns() != fresh.widest_columns() || reused.body_lines() != fresh.body_lines() ||
@@ -3788,7 +3827,7 @@ TEST(quick_layout_matches_full_layout) {
             CHECK(same);
             if (pick(3) == 0) document.prepare(pick(document.size()), pick(30));
             unhurried.build(document, {});
-            if (pick(3) == 0) unhurried.prepare(pick(unhurried.line_count()), pick(50));
+            if (pick(3) == 0) unhurried.prepare(pick(unhurried.line_count()), pick(document.size()), pick(50));
             CHECK(unhurried.line_count() == fresh.line_count());
             switch (pick(6)) {
                 case 0: unhurried.settle_some(pick(40)); break;

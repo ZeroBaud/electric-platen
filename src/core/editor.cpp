@@ -137,7 +137,7 @@ void Editor::moved() {
         const auto selected_picture = picture_place(document_, selection_start_->paragraph);
         if (selected_picture && selection_start_->offset < selected_picture->end) selection_start_->offset = 0;
     }
-    goal_column_ = layout_.column_of(cursor_);
+    goal_column_ = column() - 1;
 }
 
 void Editor::type(char32_t character) {
@@ -325,7 +325,7 @@ void Editor::doc_end() {
 void Editor::clear() {
     selection_start_.reset();
     pending_format_.reset();
-    history_.clear(); history_position_ = state_ = saved_state_ = 0; break_group();
+    history_.clear(); history_bytes_ = 0; history_position_ = state_ = saved_state_ = 0; break_group();
     document_ = Document();
     cursor_ = {};
     goal_column_ = 0;
@@ -349,7 +349,7 @@ std::string Editor::load(const std::string& path) {
     Document loaded = file_format == FileFormat::Word ? parse_word(bytes, word_info) : parse_text(bytes);
     selection_start_.reset();
     pending_format_.reset();
-    history_.clear(); history_position_ = state_ = saved_state_ = 0; break_group();
+    history_.clear(); history_bytes_ = 0; history_position_ = state_ = saved_state_ = 0; break_group();
     document_ = std::move(loaded);
     file_format_ = file_format;
     word_info_ = std::move(word_info);

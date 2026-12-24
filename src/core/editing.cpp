@@ -77,7 +77,31 @@ size_t last_match(const std::u32string& text, size_t before, const Editor::Searc
 }
 
 // Capture the affected range, trimming unchanged paragraphs before retaining a step.
+bool Editor::extends_last_typing() const {
+    if (group_ != "typing" || has_selection() || history_.empty() || history_position_ != history_.size()) return false;
+    const Step& last = history_.back();
+    return last.separate.empty() && last.after.size() == 1 && last.first == cursor_.paragraph &&
+        last.cursor_after == cursor_ && last.state_after == state_;
+}
+void Editor::extend_typing(const std::function<void()>& operation) {
+    const uint32_t version_before = document_.version();
+    changing_ = true;
+    try { operation(); } catch (...) { changing_ = false; throw; }
+    changing_ = false;
+    if (document_.version() == version_before) { break_group(); modified_ = state_ != saved_state_; return; }
+    Step& last = history_.back();
+    history_bytes_ -= last.bytes;
+    last.bytes -= paragraph_bytes(last.after.front());
+    document_.store_paragraph(last.first, last.after.front());
+    last.bytes += paragraph_bytes(last.after.front());
+    history_bytes_ += last.bytes;
+    last.cursor_after = cursor_; last.selection_after = selection_start_;
+    last.state_after = state_ = next_state_++;
+    history_limit(history_limit_);
+    modified_ = state_ != saved_state_;
+}
 void Editor::change(const std::string& kind, const std::function<void()>& operation) {
+    if (kind == "typing" && extends_last_typing()) { extend_typing(operation); return; }
     Step step;
     const size_t original_size = document_.size();
     size_t first = cursor_.paragraph, last = cursor_.paragraph;
@@ -187,7 +211,10 @@ void Editor::change(const std::string& kind, const std::function<void()>& operat
         step.before.erase(step.before.begin()); step.after.erase(step.after.begin()); ++step.first;
     }
     if (step.before.empty() && step.after.empty()) { break_group(); modified_ = state_ != saved_state_; return; }
-    history_.resize(history_position_);
+    while (history_.size() > history_position_) {
+        history_bytes_ -= history_.back().bytes;
+        history_.pop_back();
+    }
     step.cursor_after = cursor_; step.selection_after = selection_start_;
     step.state_after = state_ = next_state_++;
     if (!history_.empty() && group_ == kind && step.first == history_.back().first &&
@@ -211,11 +238,13 @@ void Editor::change(const std::string& kind, const std::function<void()>& operat
                     std::move(retained.before[paragraph]), std::move(retained.after[paragraph])});
         retained.before.clear(); retained.after.clear();
     }
+    history_bytes_ -= retained.bytes; // Nothing yet for a new step.
     retained.bytes = sizeof(Step);
     for (const auto& paragraph : retained.before) retained.bytes += paragraph_bytes(paragraph);
     for (const auto& paragraph : retained.after) retained.bytes += paragraph_bytes(paragraph);
     for (const auto& paragraph : retained.separate)
         retained.bytes += sizeof(ParagraphChange) + paragraph_bytes(paragraph.before) + paragraph_bytes(paragraph.after);
+    history_bytes_ += retained.bytes;
     group_ = kind;
     history_position_ = history_.size();
     history_limit(history_limit_);
@@ -225,10 +254,8 @@ void Editor::change(const std::string& kind, const std::function<void()>& operat
 // Drop the oldest complete steps until the byte budget is satisfied, but keep the newest.
 void Editor::history_limit(size_t bytes) {
     history_limit_ = bytes;
-    size_t used = 0;
-    for (const auto& step : history_) used += step.bytes;
-    while (used > bytes && history_.size() > 1) {
-        used -= history_.front().bytes;
+    while (history_bytes_ > bytes && history_.size() > 1) {
+        history_bytes_ -= history_.front().bytes;
         history_.erase(history_.begin());
         if (history_position_) --history_position_;
     }

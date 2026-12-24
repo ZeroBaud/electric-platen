@@ -105,6 +105,9 @@ private:
     void draw_text_line(int screen_row, const Line& line, const RowPicture& picture);
     bool picture_file_found(const std::string& name);  // looked up once, not at every redraw
     std::vector<RowPicture> drawn_rows_;   // one per window row
+    // Working lists of draw_page, kept so that a key need not ask for memory again.
+    std::vector<size_t> row_lines_, changed_rows_; // the line each row shows; rows to look at closely
+    std::vector<RowPicture> wanted_rows_;          // what those rows should show
     size_t drawn_first_row_ = 0; // document row at the top of the window when it was last drawn
     bool screen_valid_ = false;            // false after a menu, box or splash covered the page
     int drawn_lines_ = 0, drawn_columns_ = 0;   // screen size drawn for

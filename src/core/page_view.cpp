@@ -115,7 +115,7 @@ std::vector<Line> Layout::picture_lines(const Document& doc, size_t paragraph_in
 
 // Decode section dimensions once when wrapping is rebuilt, keeping Draft's cache small.
 void Layout::measure_sections(const Document& document, const PageSetup& page,
-                             std::vector<int>& widths, std::vector<int>& heights) {
+                             GapList<int>& widths, GapList<int>& heights) {
     int width = std::max(page.columns, 1), height = std::max(page.body_lines(), 1);
     SectionGeometry geometry;
     geometry.height = height;
@@ -132,8 +132,8 @@ void Layout::measure_sections(const Document& document, const PageSetup& page,
     };
     if (document.has_section_table || document.has_final_section) measure(document.final_section);
     else if (page.layout_width > width) width = page.layout_width;
-    widths.resize(document.size());
-    heights.resize(document.size());
+    widths.assign(document.size(), 0);
+    heights.assign(document.size(), 0);
     if (page.layout_width) {
         sections_.assign(std::vector<SectionGeometry>(document.size()));
         view_field_pages_.assign(std::vector<std::vector<size_t>>(document.size()));

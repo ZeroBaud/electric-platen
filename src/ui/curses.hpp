@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdlib>
 // Keep byte-only DOS curses compatibility entirely behind the screen layer.
 #include <curses.h>
 #include <cwchar>
@@ -60,6 +61,21 @@ inline int mvaddnwstr(int row, int column, const wchar_t* text, int count) {
         length += ep::ui::dos::ascii(text + length, cells + length, limit - length, attributes, sizeof(wchar_t));
     }
     return length ? mvaddchnstr(row, column, cells, length) : OK;
+}
+namespace ep::ui {
+// Put plain text (characters 32 to 126 only) on a row, with the attributes set last, for
+// drawing the page. It goes straight into the row's cells: other calls copy it twice more.
+inline void put_plain(int row, int column, const char32_t* text, int count) {
+    count = std::min(count, COLS - column);
+    if (row < 0 || row >= LINES || column < 0 || count <= 0) return;
+    ep::ui::dos::ascii(text, stdscr->_y[row] + column, count, getattrs(stdscr), sizeof(char32_t));
+    // Tell the next refresh which cells to look at.
+    constexpr int nothing_changed = -1; // PDCurses calls it _NO_CHANGE.
+    int& first = stdscr->_firstch[row];
+    int& last = stdscr->_lastch[row];
+    if (first == nothing_changed || column < first) first = column;
+    last = std::max(last, column + count - 1);
+}
 }
 // Read a cell for shadow restoration.
 inline int mvin_wch(int row, int column, cchar_t* cell) {
@@ -192,6 +208,30 @@ inline wint_t shortcut_lower(wint_t character) {
     return character >= 'A' && character <= 'Z' ? character + ('a' - 'A') : character;
 #else
     return std::towlower(character);
+#endif
+}
+#if !defined(__DJGPP__)
+// Put plain text (characters 32 to 126 only) on a row, with the attributes set last.
+inline void put_plain(int row, int column, const char32_t* text, int count) {
+    constexpr int longest = 128;
+    wchar_t cells[longest];
+    for (int written = 0; written < count;) {
+        const int part = std::min(longest, count - written);
+        for (int cell = 0; cell < part; ++cell) cells[cell] = static_cast<wchar_t>(text[written + cell]);
+        mvaddnwstr(row, column + written, cells, part);
+        written += part;
+    }
+}
+#endif
+// Ask DOS for some working memory now, while a document is opening. Otherwise the first
+// letters typed have to wait for it, a page at a time.
+inline void warm_memory() {
+#if defined(__DJGPP__)
+    constexpr size_t working_memory = 192 * 1024, page = 4096;
+    if (auto* memory = static_cast<volatile char*>(std::malloc(working_memory))) {
+        for (size_t place = 0; place < working_memory; place += page) memory[place] = 0;
+        std::free(const_cast<char*>(memory));
+    }
 #endif
 }
 // Capitalize ASCII labels on DOS without adding missing functions to std.

@@ -32,14 +32,14 @@ public:
         gap_size_ = spare_for(gap_start_);
         store_.resize(gap_start_ + gap_size_);
     }
+    // Start again with this many equal items.
+    void assign(size_t count, const Item& item) { assign(std::vector<Item>(count, item)); }
     // Bring the gap closer to where the next change is expected, moving no more than
-    // `most_moves` items. True once it is near enough for that change to be quick.
+    // `most_moves` items. True once it is there.
     bool prepare(size_t index, size_t most_moves) {
-        constexpr size_t near_enough = 16;
         const size_t distance = index < gap_start_ ? gap_start_ - index : index - gap_start_;
-        if (distance <= near_enough) return true;
         const size_t moves = std::min(distance, most_moves);
-        move_gap(index < gap_start_ ? gap_start_ - moves : gap_start_ + moves);
+        if (moves) move_gap(index < gap_start_ ? gap_start_ - moves : gap_start_ + moves);
         return moves == distance;
     }
     void insert(size_t index, Item item) {
@@ -63,6 +63,16 @@ public:
         if (taken == added.size()) return;
         open_gap(first + taken, added.size() - taken);
         for (; taken < added.size(); ++taken) fill_gap(std::move(added[taken]));
+    }
+
+    // Put `added` equal items in the place of `removed` items from `first` on, without a list of them.
+    void replace(size_t first, size_t removed, size_t added, const Item& item) {
+        const size_t kept = std::min(removed, added);
+        for (size_t index = 0; index < kept; ++index) (*this)[first + index] = item;
+        erase(first + kept, removed - kept);
+        if (added == kept) return;
+        open_gap(first + kept, added - kept);
+        for (size_t index = kept; index < added; ++index) fill_gap(item);
     }
 
     // Just enough of an iterator to go through all items in order.

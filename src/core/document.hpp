@@ -6,6 +6,8 @@
 //
 // Every paragraph ends in an invisible paragraph mark (what Enter puts in),
 // which has character formatting of its own.
+#include <array>
+#include <optional>
 #include <cstdint>
 #include <compare>
 #include <functional>
@@ -145,7 +147,11 @@ public:
         const bool text = paragraphs_.prepare(paragraph, most_moves);
         const bool formats = char_format_ids_.prepare(paragraph, most_moves);
         const bool anchors = anchors_.prepare(paragraph, most_moves);
-        return text && formats && anchors;
+        const bool marks = mark_format_ids_.prepare(paragraph, most_moves);
+        const bool paragraph_formats = para_format_ids_.prepare(paragraph, most_moves);
+        const bool stamps = stamps_.prepare(paragraph, most_moves);
+        const bool sections = section_counts_.prepare(paragraph, most_moves);
+        return text && formats && anchors && marks && paragraph_formats && stamps && sections;
     }
     const std::u32string& operator[](size_t index) const { return paragraphs_[index]; }
 
@@ -157,11 +163,19 @@ public:
     void splice(size_t first, size_t count, const std::vector<ParagraphData>& replacement);
     // The same pair for undo, within this document only.
     StoredParagraph stored_paragraph(size_t paragraph) const;
+    // The same into a copy made earlier, reusing its memory.
+    void store_paragraph(size_t paragraph, StoredParagraph& copy) const;
     void restore(size_t first, size_t count, const std::vector<StoredParagraph>& replacement);
 
     // A number that changes whenever the paragraph does, and is never used twice,
     // even by another document. Layout and the screen compare it to find what to redo.
     uint32_t stamp(size_t paragraph) const { return stamps_[paragraph]; }
+    // Changes with every edit, and is never the same for two documents that differ.
+    uint32_t version() const { return version_; }
+    // How many paragraphs at the start and at the end no edit has touched since `version`.
+    // Nothing if that was too many edits ago to know.
+    struct Untouched { size_t before, after; };
+    std::optional<Untouched> untouched_since(uint32_t version) const;
     // How many section breaks the paragraph holds, kept up to date by every edit.
     size_t section_breaks(size_t paragraph) const { return section_counts_[paragraph]; }
     // Equal numbers mean the same formatting; cheaper to compare than the bytes.
@@ -228,14 +242,23 @@ private:
     std::vector<std::string> forward_bookmarks() const;
     GapList<std::u32string> paragraphs_;
     GapList<std::vector<uint32_t>> char_format_ids_;   // [paragraph][character], into char_formats_
-    std::vector<uint32_t> mark_format_ids_;                // [paragraph], into char_formats_
-    std::vector<uint32_t> para_format_ids_;                // [paragraph], into para_formats_
+    GapList<uint32_t> mark_format_ids_;                    // [paragraph], into char_formats_
+    GapList<uint32_t> para_format_ids_;                    // [paragraph], into para_formats_
     std::vector<FormatBytes> char_formats_{FormatBytes()};   // index 0 is the default
     std::vector<FormatBytes> para_formats_{FormatBytes()};   // index 0 is the default
     std::vector<SectionProperties> section_formats_;               // see kFirstSectionBreak
-    std::vector<uint32_t> stamps_;                                 // [paragraph], see stamp()
-    std::vector<uint32_t> section_counts_;                         // [paragraph], see section_breaks()
+    GapList<uint32_t> stamps_;                                     // [paragraph], see stamp()
+    GapList<uint32_t> section_counts_;                             // [paragraph], see section_breaks()
     void touch(size_t paragraph);   // gives a changed paragraph a new stamp
+    // The last few edits, so that whoever follows the document need not look through all of
+    // it for what changed. Each one leads from one version to the next.
+    struct Edit { uint32_t from_version = 0; Untouched untouched{}; };
+    static constexpr size_t kEditsRemembered = 16;
+    std::array<Edit, kEditsRemembered> recent_edits_{};
+    size_t next_edit_ = 0;          // the oldest one, to be overwritten next
+    uint32_t version_ = 0;
+    // Note an edit that left this many paragraphs at the start and at the end alone.
+    void note_edit(size_t before, size_t after);
     void renew_records();           // stamps and counts for a whole new document
     // Keep stamps and counts in step with paragraphs replaced from `first` on.
     void replace_records(size_t first, size_t removed, size_t added);

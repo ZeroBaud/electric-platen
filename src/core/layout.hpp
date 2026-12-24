@@ -106,7 +106,15 @@ public:
     // widths changed; the result is always the same as building from nothing.
     void build(const Document& doc, const PageSetup& page, const std::tm& clock = {}, int default_tab_twips = 720);
     // Get ready, a little at a time, for lines being added near this one. True when done.
-    bool prepare(size_t line, size_t most_moves) { return lines_.prepare(line, most_moves); }
+    bool prepare(size_t line, size_t paragraph, size_t most_moves) {
+        const bool lines = lines_.prepare(line, most_moves);
+        const bool columns = paragraph_columns_.prepare(paragraph, most_moves);
+        const bool heights = paragraph_heights_.prepare(paragraph, most_moves);
+        const bool stamps = stamps_.prepare(paragraph, most_moves);
+        const bool breaks = paragraph_breaks_.prepare(paragraph, most_moves);
+        const bool fields = paragraph_fields_.prepare(paragraph, most_moves);
+        return lines && columns && heights && stamps && breaks && fields;
+    }
     // Correct field widths after printed pagination discovers an extra page-number digit.
     bool hint_page_fields(const Document& document, size_t line, size_t page);
     // Page placement observes edits without scanning unchanged lines.
@@ -166,7 +174,12 @@ public:
 private:
     // Which changing fields a paragraph holds; both bits can be set.
     enum FieldKinds : unsigned char { PageField = 1, ClockField = 2 };
-    bool holds(FieldKinds kind) const; // Whether any paragraph has such a field.
+    // Whether any paragraph has such a field.
+    bool holds(FieldKinds kind) const { return (kind == PageField ? page_field_paragraphs_ : clock_field_paragraphs_) != 0; }
+    // Keep a paragraph's fields and the two counts above in step.
+    void set_fields(size_t paragraph, unsigned char fields);
+    size_t page_field_paragraphs_ = 0, clock_field_paragraphs_ = 0; // Paragraphs holding each kind.
+    uint32_t document_version_ = 0; // The document's version() this layout was built from.
     // Expand tabs and fields without burdening ordinary text wrapping.
     std::vector<Line> expanded_lines(const Document& document, size_t paragraph,
         const ParagraphLayout& properties, int left, int right, int first_left) const;
@@ -178,7 +191,7 @@ private:
     // Whether two neighbouring boxed paragraphs share one box.
     bool joined(const Document& doc, size_t first, size_t second) const;
     // Work out each section's width and height for all paragraphs.
-    void measure_sections(const Document& doc, const PageSetup& page, std::vector<int>& columns, std::vector<int>& heights);
+    void measure_sections(const Document& doc, const PageSetup& page, GapList<int>& columns, GapList<int>& heights);
     // Give the lines before `wanted` their final paragraph and page numbers.
     void settle(size_t wanted) const { if (numbered_ < wanted || renumbered_ < wanted) settle_lines(std::min(wanted, lines_.size())); }
     void settle_lines(size_t wanted) const;
@@ -206,15 +219,15 @@ private:
     mutable size_t changed_until_ = 0; // No line from here on was changed since pages were last counted.
     int body_lines_ = 54;
     int widest_columns_ = 65; // Widest section, independent of cursor position.
-    std::vector<int> paragraph_columns_; // Constant-time section width for screen drawing.
-    std::vector<int> paragraph_heights_; // Section text height for long-column page counting.
-    std::vector<uint32_t> stamps_; // The paragraph stamps this layout was built from.
-    std::vector<unsigned char> paragraph_breaks_; // Whether each paragraph held a section break then.
+    GapList<int> paragraph_columns_; // Constant-time section width for screen drawing.
+    GapList<int> paragraph_heights_; // Section text height for long-column page counting.
+    GapList<uint32_t> stamps_; // The paragraph stamps this layout was built from.
+    GapList<unsigned char> paragraph_breaks_; // Whether each paragraph held a section break then.
     int page_columns_ = 0, page_lines_ = 0; // The page setup it was built for.
     // The final section belongs to no paragraph, so its size is compared separately.
     SectionProperties final_properties_; // Layout also detects count, spacing and start changes.
     int final_width_ = 0, final_height_ = 0; // In twips; -1 when the page setup decides.
-    std::vector<unsigned char> paragraph_fields_; // FieldKinds of each paragraph.
+    GapList<unsigned char> paragraph_fields_; // FieldKinds of each paragraph.
     size_t first_note_ = 0; // Paragraph under the footnote divider; the paragraph count if none.
 };
 

@@ -83,10 +83,10 @@ static char32_t with_capitals(char32_t character, const FormatBytes& char_format
     return capitals && character >= U'a' && character <= U'z' ? character - (U'a' - U'A') : character;
 }
 
-// Page numbers and stored positions may move without changing the picture.
-// Whether two lines put the same characters in the same places, whatever their page.
+// Whether two lines look alike as far as their shape goes, whatever their page. Where they
+// start in the paragraph can't be seen, and moves for all lines below a typed letter.
 static bool same_arrangement(const Line& line, const Line& other) {
-    return line.start == other.start && line.length == other.length && line.last == other.last &&
+    return line.length == other.length && line.last == other.last &&
         line.footnotes == other.footnotes && line.blank == other.blank && line.origin == other.origin &&
         line.outside == other.outside && line.border_rule == other.border_rule && line.picture_row == other.picture_row &&
         line.picture_height == other.picture_height && line.picture_width == other.picture_width &&
@@ -113,7 +113,8 @@ bool Screen::row_unchanged(size_t row, size_t line_index, const RowPicture& draw
     return drawn.kind == RowPicture::Text && drawn.stamp == document.stamp(line.paragraph) &&
         !layout.has_fields(line.paragraph) && !document.section_breaks(line.paragraph) &&
         !drawn.mark_selected && drawn.selected_from == drawn.selected_to && !editor_.has_selection() &&
-        drawn.section_width == layout.columns_for(line.paragraph) && same_arrangement(line, drawn.line);
+        drawn.section_width == layout.columns_for(line.paragraph) && line.start == drawn.line.start &&
+        same_arrangement(line, drawn.line);
 }
 
 Screen::RowPicture Screen::picture_of(size_t row, size_t line_index, const RowPicture& drawn) const {
@@ -261,17 +262,13 @@ void Screen::draw_text_line(int screen_row, const Line& line, const RowPicture& 
         size_t end = std::min(line.length, right_edge - line.origin);
         if (selected) end = std::min(end, picture.selected_to);
         else if (index < picture.selected_from) end = std::min(end, picture.selected_from);
-        constexpr size_t longest = 128;
-        wchar_t cells[longest];
-        end = std::min(end, index + longest);
         const char32_t first_plain = settings.spaces ? U'!' : U' ';
         size_t at = index;
-        for (; at < end && formats[at] == known_format && characters[at] >= first_plain && characters[at] < 127; ++at)
-            cells[at - index] = static_cast<wchar_t>(characters[at]);
+        while (at < end && formats[at] == known_format && characters[at] >= first_plain && characters[at] < 127) ++at;
         if (at == index) return size_t(0);
         flush();
         attrset(selected ? format_attributes | A_REVERSE : format_attributes);
-        mvaddnwstr(screen_row, view.text_left + static_cast<int>(column - first_column_), cells, static_cast<int>(at - index));
+        ui::put_plain(screen_row, view.text_left + static_cast<int>(column - first_column_), characters + index, static_cast<int>(at - index));
         return at - index;
     };
     for (size_t index = 0; index < line.length; ++index) {
@@ -541,7 +538,8 @@ void Screen::draw_page(const ui::ViewGeometry& view, bool everything) {
     const int height = view.text_height;
     // Which line each window row shows. Beyond the end of the document it is no line at all.
     size_t line_index = layout.line_at_row(first_row_);
-    std::vector<size_t> line_indexes(static_cast<size_t>(height));
+    auto& line_indexes = row_lines_;
+    line_indexes.resize(static_cast<size_t>(height));
     for (size_t window_row = 0; window_row < line_indexes.size(); ++window_row) {
         if (line_index < layout.line_count() && layout.row_of(line_index) < first_row_ + window_row) ++line_index;
         line_indexes[window_row] = line_index;
@@ -551,7 +549,8 @@ void Screen::draw_page(const ui::ViewGeometry& view, bool everything) {
     if (!everything) shift_scrolled_rows(view.text_top);
     drawn_first_row_ = first_row_;
     // Most keys change one or two rows, so find those first and leave the rest alone.
-    std::vector<size_t> changed;
+    auto& changed = changed_rows_;
+    changed.clear();
     for (size_t window_row = 0; window_row < line_indexes.size(); ++window_row)
         if (everything || !row_unchanged(first_row_ + window_row, line_indexes[window_row], drawn_rows_[window_row]))
             changed.push_back(window_row);
@@ -569,7 +568,8 @@ void Screen::draw_page(const ui::ViewGeometry& view, bool everything) {
     } else {
         // Rows above the first change and below the last stay out of it altogether.
         const size_t first = changed.front(), last = changed.back();
-        std::vector<RowPicture> wanted(line_indexes.size());
+        auto& wanted = wanted_rows_;
+        wanted.resize(line_indexes.size());
         for (size_t window_row = first; window_row <= last; ++window_row)
             wanted[window_row] = picture_of(first_row_ + window_row, line_indexes[window_row], drawn_rows_[window_row]);
         if (!everything) shift_drawn_rows(wanted, static_cast<int>(first), static_cast<int>(last), view.text_top);

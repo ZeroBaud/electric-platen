@@ -85,6 +85,34 @@ char32_t display_char(char32_t character, bool special_field) {
 }
 
 // First-line width differs only for formatted paragraphs; the public wrapper stays plain.
+// Whether a paragraph holds nothing but letters, spaces and the like: no tab, break, new-line
+// character, field or section mark. One look at the text then saves several others.
+static bool only_ordinary(const std::u32string& text) {
+    // Taking off a space makes every control character very large, so one comparison finds
+    // those and the section marks, which lie above all real characters.
+    constexpr uint32_t ordinary_characters = kFirstSectionBreak - U' ';
+    const char32_t* character = text.data();
+    const char32_t* const end = character + text.size();
+    while (character != end && static_cast<uint32_t>(*character) - U' ' < ordinary_characters) ++character;
+    return character == end;
+}
+// Breaks ordinary text into lines, straight onto the end of `lines`, by the rules of
+// wrap_widths below: at the last space that fits, with further spaces hanging past the edge.
+static void wrap_ordinary(const std::u32string& text, size_t paragraph, size_t width, size_t first_width, std::vector<Line>& lines) {
+    size_t start = 0;
+    size_t available = std::max<size_t>(first_width, 1);
+    while (text.size() - start > available) {
+        size_t end = start + available;
+        while (end > start && text[end] != U' ') --end;
+        end = text[end] == U' ' ? end + 1 : start + available;   // or a word longer than the line
+        while (end < text.size() && text[end] == U' ') ++end;
+        if (end == text.size()) break;
+        lines.push_back({paragraph, start, end - start, false});
+        start = end;
+        available = std::max<size_t>(width, 1);
+    }
+    lines.push_back({paragraph, start, text.size() - start, true});
+}
 static std::vector<Line> wrap_widths(const std::u32string& text, size_t paragraph,
                                      size_t width, size_t first_width, bool column_breaks = false) {
     std::vector<Line> lines;
@@ -149,8 +177,11 @@ std::vector<Line> wrap(const std::u32string& text, size_t paragraph, size_t widt
 }
 
 // Inspect cached field flags without looking through stored text.
-bool Layout::holds(FieldKinds kind) const {
-    return std::any_of(paragraph_fields_.begin(), paragraph_fields_.end(), [&](unsigned char fields) { return (fields & kind) != 0; });
+void Layout::set_fields(size_t paragraph, unsigned char fields) {
+    unsigned char& held = paragraph_fields_[paragraph];
+    page_field_paragraphs_ += (fields & PageField ? 1U : 0U) - (held & PageField ? 1U : 0U);
+    clock_field_paragraphs_ += (fields & ClockField ? 1U : 0U) - (held & ClockField ? 1U : 0U);
+    held = fields;
 }
 
 void Layout::build(const Document& doc, const PageSetup& page, const std::tm& clock, int default_tab_twips) {
@@ -212,16 +243,19 @@ void Layout::build_pass(const Document& doc, const PageSetup& page) {
     if (page.layout_width) final_properties_ = doc.final_section;
     std::vector<Line> built;
     measure_sections(doc, page, paragraph_columns_, paragraph_heights_);
-    widest_columns_ = *std::max_element(paragraph_columns_.begin(), paragraph_columns_.end());
+    widest_columns_ = paragraph_columns_[0];
+    for (const int columns : paragraph_columns_) widest_columns_ = std::max(widest_columns_, columns);
     if (page.layout_width) {
         for (size_t paragraph = 0; paragraph < doc.size(); ++paragraph)
             widest_columns_ = std::max(widest_columns_, paragraph_columns_[paragraph] * sections_[paragraph].count +
                 sections_[paragraph].gap * (sections_[paragraph].count - 1));
     }
     first_note_ = first_note(doc);
-    stamps_.resize(doc.size());
-    paragraph_fields_.resize(doc.size());
-    paragraph_breaks_.resize(doc.size());
+    stamps_.assign(doc.size(), 0);
+    paragraph_fields_.assign(doc.size(), 0);
+    page_field_paragraphs_ = clock_field_paragraphs_ = 0;
+    paragraph_breaks_.assign(doc.size(), 0);
+    document_version_ = doc.version();
     page_columns_ = page.columns;
     page_lines_ = page.body_lines();
     const bool own_final = doc.has_section_table || doc.has_final_section;
@@ -230,7 +264,7 @@ void Layout::build_pass(const Document& doc, const PageSetup& page) {
     for (size_t paragraph = 0; paragraph < doc.size(); ++paragraph) {
         stamps_[paragraph] = doc.stamp(paragraph);
         paragraph_breaks_[paragraph] = doc.section_breaks(paragraph) != 0;
-        paragraph_fields_[paragraph] = fields_in(doc, paragraph, PageField, ClockField);
+        set_fields(paragraph, fields_in(doc, paragraph, PageField, ClockField));
         if (page.layout_width && (paragraph_fields_[paragraph] & PageField))
             view_field_pages_[paragraph].resize(doc[paragraph].size(), 1);
         append_paragraph(doc, paragraph, built);
@@ -252,10 +286,16 @@ bool Layout::update(const Document& doc, const PageSetup& page) {
     if (page.columns != page_columns_ || page.body_lines() != page_lines_) return false;
     // Paragraphs that are unchanged at the start and at the end of the document.
     const size_t shorter = std::min(old_size, new_size);
-    size_t before = 0, after = 0;
+    // The document knows where recent edits were; only their neighbourhood needs comparing.
+    const auto untouched = doc.untouched_since(document_version_).value_or(Document::Untouched{0, 0});
+    size_t before = std::min(untouched.before, shorter);
+    size_t after = std::min(untouched.after, shorter - before);
     while (before < shorter && stamps_[before] == doc.stamp(before)) ++before;
     while (after < shorter - before && stamps_[old_size - 1 - after] == doc.stamp(new_size - 1 - after)) ++after;
-    if (before == shorter && old_size == new_size) return true;
+    if (before == shorter && old_size == new_size) {
+        document_version_ = doc.version();
+        return true;
+    }
     // Nothing in common means another document, whose page size may differ too.
     if (before + after == 0) return false;
     // A section break sets the width of everything before it, so adding or removing one
@@ -271,9 +311,7 @@ bool Layout::update(const Document& doc, const PageSetup& page) {
     if (before && boxed(before - 1)) --before;
     if (after && boxed(new_size - after)) --after;
     const size_t old_end = old_size - after, new_end = new_size - after;
-    if (std::any_of(paragraph_breaks_.begin() + static_cast<std::ptrdiff_t>(before),
-                    paragraph_breaks_.begin() + static_cast<std::ptrdiff_t>(old_end), [](unsigned char held) { return held != 0; }))
-        return false;
+    for (size_t paragraph = before; paragraph < old_end; ++paragraph) if (paragraph_breaks_[paragraph]) return false;
     // Text added after the very last paragraph may start a section with another width.
     // Removing all of the last section's text may leave only sections of another width.
     if (old_end == old_size && (old_end == before || new_end == before)) return false;
@@ -292,21 +330,20 @@ bool Layout::update(const Document& doc, const PageSetup& page) {
         } else if (first_note_ >= old_end && first_note_ < old_size) return false; // That one lost its divider.
         first_note_ = note;
     }
-    const auto offset_in = [](auto& list, size_t index) { return list.begin() + static_cast<std::ptrdiff_t>(index); };
-    stamps_.erase(offset_in(stamps_, before), offset_in(stamps_, old_end));
-    stamps_.insert(offset_in(stamps_, before), new_end - before, 0);
+    document_version_ = doc.version();
+    const size_t replaced = old_end - before, replacing = new_end - before;
+    stamps_.replace(before, replaced, replacing, 0);
     if (page.layout_width)
-        view_field_pages_.replace(before, old_end - before, std::vector<std::vector<size_t>>(new_end - before));
-    paragraph_fields_.erase(offset_in(paragraph_fields_, before), offset_in(paragraph_fields_, old_end));
-    paragraph_fields_.insert(offset_in(paragraph_fields_, before), new_end - before, 0);
-    paragraph_breaks_.erase(offset_in(paragraph_breaks_, before), offset_in(paragraph_breaks_, old_end));
-    paragraph_breaks_.insert(offset_in(paragraph_breaks_, before), new_end - before, 0);
+        view_field_pages_.replace(before, replaced, std::vector<std::vector<size_t>>(replacing));
+    // Take the old paragraphs out of the field counts before their places are used again.
+    for (size_t paragraph = before; paragraph < old_end; ++paragraph) set_fields(paragraph, 0);
+    paragraph_fields_.replace(before, replaced, replacing, 0);
+    paragraph_breaks_.replace(before, replaced, replacing, 0);
     // Without a break among them, the changed paragraphs are all in one section: that of
     // the paragraph after them, or at the end of the document the one they already had.
-    const auto resize_section = [&](std::vector<int>& list) {
+    const auto resize_section = [&](GapList<int>& list) {
         const int value = list[old_end < old_size ? old_end : old_end - 1];
-        list.erase(offset_in(list, before), offset_in(list, old_end));
-        list.insert(offset_in(list, before), new_end - before, value);
+        list.replace(before, replaced, replacing, value);
     };
     if (old_end != new_end) {
         resize_section(paragraph_columns_);
@@ -319,7 +356,7 @@ bool Layout::update(const Document& doc, const PageSetup& page) {
     std::vector<Line> rebuilt;
     for (size_t paragraph = before; paragraph < new_end; ++paragraph) {
         stamps_[paragraph] = doc.stamp(paragraph);
-        paragraph_fields_[paragraph] = fields_in(doc, paragraph, PageField, ClockField);
+        set_fields(paragraph, fields_in(doc, paragraph, PageField, ClockField));
         if (page.layout_width && (paragraph_fields_[paragraph] & PageField))
             view_field_pages_[paragraph].resize(doc[paragraph].size(), 1);
         append_paragraph(doc, paragraph, rebuilt);
@@ -460,15 +497,29 @@ void Layout::append_paragraph(const Document& doc, size_t paragraph_index, std::
     const int left = std::clamp(cells(properties.left, twips_per_column), 0, page_width - 1);
     const int right = std::clamp(cells(properties.right, twips_per_column), 0, page_width - left - 1);
     const int first_left = std::clamp(left + cells(properties.first, twips_per_column), 0, page_width - right - 1);
-    auto paragraph_lines = wrap_widths(doc[paragraph_index], paragraph_index,
-        static_cast<size_t>(page_width - left - right), static_cast<size_t>(page_width - first_left - right), layout_width_ != 0);
-    // Expand only paragraphs containing wide objects; ordinary typing keeps its fast path.
     const auto& stored = doc[paragraph_index];
+    const auto width = static_cast<size_t>(page_width - left - right), first_width = static_cast<size_t>(page_width - first_left - right);
+    const bool ordinary = only_ordinary(stored);
+    const auto picture = picture_place(doc, paragraph_index);
+    // Most typing is in text with no spacing, border or alignment of its own: only the left
+    // edge is missing from its lines then, so they go straight where they belong.
+    if (ordinary && !picture && properties.alignment == ParagraphLayout::Left && !properties.border_sides &&
+        properties.before <= 0 && properties.after <= 0 && cells(properties.spacing, twips_per_line) <= 1) {
+        const size_t first_line = lines.size();
+        wrap_ordinary(stored, paragraph_index, width, first_width, lines);
+        for (size_t index = first_line; index < lines.size(); ++index)
+            lines[index].origin = static_cast<size_t>(index == first_line ? first_left : left);
+        return;
+    }
+    std::vector<Line> paragraph_lines;
+    if (ordinary) wrap_ordinary(stored, paragraph_index, width, first_width, paragraph_lines);
+    else paragraph_lines = wrap_widths(stored, paragraph_index, width, first_width, layout_width_ != 0);
+    // Expand only paragraphs containing wide objects; ordinary typing keeps its fast path.
     bool wide = false;
-    for (size_t offset = 0; offset < stored.size(); ++offset)
+    for (size_t offset = 0; !ordinary && offset < stored.size(); ++offset)
         if (stored[offset] == U'\t' || (stored[offset] >= 1 && stored[offset] <= 3 && is_field(doc.char_format(paragraph_index, offset)))) wide = true;
     if (wide) paragraph_lines = expanded_lines(doc, paragraph_index, properties, left, right, first_left);
-    if (const auto picture = picture_place(doc, paragraph_index))
+    if (picture)
         paragraph_lines = picture_lines(doc, paragraph_index, *picture, left, right);
     // Spacing rows precede their text and use its offset; line_of skips them.
     const auto blanks = [&](int count, size_t offset) {

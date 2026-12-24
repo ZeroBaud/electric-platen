@@ -90,9 +90,11 @@ public:
     // Get ready, a little at a time, for typing at the cursor, so that the first Enter in
     // a long document is as quick as the next. For idle moments; true when done.
     bool prepare_typing(size_t most_moves) {
-        const bool text = document_.prepare(cursor_.paragraph, most_moves);
-        if (page_.layout_width && !layout_.prepare_page_view(cursor_.paragraph, most_moves)) return false;
-        return layout_.prepare(line(), most_moves) && text;
+        // Enter puts its new paragraph after this one, and its new line after the cursor's.
+        const size_t next_paragraph = cursor_.paragraph + 1;
+        const bool text = document_.prepare(next_paragraph, most_moves);
+        if (page_.layout_width && !layout_.prepare_page_view(next_paragraph, most_moves)) return false;
+        return layout_.prepare(line() + 1, next_paragraph, most_moves) && text;
     }
     bool has_selection() const { return selection_start_ && *selection_start_ != cursor_; }
 
@@ -144,8 +146,16 @@ public:
         const auto place = page_view_.locate(line(), document_, layout_);
         return place.row - page_view_.at_row(place.row, document_, layout_).top;
     }
-    size_t column() const { return layout_.column_of(cursor_) + 1; }
-    size_t line() const { return layout_.line_of(cursor_); }
+    size_t column() const { return layout_.screen_column(line(), cursor_.offset) + 1; }
+    // Many parts of the screen ask, so the last answer is kept while it is still right.
+    size_t line() const {
+        if (line_revision_ != layout_.revision() || line_position_ != cursor_) {
+            line_ = layout_.line_of(cursor_);
+            line_position_ = cursor_;
+            line_revision_ = layout_.revision();
+        }
+        return line_;
+    }
 
 private:
     // Disjoint paragraph changes avoid retaining untouched paragraphs between matches.
@@ -165,14 +175,22 @@ private:
     };
     // One entry point records every document mutation, including compound edits.
     void change(const std::string& kind, const std::function<void()>& operation);
+    // Whether typing at the cursor only makes the last typing step longer.
+    bool extends_last_typing() const;
+    // Extend that step without copying what it already holds.
+    void extend_typing(const std::function<void()>& operation);
     // Stop coalescing after cursor movement, saving or a different command.
     void break_group() { group_.clear(); }
     std::vector<Step> history_;
     size_t history_position_ = 0, state_ = 0, saved_state_ = 0, next_state_ = 1;
     // Four megabytes: many large edits, and still modest for a 386 with extended memory.
     size_t history_limit_ = 4 * 1024 * 1024;
+    size_t history_bytes_ = 0; // Held by all steps together, so that no key has to add them up.
     std::string group_;
     bool changing_ = false;
+    // The last answer of line(), with the cursor and the layout it was for.
+    mutable size_t line_ = 0, line_revision_ = 0;
+    mutable Position line_position_{};
     std::vector<ParagraphData> clipboard_;
     // Section bytes are independent of the source document after Copy.
     std::vector<SectionProperties> clipboard_sections_;

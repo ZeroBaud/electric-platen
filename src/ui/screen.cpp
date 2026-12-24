@@ -72,6 +72,7 @@ int Screen::run() {
         ui::splash(settings_.palette, EP_VERSION, true);
     if (!startup_warning_.empty())
         ui::ask(redraw(), "Open", message_lines(startup_warning_), {"OK"});
+    ui::warm_memory();
     while (!quit_) {
         draw();
         if (settle_while_idle()) continue; // Something changed: draw it.
