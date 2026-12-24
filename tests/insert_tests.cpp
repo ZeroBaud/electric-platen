@@ -309,6 +309,72 @@ void pasted_sections() {
 }
 
 // Many breaks and edits anywhere, then everything undone and done again.
+// The bookmarks as text, to compare documents.
+std::string listed_bookmarks(const Editor& editor) {
+    std::string list;
+    for (const auto& bookmark : editor.bookmarks())
+        list += bookmark.name + " " + std::to_string(bookmark.start.paragraph) + ":" + std::to_string(bookmark.start.offset) + "-" +
+            std::to_string(bookmark.end.paragraph) + ":" + std::to_string(bookmark.end.offset) + "|";
+    return list;
+}
+
+void bookmarks() {
+    Editor editor;
+    editor.type(U"first words"); editor.enter(); editor.type(U"second line"); editor.enter(); editor.type(U"third");
+    editor.place_cursor({1, 0}); editor.place_cursor({1, 6}, true);
+    require(!editor.set_bookmark("Second"), "a new bookmark is not a move");
+    require(editor.has_selection() && editor.selection()->second == Position{1, 6}, "the selection stays");
+    editor.place_cursor({0, 5});
+    editor.set_bookmark("Spot");
+    require(listed_bookmarks(editor) == "Spot 0:5-0:5|Second 1:0-1:6|", "listed in the order of the text");
+
+    // The same name again moves it, however it is written, and Undo puts it back.
+    editor.place_cursor({2, 1});
+    require(editor.set_bookmark("SPOT") && listed_bookmarks(editor) == "Second 1:0-1:6|SPOT 2:1-2:1|", "moved, not doubled");
+    editor.undo();
+    require(listed_bookmarks(editor) == "Spot 0:5-0:5|Second 1:0-1:6|", "undo puts it back");
+    editor.redo();
+    require(listed_bookmarks(editor) == "Second 1:0-1:6|SPOT 2:1-2:1|", "redo moves it again");
+
+    require(editor.go_to_bookmark("second") && editor.selection()->first == Position{1, 0} && editor.cursor() == Position{1, 6}, "goes to its text");
+    require(editor.go_to_bookmark("Spot") && !editor.has_selection() && editor.cursor() == Position{2, 1}, "goes to a single place");
+    require(!editor.go_to_bookmark("nowhere") && editor.cursor() == Position{2, 1}, "an unknown name goes nowhere");
+
+    // A stretch over several paragraphs, moved by typing in front of it, survives saving.
+    editor.place_cursor({0, 6}); editor.place_cursor({2, 5}, true);
+    editor.set_bookmark("Across");
+    editor.place_cursor({0, 0}); editor.type(U"The ");
+    require(listed_bookmarks(editor) == "Across 0:10-2:5|Second 1:0-1:6|SPOT 2:1-2:1|", "typing moves bookmarks along");
+    const TemporaryFile file("epmark");
+    editor.save(file.path, Editor::FileFormat::Word);
+    Editor reopened;
+    reopened.load(file.path);
+    require(listed_bookmarks(reopened) == listed_bookmarks(editor), "saved and read back");
+
+    editor.delete_bookmark("Across");
+    require(listed_bookmarks(editor) == "Second 1:0-1:6|SPOT 2:1-2:1|", "deleted");
+    editor.undo();
+    require(listed_bookmarks(editor) == "Across 0:10-2:5|Second 1:0-1:6|SPOT 2:1-2:1|", "undo brings it back");
+    const auto before = contents(editor.document());
+    editor.delete_bookmark("nothing");
+    require(contents(editor.document()) == before, "deleting nothing changes nothing");
+
+    // Footnotes in between keep their links.
+    editor.place_cursor({0, 3}); editor.insert_note(); editor.type(U"note");
+    editor.place_cursor({0, 0}); editor.place_cursor({1, 2}, true);
+    editor.set_bookmark("Second");
+    check_notes(editor.document(), 1);
+    editor.undo(); check_notes(editor.document(), 1);
+
+    for (const char* bad : {"", "1st", "two words", "a:b", "_x", "abcdefghijklmnopqrstuvwxyzabcdef"}) {
+        require(!bookmark_name_problem(bad).empty(), std::string("refuses the name ") + bad);
+        bool refused = false;
+        try { editor.set_bookmark(bad); } catch (const std::invalid_argument&) { refused = true; }
+        require(refused, "a bad name never reaches the document");
+    }
+    require(bookmark_name_problem("Part_2").empty(), "accepts letters, digits and _");
+}
+
 void random_breaks() {
     std::mt19937 random(1961);
     const BreakKind kinds[] = {BreakKind::SamePage, BreakKind::NextPage, BreakKind::OddPage, BreakKind::EvenPage, BreakKind::Page, BreakKind::Column};
@@ -349,7 +415,7 @@ void random_breaks() {
 
 int main() {
     try {
-        sections(); numbering_goes_on(); columns_and_pages(); footnotes(); note_numbers(); inserted_files(); pasted_sections(); random_breaks();
+        sections(); numbering_goes_on(); columns_and_pages(); footnotes(); note_numbers(); inserted_files(); pasted_sections(); bookmarks(); random_breaks();
         std::cout << "Insert menu passed, " << checks << " checks\n";
         return 0;
     } catch (const std::exception& error) { std::cerr << "Insert menu: " << error.what() << "\n"; return 1; }

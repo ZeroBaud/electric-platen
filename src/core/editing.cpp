@@ -100,7 +100,7 @@ void Editor::extend_typing(const std::function<void()>& operation) {
     history_limit(history_limit_);
     modified_ = state_ != saved_state_;
 }
-void Editor::change(const std::string& kind, const std::function<void()>& operation) {
+void Editor::change(const std::string& kind, const std::function<void()>& operation, std::pair<size_t, size_t> others) {
     if (kind == "typing" && extends_last_typing()) { extend_typing(operation); return; }
     Step step;
     const size_t original_size = document_.size();
@@ -109,6 +109,8 @@ void Editor::change(const std::string& kind, const std::function<void()>& operat
         first = std::min(first, selection_start_->paragraph);
         last = std::max(last, selection_start_->paragraph);
     }
+    first = std::min(first, others.first);
+    last = std::max(last, others.second);
     // Joins can consume the adjacent paragraph; include it before mutating.
     if (kind == "backspace" && first > 0 && (has_selection() || cursor_.offset == 0)) --first;
     // Deleting a page or section break takes its paragraph's end with it.
@@ -130,7 +132,8 @@ void Editor::change(const std::string& kind, const std::function<void()>& operat
     bool whole = kind == "paste";
     // Typing at the cursor removes nothing, and one deleted character removes at
     // most its own reference; copying a long document for those would be felt.
-    const bool inserts = !has_selection() && (kind == "typing" || kind == "enter" || kind == "footnote");
+    const bool inserts = kind == "bookmark" ||
+        (!has_selection() && (kind == "typing" || kind == "enter" || kind == "footnote"));
     const bool deletes_one = !has_selection() && (kind == "backspace" || kind == "delete");
     const Position deleted = kind == "backspace" && cursor_.offset ? Position{cursor_.paragraph, cursor_.offset - 1} : cursor_;
     for (size_t paragraph = first; !inserts && paragraph <= last; ++paragraph)

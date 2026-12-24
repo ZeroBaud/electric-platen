@@ -19,6 +19,19 @@ namespace ep {
 // What Insert > Break can put in. The section kinds have the numbers Word stores (bkc, MS 1989).
 enum class BreakKind { SamePage = 0, NextPage = 2, OddPage = 3, EvenPage = 4, Page, Column };
 
+// A named place or stretch of text.
+struct Bookmark {
+    std::string name;
+    Position start, end;   // the same for a single spot
+};
+// The file format allows more, but we found no description of Word's own rules for names.
+// These are the ones that are safe: letters, digits and _, starting with a letter.
+constexpr size_t kLongestBookmarkName = 31;
+// Why a name can't be used, or nothing if it can.
+std::string bookmark_name_problem(const std::string& name);
+// Names that differ only in capitals would be too easy to mix up.
+bool same_bookmark_name(const std::string& left, const std::string& right);
+
 class Editor {
 public:
     Editor() { relayout(); }
@@ -125,6 +138,13 @@ public:
     // Insert > File: put everything in another file at the cursor, as one change. Returns what
     // the user should know, or nothing. Throws if the file can't be read, or can't be kept whole.
     std::string insert_file(const std::string& path);
+    // All bookmarks, in the order of the text.
+    std::vector<Bookmark> bookmarks() const;
+    // Name the selection, or the cursor's place. True if a bookmark of that name moved here.
+    bool set_bookmark(const std::string& name);
+    void delete_bookmark(const std::string& name);
+    // Select a bookmark's text, or put the cursor at its place. False if there is none.
+    bool go_to_bookmark(const std::string& name);
     // Select the word under the pointer without copying document text.
     void select_word(Position position);
 
@@ -215,7 +235,11 @@ private:
     bool in_note(size_t paragraph) const;
     Position note_place(Anchor::Kind kind, size_t number) const;
     // One entry point records every document mutation, including compound edits.
-    void change(const std::string& kind, const std::function<void()>& operation);
+    // `others` are changed paragraphs away from the cursor, first and last.
+    void change(const std::string& kind, const std::function<void()>& operation,
+                std::pair<size_t, size_t> others = {static_cast<size_t>(-1), 0});
+    // Take away a bookmark and, if asked, put it at a new place, as one change.
+    void replace_bookmark(const std::string& name, const std::optional<Bookmark>& replacement);
     // Whether typing at the cursor only makes the last typing step longer.
     bool extends_last_typing() const;
     // Extend that step without copying what it already holds.

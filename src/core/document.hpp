@@ -162,6 +162,8 @@ public:
 
     // Bookmark ends, note and sequence marks in one paragraph, without copying its text.
     const std::vector<Anchor>& anchors(size_t paragraph) const { return anchors_[paragraph]; }
+    // Bookmarks are not seen in the text, so changing them needs no new layout.
+    void set_anchors(size_t paragraph, std::vector<Anchor> anchors) { anchors_[paragraph] = std::move(anchors); }
     // Export one paragraph without losing opaque formatting bytes.
     ParagraphData paragraph_data(size_t paragraph) const;
     // Replace complete paragraphs for history and formatted clipboard insertion.

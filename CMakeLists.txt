@@ -64,6 +64,7 @@ add_library(ep_ui STATIC
   src/ui/menu.cpp
   src/ui/dialogs.cpp
   src/ui/drop_list.cpp
+  src/ui/bookmark_dialog.cpp
   src/ui/break_dialog.cpp
   src/ui/color_dialog.cpp
   src/ui/file_dialog.cpp

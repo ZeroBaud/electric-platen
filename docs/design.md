@@ -376,6 +376,9 @@ To do (not yet placed in the order above):
   the foot of their page in Layout, and marks other than numbers.
 - Built: Insert > File. It pastes the other file, so notes, bookmarks and sections come along.
   Its last section takes the page layout of the place it lands in. It is a copy, not a link.
+- Built: Insert > Bookmark: add, move, go to and delete. We found no description of Word's
+  rules for names, so ours are cautious: letters, digits and _, starting with a letter, at most
+  31 characters. Names that differ only in capitals count as the same.
 - Edit > Go To, and File > Close.
 - Insert > Page Numbers and Picture (pictures and page formatting: below).
 - The View menu in Word's order: Layout first, then Ribbon, Ruler and Status

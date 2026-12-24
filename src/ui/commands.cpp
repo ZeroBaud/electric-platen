@@ -112,7 +112,7 @@ std::vector<ui::Menu> menus(const ViewSettings& settings, const Editor& editor) 
             editor.in_note() ? MenuItem{"Leave Foot&note", FOOTNOTE, "Goes back to the footnote's number in the text"}
                              : MenuItem{"Foot&note", FOOTNOTE, "Adds a number here and lets you write the note"},
             {"&File...", INSERT_FILE, "Puts everything in another file here"},
-            {"Book&mark...", BOOKMARK, "Names a place in the text", false},
+            {"Book&mark...", BOOKMARK, "Names a place in the text, to go back to it"},
             {"Page N&umbers...", PAGE_NUMBERS, "Prints a number on every page", false},
             {"", 0, ""},
             {"&Annotation", ANNOTATION, "Adds a remark for others to read", false},
@@ -241,6 +241,11 @@ void Screen::command(int id) {
             }
             break;
         case INSERT_FILE: do_insert_file(); break;
+        case BOOKMARK: {
+            const auto done = ui::bookmark_dialog(redraw(), editor_);
+            if (!done.empty()) message(done);
+            break;
+        }
         case PRINTER_SETUP: printer_dialog(); break;
         default: break;
     }

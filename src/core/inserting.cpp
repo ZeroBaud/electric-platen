@@ -1,5 +1,7 @@
 // The commands of the Insert menu.
 #include <algorithm>
+#include <map>
+#include <set>
 #include <stdexcept>
 #include <vector>
 
@@ -169,6 +171,96 @@ bool Editor::other_end_of_note() {
         const auto& note = document_[text.paragraph];
         text.offset = std::min<size_t>(note.size(), note.size() > 1 && note[0] == kNoteNumber && note[1] == U' ' ? 2 : 1);
         place_cursor(text);
+        return true;
+    }
+    return false;
+}
+
+std::string bookmark_name_problem(const std::string& name) {
+    const auto letter = [](char character) { return (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z'); };
+    if (name.empty()) return "Type a name for the bookmark.";
+    if (!letter(name.front())) return "A name starts with a letter.";
+    for (const char character : name)
+        if (!letter(character) && !(character >= '0' && character <= '9') && character != '_')
+            return "Use only letters, digits and _ in a name.";
+    if (name.size() > kLongestBookmarkName) return "The name is too long.";
+    return {};
+}
+
+bool same_bookmark_name(const std::string& left, const std::string& right) {
+    const auto lower = [](char character) { return character >= 'A' && character <= 'Z' ? static_cast<char>(character + 32) : character; };
+    return std::equal(left.begin(), left.end(), right.begin(), right.end(),
+                      [&](char one, char other) { return lower(one) == lower(other); });
+}
+
+std::vector<Bookmark> Editor::bookmarks() const {
+    std::vector<Bookmark> found;
+    std::map<std::string, Position> ends;
+    for (size_t paragraph = 0; paragraph < document_.size(); ++paragraph)
+        for (const auto& anchor : document_.anchors(paragraph)) {
+            const Position place{paragraph, anchor.offset};
+            if (anchor.kind == Anchor::BookmarkStart) found.push_back({anchor.name, place, place});
+            if (anchor.kind == Anchor::BookmarkEnd) ends[anchor.name] = place;
+        }
+    for (auto& bookmark : found) {
+        if (const auto end = ends.find(bookmark.name); end != ends.end()) bookmark.end = end->second;
+        // Word itself wrote a document with the end first.
+        if (bookmark.end < bookmark.start) std::swap(bookmark.start, bookmark.end);
+    }
+    std::stable_sort(found.begin(), found.end(), [](const Bookmark& left, const Bookmark& right) { return left.start < right.start; });
+    return found;
+}
+
+void Editor::replace_bookmark(const std::string& name, const std::optional<Bookmark>& replacement) {
+    const auto belongs = [&](const Anchor& anchor) {
+        return (anchor.kind == Anchor::BookmarkStart || anchor.kind == Anchor::BookmarkEnd) && same_bookmark_name(anchor.name, name);
+    };
+    // Only the paragraphs that lose or gain an end change.
+    std::set<size_t> paragraphs;
+    for (size_t paragraph = 0; paragraph < document_.size(); ++paragraph)
+        if (std::any_of(document_.anchors(paragraph).begin(), document_.anchors(paragraph).end(), belongs)) paragraphs.insert(paragraph);
+    if (replacement) { paragraphs.insert(replacement->start.paragraph); paragraphs.insert(replacement->end.paragraph); }
+    if (paragraphs.empty()) return;
+    break_group();
+    change("bookmark", [&] {
+        for (const size_t paragraph : paragraphs) {
+            auto anchors = document_.anchors(paragraph);
+            std::erase_if(anchors, belongs);
+            const auto add = [&](Anchor::Kind kind, Position place) {
+                if (place.paragraph != paragraph) return;
+                Anchor anchor;
+                anchor.kind = kind;
+                anchor.offset = place.offset;
+                anchor.name = replacement->name;
+                anchors.push_back(anchor);
+            };
+            if (replacement) {
+                add(Anchor::BookmarkStart, replacement->start);
+                add(Anchor::BookmarkEnd, replacement->end);
+            }
+            document_.set_anchors(paragraph, std::move(anchors));
+        }
+    }, {*paragraphs.begin(), *paragraphs.rbegin()});
+    break_group();
+}
+
+bool Editor::set_bookmark(const std::string& name) {
+    if (const auto problem = bookmark_name_problem(name); !problem.empty()) throw std::invalid_argument(problem);
+    const auto existing = bookmarks();
+    const bool moves = std::any_of(existing.begin(), existing.end(),
+                                   [&](const Bookmark& bookmark) { return same_bookmark_name(bookmark.name, name); });
+    const auto range = selection().value_or(std::pair{cursor_, cursor_});
+    replace_bookmark(name, Bookmark{name, range.first, range.second});
+    return moves;
+}
+
+void Editor::delete_bookmark(const std::string& name) { replace_bookmark(name, std::nullopt); }
+
+bool Editor::go_to_bookmark(const std::string& name) {
+    for (const auto& bookmark : bookmarks()) {
+        if (!same_bookmark_name(bookmark.name, name)) continue;
+        place_cursor(bookmark.start);
+        if (bookmark.start < bookmark.end) place_cursor(bookmark.end, true);
         return true;
     }
     return false;

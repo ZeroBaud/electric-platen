@@ -157,6 +157,9 @@ bool choice_dialog(const Redraw& redraw, const std::string& title, std::vector<C
 // Choose what kind of break to insert. Nothing on Cancel or Esc.
 std::optional<BreakKind> break_dialog(const Redraw& redraw);
 
+// Add, delete or go to bookmarks. Returns what was done, for the message line.
+std::string bookmark_dialog(const Redraw& redraw, Editor& editor);
+
 // Grouped check boxes edit a draft; the caller applies it only after OK.
 bool preferences_dialog(const Redraw& redraw, ViewSettings& draft, Palette& palette, const Redraw& save_colors);
 
