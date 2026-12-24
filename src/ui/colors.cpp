@@ -273,6 +273,18 @@ void paragraph_shade(int row, int left, int width, unsigned percent,unsigned col
     const auto page = effective_color(active_palette, ColorPart::Text);
     const auto surface = coloured ? paragraph_surface(percent,color) : page.background;
     const auto shade=from_utf8(symbol(percent<34 ? Symbol::ShadeLight : percent<67 ? Symbol::ShadeMedium : Symbol::ShadeDark));
+#if defined(__DJGPP__)
+    if (!coloured) {
+        // Straight into the window's cells: a shaded line is drawn again for every letter typed in it.
+        const chtype pattern = dos_screen_byte(shade.front());
+        chtype* const cells = stdscr->_y[row];
+        const int last = std::min(left + width, COLS);
+        for (int column = std::max(left, 0); column < last; ++column)
+            if ((cells[column] & A_CHARTEXT) == ' ') cells[column] = (cells[column] & ~A_CHARTEXT) | pattern;
+        touchline(stdscr, row, 1);
+        return;
+    }
+#endif
     for (int column = left; column < left + width; ++column) {
         cchar_t cell{};
         wchar_t characters[CCHARW_MAX]{};
@@ -282,13 +294,7 @@ void paragraph_shade(int row, int left, int width, unsigned percent,unsigned col
         getcchar(&cell, characters, &attributes, &pair, nullptr);
         if (!coloured) {
             if (characters[0]==L' ') {
-                characters[0]=static_cast<wchar_t>(
-#if defined(__DJGPP__)
-                    dos_screen_byte(shade.front())
-#else
-                    shade.front()
-#endif
-                );
+                characters[0] = static_cast<wchar_t>(shade.front());
                 setcchar(&cell,characters,attributes,pair,nullptr);
                 mvadd_wch(row,column,&cell);
             }
