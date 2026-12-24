@@ -37,7 +37,8 @@ edge" it holds the distance.
 | Style sheet name, printer name | 0x1E, 0x62 | CLAUDE, OCTOBER, CHARTEST, LETTER |
 | Document options (dop): revision marks, widow control, hidden text, outline, printer checksum, default tab width, style sheet checksum | 0x6C-0x73 | all; revision marks: CLAUDE, DELETE |
 | Code page | 0x7E | all |
-| Page table, running head table, paragraph heights | 0x76, 0x7C, paragraph pages | Word's own caches. MS 1989: others must not create them; drop them after an edit |
+| Page table, running head table | 0x76, 0x7C | Word's own caches. MS 1989: others must not create them; drop them after an edit |
+| Paragraph heights | paragraph pages | Word's own cache. Written as six zero bytes each, as Word does before it has worked them out |
 
 Revision marks: added text has chp.fNew (byte 3, 0x08); deleted text stays in
 the file with strikethrough (0x02). A footnote's text follows the body text and
@@ -169,6 +170,28 @@ Unrelated section values, PAP/CHP bytes and anchors are retained. Numbering and
 note placement are saved but not shown. A terminal form feed's implicit empty
 paragraph is not an additional imported section; see "The last section" below. No unproven
 SETB encoding for equal endpoints is written. Word reopening is untested.
+
+### The version byte
+
+MS 1989 asks other programs to write version 3, so that Word ignores the paragraph heights they
+leave out. Seen on 2026-12-24 in Word 5.5: it then also ignores what is new in 5.5, and showed our
+centered number at the bottom as "from top 10.25 in, from left edge 7.25 in". With version 7 the
+same file was read as meant. So we write 7, together with the table of heights. Word's own new
+file holds only zeros there, and so does ours.
+
+### Page numbers
+
+Seen in Word 5.5's own box and files on 2026-12-24. The distance is always stored from the top of
+the page: 0.5 in from the bottom of an 11 in page is 15120 twips (10.5 in). Left margin, center and
+right margin are alignment 3, 2 and 1; the distance from the left edge is kept beside them.
+
+Word leaves out bytes at the end of the section properties that have standard values. For a number
+at the top it wrote 17 bytes. Opened again and changed, the same section came back with all 34, so
+these are the standard values: 1 column, header 720, footer 15120, column gap 720, gutter 0, page
+number 720 from the top and 10440 from the left, line numbers 576 from the text, every line.
+We used to read them as zero. We write 30 bytes, as Word mostly does, or 34 when the last four differ.
+Not known: which number Word prints when a section that restarts begins in the middle of a page.
+We go on counting there. After z we write aa, bb; Word was not asked.
 
 ### The last section
 

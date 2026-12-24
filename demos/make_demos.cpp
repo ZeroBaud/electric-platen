@@ -125,10 +125,9 @@ SectionProperties page(unsigned columns = 1, bool same_page = false) {
     SectionProperties section;
     section.left_margin = kInch;
     section.columns = columns;
-    section.column_spacing = columns > 1 ? gap : 0;
+    if (columns > 1) section.column_spacing = gap;
     section.column_width = static_cast<uint16_t>((text_width - gap * (static_cast<int>(columns) - 1)) / static_cast<int>(columns));
     section.break_kind = same_page ? 0 : 2;
-    section.header_top = section.footer_top = kInch / 2;
     return section;
 }
 

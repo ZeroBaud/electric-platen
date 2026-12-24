@@ -39,9 +39,9 @@ constexpr size_t kVersionField = 0x74;
 constexpr size_t kCodePageField = 0x7E;
 
 constexpr uint16_t kWordIdent = 0xBE31, kWordIdentOle = 0xBE32, kWordTool = 0xAB00;
-// MS 1989, Character And Paragraph Formatting: third-party writers omit PHEs
-// and must use version5_0OEM so Word ignores paragraph heights.
-constexpr unsigned char kWriterVersion = 3;
+// Word 5.5's own number. With a lower one it ignores what only 5.5 knows, such as a page number at
+// the bottom or in the center (seen in Word itself). It also says that paragraph heights are stored.
+constexpr unsigned char kWriterVersion = 7;
 // DOP begins at FIB byte 108 and contains flags followed by three words.
 constexpr size_t kDocumentOptions = 108;
 // The autosave flags follow the version byte; bit zero is fAsvFormatted.
@@ -111,18 +111,32 @@ std::vector<Run> read_format_pages(std::string_view bytes, size_t first_page, si
     return runs;
 }
 
+// What Word takes for the section bytes a file leaves out. The page size and margins are on pp. 113-114
+// of the Write reference. The rest was seen in Word 5.5: it wrote only 17 bytes for a number at the top,
+// and all of these for a number at the bottom, while its box showed the same values both times.
+std::string standard_section() {
+    std::string bytes(34, '\0'); // Full SEP size in MS 1989.
+    put16(bytes, 2, 15840); // page height
+    put16(bytes, 4, 12240); // page width
+    put16(bytes, 6, 65535); // page numbers continue
+    put16(bytes, 8, 1440); // top margin
+    put16(bytes, 10, 12960); // height of the text
+    put16(bytes, 12, 1800); // left margin
+    put16(bytes, 14, 8640); // width of the text
+    bytes[17] = 1; // one column
+    put16(bytes, 18, 720); // header, from the top of the page
+    put16(bytes, 20, 15120); // footer, from the top of the page
+    put16(bytes, 22, 720); // space between columns
+    put16(bytes, 26, 720); // page number, from the top of the page
+    put16(bytes, 28, 10440); // page number, from the left edge
+    put16(bytes, 30, 576); // line numbers, from the text
+    bytes[32] = 1; // every line is numbered
+    return bytes;
+}
+
 // Expand FSEP against default SEP values (MS 1989, FSEP and SEP).
 SectionProperties decode_section(std::string_view prefix, WordInfo& info) {
-    std::string expanded(34, '\0'); // Full SEP size in MS 1989.
-    // Write reference pp. 113-114 supplies the base geometry; Word 5.5 uses FFFF for continuation.
-    put16(expanded, 2, 15840);
-    put16(expanded, 4, 12240);
-    put16(expanded, 6, 65535);
-    put16(expanded, 8, 1440);
-    put16(expanded, 10, 12960);
-    put16(expanded, 12, 1800);
-    put16(expanded, 14, 8640);
-    expanded[17] = 1; // Omitted cColumns means one column (WINNERS).
+    std::string expanded = standard_section();
     expanded.replace(0, std::min(prefix.size(), expanded.size()), prefix.substr(0, 34));
     if (prefix.size() > 34) info.not_understood.push_back("Section properties exceed the documented 34 bytes.");
     if ((static_cast<unsigned char>(expanded[33]) & 0xE0) != 0)
@@ -197,16 +211,11 @@ std::string encode_section(const SectionProperties& section) {
     result[33] = static_cast<char>(static_cast<unsigned char>(result[33]) | (section.page_number_bottom << 2));
     result[33] = static_cast<char>(static_cast<unsigned char>(result[33]) | (section.page_number_alignment << 3));
     // Compare against the expanded default, rather than trimming meaningful zero values.
-    std::string defaults(34, '\0');
-    put16(defaults, 2, 15840);
-    put16(defaults, 4, 12240);
-    put16(defaults, 6, 65535);
-    put16(defaults, 8, 1440);
-    put16(defaults, 10, 12960);
-    put16(defaults, 12, 1800);
-    put16(defaults, 14, 8640);
-    defaults[17] = 1;
-    while (!result.empty() && result.back() == defaults[result.size() - 1]) result.pop_back();
+    const std::string defaults = standard_section();
+    if (result == defaults) return {};
+    // Word writes the rest even when it is standard; only the line number settings and the last flags are left out.
+    constexpr size_t usual_length = 30;
+    if (result.compare(usual_length, std::string::npos, defaults, usual_length, std::string::npos) == 0) result.resize(usual_length);
     return result;
 }
 
@@ -288,11 +297,15 @@ const FormatBytes& format_at(const std::vector<Run>& runs, uint32_t file_positio
     return found == runs.end() ? default_format : found->format;
 }
 
+// MS 1989 "PHE", after the runs on a page of paragraph formats: lines, column width and line height.
+// Word writes all zeros for a height it hasn't worked out, and so do we.
+constexpr size_t kParagraphHeightSize = 6;
+
 // Adds formatting pages holding `runs` to the end of `output`, in the layout
 // read_format_pages describes. Runs fill a page from the top and formatting
 // from the bottom, until they meet; identical formatting is stored once per
 // page.
-void write_format_pages(std::string& output, const std::vector<Run>& runs, uint32_t page_text_start) {
+void write_format_pages(std::string& output, const std::vector<Run>& runs, uint32_t page_text_start, size_t height_size) {
     size_t run_index = 0;
     do {
         std::string page(kPageSize, static_cast<char>(0xDC));
@@ -304,11 +317,11 @@ void write_format_pages(std::string& output, const std::vector<Run>& runs, uint3
         while (run_index < runs.size()) {
             const Run& run = runs[run_index];
             size_t format_offset = 0xFFFF;
-            size_t space_needed = 6;
+            size_t space_needed = 6 + height_size;
             auto found = std::find_if(stored_formats.begin(), stored_formats.end(),
                                       [&](const auto& stored) { return stored.first == run.format; });
             if (!run.format.empty() && found == stored_formats.end()) space_needed += 1 + run.format.size();
-            if (next_run_at + space_needed > formats_start) break;
+            if (next_run_at + run_count * height_size + space_needed > formats_start) break;
             if (!run.format.empty()) {
                 if (found != stored_formats.end()) {
                     format_offset = found->second;
@@ -328,6 +341,7 @@ void write_format_pages(std::string& output, const std::vector<Run>& runs, uint3
             ++run_index;
         }
         if (run_count == 0 && run_index < runs.size()) throw std::runtime_error("Formatting too large to save");
+        page.replace(next_run_at, run_count * height_size, run_count * height_size, '\0');
         page[127] = static_cast<char>(run_count);
         output += page;
     } while (run_index < runs.size());
@@ -1000,9 +1014,9 @@ std::string format_word(const Document& document, const WordInfo& info, size_t& 
     std::string output = write_header_values(info, text_end);
     output += text;
     output.resize((output.size() + kPageSize - 1) / kPageSize * kPageSize, static_cast<char>(0xDC));
-    write_format_pages(output, encoded.char_runs, kPageSize);
+    write_format_pages(output, encoded.char_runs, kPageSize, 0);
     const size_t para_format_page = output.size() / kPageSize;
-    write_format_pages(output, encoded.para_runs, kPageSize);
+    write_format_pages(output, encoded.para_runs, kPageSize, kParagraphHeightSize);
     write_anchors(output, document, text.size());
     const size_t section_page = write_sections(output, encoded.sections, text.size());
     const size_t summary_page = output.size() / kPageSize;

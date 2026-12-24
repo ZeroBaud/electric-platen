@@ -732,7 +732,7 @@ TEST(word_saved_text_matches_word_byte_for_byte) {
         CHECK(text_end_of(saved) == text_end_of(original));
         CHECK(saved.compare(128, text_end_of(original) - 128, original, 128, text_end_of(original) - 128) == 0);
         CHECK(saved.compare(0x1E, 0x60 - 0x1E, original, 0x1E, 0x60 - 0x1E) == 0);   // style sheet name
-        CHECK(saved[0x74] == 3 && saved[0x7E] == original[0x7E]);                // version, code page
+        CHECK(saved[0x74] == 7 && saved[0x7E] == original[0x7E]);                // version, code page
     }
 }
 
@@ -790,7 +790,7 @@ TEST(word_new_document_saves_and_reopens) {
     CHECK(editor.file_format() == Editor::FileFormat::Word);
     std::string bytes = read_file(path.string());
     CHECK(is_word_file(bytes));
-    CHECK(bytes[0x74] == 3);                          // MS 1989 version5_0OEM, without heights
+    CHECK(bytes[0x74] == 7);                          // Word 5.5
     CHECK(static_cast<unsigned char>(bytes[0x7E]) == 0xB5 && bytes[0x7F] == 1);   // code page 437
     Editor reopened;
     reopened.load(path.string());
@@ -2231,6 +2231,39 @@ TEST(word_header_values_are_rebuilt) {
           format_word(document, original_info, lost_count));
 }
 
+// Word 5.5 trusts the paragraph heights in a file of its own version, so none may be left to chance.
+TEST(word_paragraph_heights_are_stored_as_unknown) {
+    std::vector<ParagraphData> paragraphs;
+    for (int count = 0; count < 60; ++count) {
+        ParagraphData paragraph;
+        paragraph.text = U"text";
+        paragraph.char_formats.assign(4, FormatBytes());
+        for (int before = 0; before <= count % 7; ++before)
+            paragraph.para_format = paragraph_change(FormatBytes(), ParagraphField::Before, before * 20 + 20);
+        paragraphs.push_back(paragraph);
+    }
+    size_t lost_count = 0;
+    const std::string saved = format_word(Document(paragraphs), WordInfo(), lost_count);
+    const auto word = [&](size_t at) { return static_cast<unsigned char>(saved[at]) | static_cast<unsigned char>(saved[at + 1]) << 8; };
+    size_t runs_seen = 0;
+    for (int page = word(0x12); page < word(0x14); ++page) {
+        const size_t at = static_cast<size_t>(page) * 128, runs = static_cast<unsigned char>(saved[at + 127]);
+        const size_t heights = at + 4 + runs * 6;
+        CHECK(saved.substr(heights, runs * 6) == std::string(runs * 6, '\0'));
+        for (size_t run = 0; run < runs; ++run) {
+            const size_t format = static_cast<size_t>(word(at + 4 + run * 6 + 4));
+            CHECK(format == 0xFFFF || at + 4 + format >= heights + runs * 6);   // Formats start after the heights.
+        }
+        runs_seen += runs;
+    }
+    CHECK(runs_seen >= 60);
+    WordInfo info;
+    const Document reopened = parse_word(saved, info);
+    CHECK(info.not_understood.empty() && reopened.size() == paragraphs.size());
+    for (size_t paragraph = 0; paragraph < paragraphs.size(); ++paragraph)
+        CHECK(reopened.para_format(paragraph) == paragraphs[paragraph].para_format);
+}
+
 // MS 1989 requires zero DOP defaults and absent pagination caches for an OEM writer.
 TEST(word_new_header_defaults_and_absent_caches) {
     size_t lost_count = 0; // Number of unencodable text characters.
@@ -2238,7 +2271,7 @@ TEST(word_new_header_defaults_and_absent_caches) {
     for (size_t byte_offset = 108; byte_offset < 116; ++byte_offset) {
         CHECK(saved[byte_offset] == 0); // The eight-byte DOP defaults to all zeros.
     }
-    CHECK(saved[116] == 3); // version5_0OEM forbids trusting paragraph heights.
+    CHECK(saved[116] == 7); // Word 5.5, which expects paragraph heights (checked below).
     CHECK(saved[117] == 0); // New documents have no prior autosave formatting state.
     CHECK(saved[118] == 0 && saved[119] == 0); // pnPgtb: no page table.
     CHECK(saved[124] == 0 && saved[125] == 0); // pnRhtb: no running head table.
