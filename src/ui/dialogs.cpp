@@ -97,8 +97,12 @@ bool choice_dialog(const Redraw& redraw, const std::string& title, std::vector<C
             fill(control_row, left+28, 1, width-31, row_index == focus ? BUTTON_SEL : FIELD);
             attrset(attribute(row_index == focus ? BUTTON_SEL : FIELD));
             text(control_row, left+29, row.options[static_cast<size_t>(row.chosen)], width-33);
+            if (row.drops_list) text(control_row, left+width-4, "▼");
         }
-        if (focus < row_count) hint_line("Up/Down  Field    Left/Right  Change    Enter  OK    Esc  Cancel");
+        if (focus < row_count)
+            hint_line(rows[static_cast<size_t>(focus)].drops_list ?
+                "Up/Down  Field    Space  List    Left/Right  Change    Enter  OK    Esc  Cancel" :
+                "Up/Down  Field    Left/Right  Change    Enter  OK    Esc  Cancel");
         buttons_row(top + height - 3, left, width, {"OK", "Cancel"}, focus - ok_focus);
         curs_set(0);
         refresh();
@@ -143,6 +147,22 @@ bool choice_dialog(const Redraw& redraw, const std::string& title, std::vector<C
             }
             ChoiceRow& row = rows[static_cast<size_t>(focus)];
             const int option_count = static_cast<int>(row.options.size());
+            if (row.drops_list && next_option && status == OK) {
+                auto listed = row.listed;
+                if (listed.empty()) for (int option = 0; option < option_count; ++option) listed.push_back(option);
+                std::vector<std::string> entries;
+                for (int option : listed) entries.push_back(row.options[static_cast<size_t>(option)]);
+                // Left and Right may have stepped to an option between the listed ones.
+                const auto nearest = std::lower_bound(listed.begin(), listed.end(), row.chosen);
+                const int start = static_cast<int>(std::min<std::ptrdiff_t>(nearest - listed.begin(), option_count - 1));
+                const MouseRect field{areas[static_cast<size_t>(focus)].top, left+28, 1, width-31};
+                const auto choice = drop_list(field, entries, start, row.typed_option ?
+                    TypedCheck([&](const std::string& typed) { return row.typed_option(typed).has_value(); }) : TypedCheck());
+                if (!choice) continue;
+                row.chosen = choice->entry >= 0 ? listed[static_cast<size_t>(choice->entry)] : *row.typed_option(choice->typed);
+                row.changed = true;
+                continue;
+            }
             row.chosen = (row.chosen + (previous_option ? option_count - 1 : 1)) % option_count;
             row.changed = true;
             // Choosing one of a group (such as the two kinds of capitals)

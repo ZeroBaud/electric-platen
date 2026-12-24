@@ -14,7 +14,11 @@ inline std::array<MouseRect, 3> ribbon_buttons(int row, int columns) {
 namespace ep::ui {
 // Font and size bounds include their labels, but none of the blank ribbon.
 inline std::array<MouseRect,2> ribbon_fields(int row,int font_width) {
-    return {{{row,2,1,font_width+7},{row,12+font_width,1,15}}};
+    return {{{row,2,1,font_width+7},{row,12+font_width,1,17}}};
+}
+// The boxes that show the font and size, without their labels. Their lists drop from these.
+inline std::array<MouseRect,2> ribbon_boxes(int row,int font_width) {
+    return {{{row,8,1,font_width+1},{row,18+font_width,1,11}}};
 }
 }
 

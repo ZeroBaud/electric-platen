@@ -3,6 +3,7 @@
 #include <iomanip>
 #include <set>
 #include <sstream>
+#include <algorithm>
 #include <stdexcept>
 
 namespace ep {
@@ -76,8 +77,37 @@ std::string font_label(const PrinterDescription& printer, const FormatBytes& for
 }
 
 std::string size_label(const FormatBytes& format) {
-    const int half_points = character_value(format, CharacterField::Size);
+    return points_label(character_value(format, CharacterField::Size));
+}
+
+std::string points_label(int half_points) {
     return std::to_string(half_points / 2) + (half_points % 2 ? ".5" : "") + " pt";
+}
+
+std::vector<int> size_choices(int current_half_points) {
+    std::vector<int> choices;
+    for (int points : {8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72}) choices.push_back(points * 2);
+    const auto place = std::lower_bound(choices.begin(), choices.end(), current_half_points);
+    if (place == choices.end() || *place != current_half_points) choices.insert(place, current_half_points);
+    return choices;
+}
+
+std::optional<int> half_points_from(std::string_view typed) {
+    const size_t point = typed.find('.');
+    const auto whole = typed.substr(0, point);
+    const auto fraction = point == std::string_view::npos ? std::string_view() : typed.substr(point + 1);
+    if (whole.size() > 3 || (whole.empty() && fraction.empty())) return {};
+    int half_points = 0;
+    for (char digit : whole) {
+        if (digit < '0' || digit > '9') return {};
+        half_points = half_points * 10 + (digit - '0');
+    }
+    half_points *= 2;
+    if (fraction == "5") ++half_points;
+    else if (!fraction.empty() && fraction != "0") return {};
+    // Word keeps the size in one byte.
+    if (half_points < 1 || half_points > 255) return {};
+    return half_points;
 }
 
 }  // namespace ep

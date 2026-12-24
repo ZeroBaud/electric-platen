@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <array>
 #include <chrono>
+#include <string_view>
 #if defined(NCURSES_VERSION)
 #include <csignal>
 #include <termios.h>
@@ -346,8 +347,13 @@ inline void terminal_mouse_enable(bool enabled) {
 #endif
 #else
     mousemask(enabled ? ALL_MOUSE_EVENTS | REPORT_MOUSE_POSITION : 0, nullptr);
-    std::fputs(enabled ? "\033[?1003l\033[?1002h\033[?1006h" :
-        "\033[?1003l\033[?1002l\033[?1000l\033[?1006l", stdout);
+    // Ask for the newer reports (1006) only where curses reads them. For tmux and screen it
+    // expects the older kind, and would pass the newer ones on as typed text.
+    const char* report_start = tigetstr("kmous");
+    const bool newer_reports = report_start && report_start != reinterpret_cast<char*>(-1) &&
+        std::string_view(report_start) == "\033[<";
+    std::fputs(!enabled ? "\033[?1003l\033[?1002l\033[?1000l\033[?1006l" :
+        newer_reports ? "\033[?1003l\033[?1002h\033[?1006h" : "\033[?1003l\033[?1006l\033[?1002h", stdout);
     std::fflush(stdout);
 #endif
 }

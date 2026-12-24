@@ -131,6 +131,9 @@ private:
     void handle_key(int status, wint_t key);
     // Route portable pointer events without adding driver work to ordinary keys.
     void handle_mouse(const ui::MouseEvent& event);
+    int ribbon_font_width() const;   // cells for the font's name in the ribbon
+    // Drop the ribbon's list of fonts or sizes and apply what is picked.
+    void format_list(CharacterField field);
     // Scroll the viewport while retaining the stored editing position.
     void mouse_scroll(int rows, int columns = 0);
     // Paint a wheel-scrolled Draft viewport while leaving the editing position alone.

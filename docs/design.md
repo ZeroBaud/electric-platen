@@ -411,11 +411,15 @@ To do (not yet placed in the order above):
 - Speed on a 386, until every key is as fast as Word 5.5 or faster, timed the same way: scrolling first, then
   Enter in long documents, and a more compact way to hold text in memory. No new
   feature may make typing or scrolling slower.
-- Pictures. Word 5.5 keeps only a link in the text (`.G.`, then the file
-  name, width, height and kind). Shown in
-  its place in both views: the real picture where the screen can, blocks where
-  it can't, a named frame when the file is missing. Word's own screen captures
-  are PCX files with a different first byte.
+- The rest of the Format menu: what we want, not only what Word 5.5 had. This
+  comes next, before printing.
+- Pictures, after printing, sharing the work done for print preview. Word 5.5
+  keeps only a link in the text (`.G.`, then the file name, width, height and
+  kind). Until then the picture's place shows a named box. Blocks of character
+  cells are too coarse to be worth it. Word's own screen captures are PCX files
+  with a different first byte.
+- A Reveal Codes view, as WordPerfect had: the text with its formatting changes
+  spelled out in line, such as where a font, a size or bold begins and ends.
 - Page formatting: margins, headers and footers, starting from a standard
   page that is then adjusted to what the printer can do.
 - Section options (Format > Section): page numbers continue or start at a

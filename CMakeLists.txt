@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 # The one place the version is set (the maintainer chooses it).
-project(electric_platen VERSION 0.1.0 LANGUAGES CXX)
+project(electric_platen VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -62,6 +62,7 @@ add_library(ep_ui STATIC
   src/ui/colors.cpp
   src/ui/menu.cpp
   src/ui/dialogs.cpp
+  src/ui/drop_list.cpp
   src/ui/color_dialog.cpp
   src/ui/file_dialog.cpp
   src/ui/file_mouse.cpp

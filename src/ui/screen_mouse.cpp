@@ -36,16 +36,20 @@ void Screen::handle_mouse(const ui::MouseEvent& event) {
     int hit = -1;
     if (settings_.view.window_borders && ui::close_area(view.window_top, COLS).contains(event.row, event.column)) hit = 0;
     if (view.ribbon_row >= 0) {
-        const auto fields = ui::ribbon_fields(view.ribbon_row,
-            std::min(ui::width_of(font_label(printer_,editor_.current_format()))+2,29));
-        for (const auto& field : fields) if (field.contains(event.row,event.column)) hit = 4;
+        const auto fields = ui::ribbon_fields(view.ribbon_row, ribbon_font_width());
+        for (int field = 0; field < 2; ++field)
+            // Like a menu, a list opens on the press, so dragging into it can choose.
+            if (event.kind == ui::MouseKind::Press && event.button == 1 &&
+                fields[field].contains(event.row, event.column)) {
+                command(field == 0 ? FONT : FONT_SIZE);
+                return;
+            }
         const auto buttons = ui::ribbon_buttons(view.ribbon_row, COLS);
         for (int button = 0; button < 3; ++button)
             if (buttons[button].contains(event.row, event.column)) hit = button + 1;
     }
     const int activated = mouse_button_.update(event, hit);
     if (activated == 0) { command(NEW); return; }
-    if (activated == 4) { command(CHARACTER); return; }
     if (activated > 0) {
         const CharacterField fields[] = {CharacterField::Bold, CharacterField::Italic, CharacterField::Underline};
         editor_.toggle_character(fields[activated-1]);

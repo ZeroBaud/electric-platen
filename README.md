@@ -7,7 +7,7 @@ Draft view, shortened and without colours:
 
 ```
   File   Edit   View   Insert   Format   Utilities                        Help
-  Font   Fixed 10 cpi ▼   Size   12 pt                             B   I   U
+  Font   Fixed 10 cpi ▼   Size   12 pt    ▼                        B   I   U
                                    LETTER.DOC
 ▏      Dear neighbor,                                                          ↑
 ▏                                                                              █
@@ -19,7 +19,7 @@ Draft view, shortened and without colours:
  Esc  Menus    F1  About    Ctrl+S  Save    Ctrl+F  Search
 ```
 
-Version 0.1.0. Early days: editing and files work; printing is next.
+Version 0.2.0. Early days: editing and files work; printing is next.
 
 ## Features
 
@@ -106,6 +106,7 @@ Turn it off with **View > Preferences > Show splash screen**.
 | Ctrl+Z, Ctrl+Y | Undo, Redo |
 | Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A | Cut, Copy, Paste, Select All |
 | Ctrl+F, F3 | Search, Find Next |
+| F2, F4 | Drop the list of fonts or sizes; a size can also be typed |
 | Ctrl+H (DOS) | Replace; use Edit > Replace in a terminal |
 | Ctrl+L | Switch Draft and Layout |
 | Ctrl+B, Ctrl+T | Toggle bold, italic |

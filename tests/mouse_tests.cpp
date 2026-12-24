@@ -239,6 +239,30 @@ void random_gestures() {
         }
     }
 }
+// A list goes where it fits, stays on the screen and never covers its field or the hints.
+void drop_places() {
+    using namespace ep::ui;
+    for (int lines : {25, 30, 50})
+        for (int columns : {80, 145})
+            for (int top = 1; top < lines - 1; ++top)
+                for (int left : {0, 36, columns - 12})
+                    for (int entries : {1, 14, 40}) {
+                        const MouseRect field{top, left, 1, 11};
+                        const auto place = drop_place(field, entries, 6, lines, columns);
+                        const auto& box = place.box;
+                        require(place.visible >= 1 && place.visible <= entries && box.height == place.visible + 1, "list height");
+                        require(box.top >= 0 && box.top + box.height <= lines - 1, "list leaves the hints alone");
+                        require(box.left >= 0 && box.left + box.width <= columns, "list stays on the screen");
+                        require(!box.contains(top, left), "list leaves its field in view");
+                    }
+    require(drop_place({1, 36, 1, 11}, 14, 6, 25, 80).visible == 14, "all usual sizes fit under the ribbon");
+    require(drop_place({1, 36, 1, 11}, 14, 6, 25, 80).box.top == 2, "the list touches its field");
+    const auto boxes = ribbon_boxes(1, 14);
+    const auto fields = ribbon_fields(1, 14);
+    for (int field = 0; field < 2; ++field)
+        for (int column = 0; column < boxes[field].width; ++column)
+            require(fields[field].contains(1, boxes[field].left + column), "every cell of a ribbon box takes clicks");
+}
 // Unknown preference lines survive toggling ownership and its default is enabled.
 void preference_roundtrip() {
     require(ep::ViewSettings{}.mouse,"mouse defaults on");
@@ -256,7 +280,7 @@ int main() {
         const auto folder=std::filesystem::current_path()/"mouse-test-data";
         std::filesystem::create_directories(folder);
         decoding(); click_timing(); hit_areas(); scroll_bars(); file_controls(); draft_positions(); layout_positions(folder);
-        random_gestures(); preference_roundtrip();
+        random_gestures(); drop_places(); preference_roundtrip();
         std::filesystem::remove(folder/"columns.doc"); std::filesystem::remove(folder);
         std::cout<<"Mouse tests passed\n";
         return 0;

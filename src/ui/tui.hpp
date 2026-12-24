@@ -121,6 +121,21 @@ using Redraw = std::function<void()>;
 int ask(const Redraw& redraw, const std::string& title, const std::vector<std::string>& lines,
         const std::vector<std::string>& buttons, int focus = 0);
 
+// Where a list that drops from a field goes: below it, or above it if there is more room.
+struct DropPlace {
+    MouseRect box;     // with its bottom edge
+    int visible = 0;   // entries shown at once
+};
+DropPlace drop_place(const MouseRect& field, int entries, int longest_entry, int lines, int columns);
+// What was picked: an entry, or (entry -1) the number that was typed.
+struct DropChoice { int entry = 0; std::string typed; };
+// Whether typed text can be used. Lists without one take no typed numbers.
+using TypedCheck = std::function<bool(const std::string&)>;
+// Let the user pick from a list under a field. Nothing if they press Esc or click outside.
+// It draws over the screen, which the caller redraws afterwards.
+std::optional<DropChoice> drop_list(const MouseRect& field, const std::vector<std::string>& entries, int chosen,
+                                    const TypedCheck& typed_check = {});
+
 // One line of a choice dialog: a label and the option chosen for it.
 struct ChoiceRow {
     std::string label;
@@ -128,6 +143,11 @@ struct ChoiceRow {
     int chosen = 0;            // index into options
     bool changed = false;      // set once the user has changed this row
     int exclusive_group = 0;   // not 0: choosing here resets the group's other rows
+    // A click or Space drops a list instead of stepping to the next option.
+    bool drops_list = false;
+    std::vector<int> listed = {};   // the options in that list; all of them if empty
+    // The option for a typed number, if the list takes any.
+    std::function<std::optional<int>(const std::string&)> typed_option = {};
 };
 // A form that scrolls if it doesn't fit. Tab and Up/Down move between rows,
 // Left/Right/Space change a value, Enter accepts. Returns false on Cancel or

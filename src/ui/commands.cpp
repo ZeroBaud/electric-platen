@@ -11,6 +11,7 @@
 #include "core/splash.hpp"
 #include "core/textio.hpp"
 #include "core/utf8.hpp"
+#include "ui/mouse_furniture.hpp"
 
 namespace ep {
 
@@ -53,6 +54,7 @@ const std::vector<Shortcut> shortcuts = {
     {FIND_NEXT, KEY_F(3), true, "F3"}, {NEW, 14, false, "Ctrl+N"},
     {OPEN, 15, false, "Ctrl+O"}, {SAVE, 19, false, "Ctrl+S"}, {EXIT, 17, false, "Ctrl+Q"},
     {ABOUT, KEY_F(1), true, "F1"}, {LAYOUT, 12, false, "Ctrl+L"},
+    {FONT, KEY_F(2), true, "F2"}, {FONT_SIZE, KEY_F(4), true, "F4"},
     {CHARACTER, 2, false, "Ctrl+B", CharacterField::Bold},
     {CHARACTER, 20, false, "Ctrl+T", CharacterField::Italic},
     {CHARACTER, 21, false, "Ctrl+U", CharacterField::Underline},
@@ -110,6 +112,8 @@ std::vector<ui::Menu> menus(const ViewSettings& settings, const Editor& editor) 
         }},
         {"F&ormat", {
             {"&Character...", CHARACTER, "Font, size, bold, italic, underline"},
+            {"&Font", FONT, "Drops the list of fonts"},
+            {"&Size", FONT_SIZE, "Drops the list of font sizes"},
             {"&Paragraph...", PARAGRAPH, "Indents, alignment, spacing", false},
             {"&Margins...", MARGINS, "Page size and margins", false},
         }},
@@ -213,6 +217,8 @@ void Screen::command(int id) {
             break;
         case ABOUT: about(); break;
         case CHARACTER: character_dialog(); break;
+        case FONT: format_list(CharacterField::Font); break;
+        case FONT_SIZE: format_list(CharacterField::Size); break;
         case PAGE_BREAK: editor_.page_break(); break;
         case PRINTER_SETUP: printer_dialog(); break;
         default: break;
@@ -306,6 +312,38 @@ bool Screen::do_save(bool ask_name) {
     }
 }
 
+void Screen::format_list(CharacterField field) {
+    const bool fonts = field == CharacterField::Font;
+    const FormatBytes format = editor_.current_format();
+    const int current = character_value(format, field);
+    std::vector<int> values;
+    std::vector<std::string> entries;
+    if (fonts) {
+        for (const auto& font : printer_.fonts) {
+            values.push_back(font.code);
+            entries.push_back(font.name);
+        }
+        // Text in a font this printer doesn't have keeps it unless another is picked.
+        if (std::find(values.begin(), values.end(), current) == values.end()) {
+            values.push_back(current);
+            entries.push_back(font_label(printer_, format));
+        }
+    } else {
+        values = size_choices(current);
+        for (int half_points : values) entries.push_back(points_label(half_points));
+    }
+    redraw()();
+    // With the ribbon hidden, its boxes show in the same place while the list is open.
+    const int ribbon_row = std::max(1, geometry().ribbon_row);
+    const auto box = ui::ribbon_boxes(ribbon_row, ribbon_font_width())[fonts ? 0 : 1];
+    const int chosen = static_cast<int>(std::find(values.begin(), values.end(), current) - values.begin());
+    const auto choice = ui::drop_list(box, entries, chosen, fonts ? ui::TypedCheck() :
+        [](const std::string& typed) { return half_points_from(typed).has_value(); });
+    if (!choice) return;
+    const int value = choice->entry >= 0 ? values[static_cast<size_t>(choice->entry)] : *half_points_from(choice->typed);
+    if (value != current || editor_.has_selection()) editor_.format_character(field, value);
+}
+
 void Screen::character_dialog() {
     using Field = CharacterField;
     struct LabelledField { Field field; const char* label; };
@@ -348,12 +386,19 @@ void Screen::character_dialog() {
             for (int font_code : font_codes)
                 row.options.push_back(font_label(printer_, character_change(format, Field::Font, font_code)));
             row.chosen = index_of(font_codes, current_font);
+            row.drops_list = true;
         } else if (field == Field::Size) {
             // Option 0 is 1 half point, option 1 is 2, and so on.
             row.options.clear();
             for (int half_points = 1; half_points <= 255; ++half_points)
                 row.options.push_back(size_label(character_change(format, Field::Size, half_points)));
             row.chosen = std::clamp(character_value(format, Field::Size) - 1, 0, 254);
+            row.drops_list = true;
+            for (int half_points : size_choices(row.chosen + 1)) row.listed.push_back(half_points - 1);
+            row.typed_option = [](const std::string& typed) -> std::optional<int> {
+                const auto half_points = half_points_from(typed);
+                return half_points ? std::optional<int>(*half_points - 1) : std::nullopt;
+            };
         }
         rows.push_back(std::move(row));
     }

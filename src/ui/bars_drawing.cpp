@@ -20,13 +20,17 @@ static bool differs(Part& drawn, const Part& wanted, bool everything) {
     return true;
 }
 
+int Screen::ribbon_font_width() const {
+    return std::min(ui::width_of(font_label(printer_, editor_.current_format())) + 2, 29);
+}
+
 void Screen::draw_ribbon(const ui::ViewGeometry& view, bool everything) {
     const FormatBytes current_format = editor_.current_format();
     if (differs(drawn_ribbon_, printer_.name + '\n' + current_format, everything)) {
         const auto font = font_label(printer_, current_format);
         ui::fill(view.ribbon_row, 0, 1, COLS, ui::RIBBON);
         attrset(ui::attribute(ui::RIBBON));
-        const int font_width = std::min(ui::width_of(font)+2, 29);
+        const int font_width = ribbon_font_width();
         const auto fields = ui::ribbon_fields(view.ribbon_row,font_width);
         ui::text(fields[0].top, fields[0].left, "Font");
         ui::fill(view.ribbon_row, 8, 1, font_width+1, ui::FIELD);
@@ -35,9 +39,11 @@ void Screen::draw_ribbon(const ui::ViewGeometry& view, bool everything) {
         ui::text(view.ribbon_row, 8+font_width, "▼");
         attrset(ui::attribute(ui::RIBBON));
         ui::text(fields[1].top, fields[1].left, "Size");
-        ui::fill(view.ribbon_row, 18+font_width, 1, 9, ui::FIELD);
+        const auto size_box = ui::ribbon_boxes(view.ribbon_row, font_width)[1];
+        ui::fill(size_box.top, size_box.left, 1, size_box.width, ui::FIELD);
         attrset(ui::attribute(ui::FIELD));
-        ui::text(view.ribbon_row, 19+font_width, size_label(current_format), 7);
+        ui::text(size_box.top, size_box.left + 1, size_label(current_format), size_box.width - 3);
+        ui::text(size_box.top, size_box.left + size_box.width - 1, "▼");
         if (COLS >= 36) {
             // Bold, italic and underline indicators at the right, lit when on.
             const CharacterField fields[] = {CharacterField::Bold, CharacterField::Italic, CharacterField::Underline};

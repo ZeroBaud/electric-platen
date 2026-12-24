@@ -1802,6 +1802,24 @@ TEST(color_letters_and_contrast) {
 }
 
 // Modal policy protects text and lists while allowing Alt shortcuts everywhere.
+TEST(font_sizes_can_be_listed_and_typed) {
+    CHECK(size_choices(24).size() == 14);
+    // A size in between keeps its place in the list.
+    const auto odd = size_choices(21);
+    CHECK(odd.size() == 15 && std::is_sorted(odd.begin(), odd.end()));
+    CHECK(std::count(odd.begin(), odd.end(), 21) == 1);
+    CHECK(size_choices(1).front() == 1 && size_choices(255).back() == 255);
+    CHECK(half_points_from("14") == 28 && half_points_from("10.5") == 21 && half_points_from("12.") == 24);
+    CHECK(half_points_from("12.0") == 24 && half_points_from(".5") == 1 && half_points_from("127.5") == 255);
+    for (const char* wrong : {"", ".", "0", "128", "1000", "10.3", "1.55", "-4", "ab", "1.2.5"})
+        CHECK(!half_points_from(wrong));
+    // Every size Word can store can be typed the way it is shown.
+    for (int half_points = 1; half_points <= 255; ++half_points) {
+        const auto shown = points_label(half_points);
+        CHECK(half_points_from(shown.substr(0, shown.find(' '))) == half_points);
+    }
+}
+
 TEST(dialog_keyboard_policy) {
     using namespace ep::ui;
     CHECK(dialog_action({DialogKey::Enter}, false, false) == DialogAction::Accept);
