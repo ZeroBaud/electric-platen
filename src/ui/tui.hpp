@@ -77,7 +77,7 @@ struct MenuItem {
     int command = 0;        // 0 = separator line
     std::string help;       // shown on the help line
     bool enabled = true;
-    bool checked = false;   // a CP437 asterisk marks an enabled display option
+    bool checked = false;   // a dot marks an option that is on
     std::string shortcut = {}; // Binding text supplied by the command table.
     // Why a grey item can't be chosen; added to its help text.
     std::string why_disabled = "not available yet";

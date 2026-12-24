@@ -47,6 +47,11 @@ extender beside the program. DOS support is early: tried only in DOSBox-X,
 never on a real PC. There is no ready-made DOS program to download.
 Windows has not been built or tried yet.
 
+## Try it
+
+The [`demos`](demos/README.md) folder has documents that show these features, such as
+a newsletter in columns and a report with footnotes.
+
 ## Coming
 
 These do not work yet:
@@ -68,6 +73,7 @@ On Linux, needs a C++20 compiler, CMake 3.20 or later and wide-character ncurses
 cmake -S . -B build
 cmake --build build
 build/ep_tests          # run the core tests
+build/ep demos/NEWSLET.DOC   # open a demo document
 ```
 
 ### Cross-building for DOS

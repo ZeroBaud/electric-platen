@@ -150,7 +150,7 @@ int MenuBar::pull_down(int menu, int& item, const std::function<void()>& redraw,
                 base_attribute = item_index == item ? base_attribute | A_DIM : tinted(Tint::MenuSoft, MENU) | A_DIM;
             attrset(base_attribute);
             mvhline(row, left, ' ', width);
-            mvaddch(row, left + 2, items[item_index].checked ? '*' : ' ');
+            if (items[item_index].checked) text(row, left + 2, symbol(Symbol::MenuMark));
             // A command that can't be chosen has no letter to press.
             if (items[item_index].enabled) draw_label(row, left + 4, items[item_index].label, base_attribute);
             else text(row, left + 4, strip_ampersand(items[item_index].label));

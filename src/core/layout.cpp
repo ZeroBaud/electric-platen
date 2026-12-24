@@ -540,6 +540,10 @@ void Layout::append_paragraph(const Document& doc, size_t paragraph_index, std::
     if ((properties.border_sides & above_side) && !(paragraph_index && joined(doc, paragraph_index - 1, paragraph_index)))
         border_row(above_side, 0);
     blanks(cells(properties.before, twips_per_line), 0);
+    const bool line_below = (properties.border_sides & below_side) &&
+        !(paragraph_index + 1 < doc.size() && joined(doc, paragraph_index, paragraph_index + 1));
+    // What follows a break belongs to the next page or section, so nothing of this paragraph may.
+    const bool ends_in_break = !stored.empty() && is_break(stored.back());
     for (size_t line_index = 0; line_index < paragraph_lines.size(); ++line_index) {
         auto& line = paragraph_lines[line_index];
         const auto& text = doc[paragraph_index];
@@ -581,13 +585,14 @@ void Layout::append_paragraph(const Document& doc, size_t paragraph_index, std::
                 }
             }
         }
+        if (rule && ends_in_break && line_below && line_index + 1 == paragraph_lines.size()) border_row(below_side, line.start);
         lines.push_back(std::move(line));
         if (!rule)
             blanks(std::max(0, cells(properties.spacing, twips_per_line) - 1),
                    line_index + 1 < paragraph_lines.size() ? paragraph_lines[line_index + 1].start : doc[paragraph_index].size());
     }
-    if ((properties.border_sides & below_side) && !(paragraph_index + 1 < doc.size() && joined(doc, paragraph_index, paragraph_index + 1)))
-        border_row(below_side, doc[paragraph_index].size());
+    if (ends_in_break) return;
+    if (line_below) border_row(below_side, doc[paragraph_index].size());
     // Keep trailing spacing before the following paragraph, never a cursor stop.
     const size_t first_outside = lines.size();
     blanks(cells(properties.after, twips_per_line), doc[paragraph_index].size());
