@@ -111,9 +111,18 @@ CharacterKind character_kind(const FormatBytes& format) {
     return result;
 }
 
+// The bit "fSpecial" (MS 1989, CHP byte 3).
+constexpr size_t kFieldMarkByte = 3;
+constexpr unsigned kFieldMark = 0b01000000;
+
+FormatBytes with_field_mark(FormatBytes format) {
+    // Bytes that were left out get their defaults, or a missing size would become zero.
+    while (format.size() <= kFieldMarkByte) format.push_back(static_cast<char>(format_byte(format, format.size())));
+    format[kFieldMarkByte] = static_cast<char>(format_byte(format, kFieldMarkByte) | kFieldMark);
+    return format;
+}
+
 FormatBytes without_field_mark(FormatBytes format) {
-    constexpr size_t kFieldMarkByte = 3;
-    constexpr unsigned kFieldMark = 0b01000000;
     if (format.size() > kFieldMarkByte)
         format[kFieldMarkByte] = static_cast<char>(format_byte(format, kFieldMarkByte) & ~kFieldMark);
     return format;

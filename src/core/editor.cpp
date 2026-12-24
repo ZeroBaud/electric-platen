@@ -54,6 +54,10 @@ FormatBytes Editor::current_format() const {
     Position source = cursor_;
     if (has_selection()) source = std::min(*selection_start_, cursor_);
     else if (source.offset > 0) --source.offset;
+    // Text typed behind a footnote number continues the words before it, not the raised number.
+    while (!has_selection() && source.offset > 0 && source.offset < document_[source.paragraph].size() &&
+           document_[source.paragraph][source.offset] == kNoteNumber && is_field(document_.char_format(source.paragraph, source.offset)))
+        --source.offset;
     // A field's appearance can be copied, but new text must stay ordinary text.
     const FormatBytes& format = source.offset < document_[source.paragraph].size()
                                     ? document_.char_format(source.paragraph, source.offset)

@@ -24,7 +24,7 @@ Version 0.2.0. Early days: editing and files work; printing is next.
 ## Features
 
 - Pull-down menus, a font and size ribbon, scroll bars and dialog boxes.
-- Word wrap, page breaks, selection, undo and redo, cut, copy and paste,
+- Word wrap, page, column and section breaks, selection, undo and redo, cut, copy and paste,
   search and replace.
 - Draft and Layout views, switched with Ctrl+L. Draft is one long column at
   the section's width. Layout shows the page as it prints, with columns side
@@ -34,6 +34,8 @@ Version 0.2.0. Early days: editing and files work; printing is next.
 - Shows stored paragraph indents, alignment, spacing, borders and shading.
   Tab inserts a real tab; stored tab stops are used and shown on the ruler.
 - Changes paragraph alignment, indents, spacing, page breaks, tab stops, borders and shading.
+- Footnotes, numbered by themselves: **Insert > Footnote** adds a number and goes to the
+  note, and **Insert > Leave Footnote** goes back. Double-clicking a number does too.
 - Date, page and time fields show their values. A linked picture gets a box
   with its name; the picture itself is not shown yet.
 - Opens and saves Word for DOS files up to Word 5.5, keeping character and

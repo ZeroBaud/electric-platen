@@ -36,6 +36,11 @@ using FormatBytes = std::string;
 // its entry in Document::section_format(). These values lie just past the end
 // of Unicode, so no real character can be mistaken for one.
 // Word stores a form feed (character 12) for either explicit break.
+// The character that stands for an automatic footnote number (MS 1989, special character 5).
+constexpr char32_t kNoteNumber = 5;
+// Special characters shown as a value: the page, the date, the time or a footnote's number.
+// Only when the character's formatting marks it as special too: see is_field().
+constexpr bool is_shown_field(char32_t character) { return (character >= 1 && character <= 3) || character == kNoteNumber; }
 constexpr char32_t kPageBreak = 12;
 // First value beyond Unicode, reserved for a section-property index.
 constexpr char32_t kFirstSectionBreak = 0x110000;
@@ -200,6 +205,10 @@ public:
     char32_t import_section(const SectionProperties& properties);
     // Find the properties for a marker; unknown markers use defaults.
     const SectionProperties& section_format(char32_t section_break) const;
+    // The section break that ends the section at a position; none in the last section.
+    std::optional<Position> section_break_from(Position position) const;
+    // Give the section that ends at this break other properties.
+    void replace_section_break(Position position, const SectionProperties& properties);
     bool has_section_table = false; // Whether SETB existed, even without explicit breaks.
     bool has_final_section = false; // An imported last section had its own properties.
     SectionProperties final_section; // SEP for text after the last explicit section break.

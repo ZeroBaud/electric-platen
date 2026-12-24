@@ -173,8 +173,9 @@ Screen::RowPicture Screen::picture_of(size_t row, size_t line_index, const RowPi
             checksum = (checksum ^ characters[index]) * prime;
         }
         for (size_t index = 0; fields && index < line.length; ++index)
-            if (characters[index] >= 1 && characters[index] <= 3)
-                for (const char32_t shown : layout.field_text(characters[index], line.page_number))
+            if (is_shown_field(characters[index]))
+                for (const char32_t shown : layout.field_text(characters[index],
+                         layout.field_value(document, {line.paragraph, line.start + index}, line.page_number)))
                     checksum = (checksum ^ shown) * prime;
         picture.content = checksum;
     }
@@ -293,12 +294,13 @@ void Screen::draw_text_line(int screen_row, const Line& line, const RowPicture& 
         }
         int attributes = format_attributes;
         if (index >= picture.selected_from && index < picture.selected_to) attributes |= A_REVERSE;
-        if (field_format && character >= 1 && character <= 3) {
+        if (field_format && is_shown_field(character)) {
             // A field shows its value, shaded to tell it from typed text.
-            const auto shown = editor_.layout().field_text(character, line.page_number);
+            const auto shown = editor_.layout().field_text(character, editor_.layout().field_value(document, {line.paragraph, offset}, line.page_number));
             for (size_t cell = std::max(column, first_column_); cell < std::min(next_column, right_edge); ++cell)
                 add_cell(cell, cell - column < shown.size() ? shown[cell - column] : U' ', attributes);
             flush();
+            if (character == kNoteNumber) continue; // Its raised look already sets it apart.
             const size_t first = std::max(column, first_column_), last = std::min(next_column, right_edge);
             ui::paragraph_shade(screen_row, view.text_left + static_cast<int>(first - first_column_), static_cast<int>(last - first), 10);
             continue;

@@ -135,7 +135,13 @@ public:
     // Whether any date or time field is shown.
     bool shows_clock() const { return holds(ClockField); }
     // Resolve one stored character without replacing it in the document.
-    std::u32string field_text(char32_t character, size_t page) const;
+    // `value` is the page, or for a footnote number that number; field_value() finds the right one.
+    std::u32string field_text(char32_t character, size_t value) const;
+    size_t field_value(const Document& document, Position position, size_t page) const {
+        return document[position.paragraph][position.offset] == kNoteNumber ? note_number(document, position) : page;
+    }
+    // The number a footnote's special character stands for.
+    size_t note_number(const Document& document, Position position) const;
 
     // Page numbers are worked out only as far as somebody asks, because a change near the
     // start of a long document can move every page after it. All the questions below give
@@ -173,12 +179,20 @@ public:
     size_t first_shown_with(size_t index) const;
     // The line a row belongs to: its own, or the one below it when it is a page rule.
     size_t line_at_row(size_t row) const;
-    // Whether a paragraph holds a page, date or time field, whose text can change by itself.
+    // Whether a paragraph holds a page, date, time or footnote number field, whose text can change by itself.
     bool has_fields(size_t paragraph) const { return paragraph_fields_[paragraph] != 0; }
 
 private:
     // Which changing fields a paragraph holds; both bits can be set.
-    enum FieldKinds : unsigned char { PageField = 1, ClockField = 2 };
+    enum FieldKinds : unsigned char { PageField = 1, ClockField = 2, NoteField = 4 };
+    // The fields a paragraph holds.
+    static unsigned char fields_in(const Document& document, size_t paragraph);
+    // The first footnote number in each paragraph, and how many notes it has. Counted afresh only
+    // when a note or a section comes or goes, so that typing never looks through the document.
+    struct NoteMarks { uint16_t first = 0, count = 0; };
+    GapList<NoteMarks> note_marks_;
+    size_t note_count_ = 0, highest_note_ = 0;
+    void number_notes(const Document& document);
     // Whether any paragraph has such a field.
     bool holds(FieldKinds kind) const { return (kind == PageField ? page_field_paragraphs_ : clock_field_paragraphs_) != 0; }
     // Keep a paragraph's fields and the two counts above in step.

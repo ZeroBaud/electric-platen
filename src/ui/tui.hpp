@@ -154,6 +154,9 @@ struct ChoiceRow {
 // Esc; `rows` holds the choices.
 bool choice_dialog(const Redraw& redraw, const std::string& title, std::vector<ChoiceRow>& rows);
 
+// Choose what kind of break to insert. Nothing on Cancel or Esc.
+std::optional<BreakKind> break_dialog(const Redraw& redraw);
+
 // Grouped check boxes edit a draft; the caller applies it only after OK.
 bool preferences_dialog(const Redraw& redraw, ViewSettings& draft, Palette& palette, const Redraw& save_colors);
 
