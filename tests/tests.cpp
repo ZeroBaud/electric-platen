@@ -1726,7 +1726,7 @@ TEST(shortcut_colors_and_legacy_settings) {
     for (int scheme_index = 0; scheme_index < kColorSchemeCount; ++scheme_index) {
         SettingsFile settings;
         settings.palette = color_scheme(static_cast<ColorScheme>(scheme_index));
-        CHECK(settings.palette.parts[static_cast<size_t>(ColorPart::HighlightedLetter)].foreground ==
+        if (scheme_index < 4) CHECK(settings.palette.parts[static_cast<size_t>(ColorPart::HighlightedLetter)].foreground ==
               Color::BrightYellow);
         CHECK(parse_settings(format_settings(settings)).palette == settings.palette);
     }
@@ -3151,6 +3151,16 @@ TEST(platen_replaces_earlier_blue_defaults) {
     CHECK(!(parse_settings(saved + "color_italic = bright red\n").palette == color_scheme(ColorScheme::Platen)));
 }
 
+// White fields must stay white on a white page, not take a tinted neighbour.
+TEST(light_scheme_fields_stay_neutral) {
+    for (int scheme = 0; scheme < kColorSchemeCount; ++scheme) {
+        if (scheme_name(scheme) != "Paper" && scheme_name(scheme) != "Aubergine" && scheme_name(scheme) != "Harbor") continue;
+        const auto reduced = terminal_palette(color_scheme(static_cast<ColorScheme>(scheme)));
+        CHECK(effective_color(reduced, ColorPart::Field).background == rgb_color(255, 255, 255));
+        CHECK(!(effective_color(reduced, ColorPart::Dialog).background == rgb_color(255, 255, 255)));
+    }
+}
+
 TEST(platen_shade_standins) {
     CHECK(shade_index(Color::PageBlue, 256) == 18);
     CHECK(shade_index(Color::PageBlue, 16) == 4);
@@ -3195,4 +3205,66 @@ TEST(platen_display_measurements) {
         CHECK(std::abs(left_gap-right_gap) <= 1);
     }
     CHECK(ui::symbol(ui::Symbol::Step, true) == ">");
+}
+
+// New names, exact custom colours and unknown future schemes must survive saving.
+TEST(all_scheme_settings) {
+    for(int scheme=0;scheme<kColorSchemeCount;++scheme) {
+        SettingsFile settings; settings.palette=color_scheme(static_cast<ColorScheme>(scheme));
+        CHECK(parse_settings(format_settings(settings)).palette==settings.palette);
+        for(int other=0;other<scheme;++other) CHECK(scheme_name(scheme)!=scheme_name(other));
+        settings.palette.parts[10].foreground=Color::Red;
+        CHECK(parse_settings(format_settings(settings)).palette==settings.palette);
+    }
+    const auto unknown=parse_settings("# keep\ncolor_scheme = Future sky\nfuture = yes\n");
+    CHECK(unknown.palette==color_scheme(ColorScheme::Platen));
+    CHECK(format_settings(unknown).find("color_scheme = Future sky")!=std::string::npos);
+    CHECK(format_settings(unknown).find("# keep")!=std::string::npos);
+    auto selected=unknown;
+    selected.palette.scheme_selected=true;
+    CHECK(format_settings(selected).find("color_scheme = platen")!=std::string::npos);
+    // A cancelled private draft leaves every user override and the future name intact.
+    auto draft=unknown.palette;
+    draft.parts[10].foreground=Color::Red;
+    draft=color_scheme(static_cast<ColorScheme>(6));
+    CHECK(unknown.palette==color_scheme(ColorScheme::Platen));
+    CHECK(unknown.unknown_scheme=="Future sky");
+}
+// Named limits distinguish ordinary ink, shortcut letters and break rules.
+TEST(scheme_reduction_readability) {
+    constexpr double kTextContrast=4.5, kSurfaceContrast=3.6, kLetterContrast=2.8, kBreakContrast=3.0;
+    for(int scheme=4;scheme<kColorSchemeCount;++scheme) {
+        const auto palette=color_scheme(static_cast<ColorScheme>(scheme));
+        const auto reduced=terminal_palette(palette);
+        for(size_t part=0;part<kColorPartCount;++part) {
+            const auto exact=effective_color(palette,static_cast<ColorPart>(part));
+            const auto shown=effective_color(reduced,static_cast<ColorPart>(part));
+            const double limit=part==6||part==12?kLetterContrast:part>=13&&part<=15?kBreakContrast:kTextContrast;
+            CHECK(color_contrast(exact.foreground,exact.background)>=(part>0&&part<13&&part!=6&&part!=12?kSurfaceContrast:limit));
+            CHECK(color_contrast(shown.foreground,shown.background)>=limit);
+        }
+        const std::array<size_t,4> surfaces={0,9,10,11};
+        for(size_t first=0;first<surfaces.size();++first)
+            for(size_t second=0;second<first;++second) {
+                // A field may share the page's shade, as white fields do on a white page.
+                if(surfaces[first]==static_cast<size_t>(ColorPart::Field) && surfaces[second]==static_cast<size_t>(ColorPart::Text)) continue;
+                CHECK(shade_index(reduced.parts[surfaces[first]].background,256)!=shade_index(reduced.parts[surfaces[second]].background,256));
+            }
+    }
+}
+// Squared channel distances select the fixed cube and grey ramp endpoints.
+TEST(nearest_colour_sums) {
+    for(int entry=16;entry<256;++entry) CHECK(shade_index(terminal_rgb(entry),256)==entry);
+    CHECK(shade_index(rgb_color(0,0,0),256)==16);
+    CHECK(shade_index(rgb_color(255,255,255),256)==231);
+    CHECK(shade_index(rgb_color(95,135,175),256)==67);
+    CHECK(shade_index(rgb_color(128,128,128),256)==244);
+}
+
+// Covered surfaces retain their identity while both ink and background darken.
+TEST(scheme_shadow_rules) {
+    const PartColor covered{rgb_color(255,255,255),rgb_color(100,100,100)};
+    const auto shaded=shadow_colors(covered,true);
+    CHECK(shaded.foreground==rgb_color(70,70,70));
+    CHECK(shaded.background==rgb_color(38,38,38));
 }

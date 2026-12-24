@@ -262,7 +262,8 @@ static short draft_pair(ColorPart part) {
     return kDraftPair + static_cast<short>(part);
 }
 // Install only private pairs; cancelled drafts never alter live pair definitions.
-static void draft_pairs(const Palette& palette) {
+static void draft_pairs(const Palette& original) {
+    const auto palette=terminal_palette(original);
     for (size_t index = 0; index < kColorPartCount; ++index)
         install_pair(draft_pair(static_cast<ColorPart>(index)),
                      effective_color(palette, static_cast<ColorPart>(index)));
@@ -300,17 +301,32 @@ static int draft_attribute(const Palette& palette, ColorPart part) {
     if (monochrome && (part == ColorPart::Hidden || part == ColorPart::CapitalsBaseline)) result |= A_DIM;
     return result;
 }
-// All scheme choices remain visible, including an empty mark for custom colours.
+// The compact header leaves the part editor its existing space.
 static void draw_schemes(int row, int column, const Palette& palette, int focus) {
-    attrset(attribute(DIALOG) | (focus == SchemeChoice ? A_UNDERLINE : A_NORMAL));
-    const char* names[] = {"Platen", "Blue", "Black", "Black and White"};
-    draw_label(row, column, "Scheme: ", attribute(focus == SchemeChoice ? BUTTON_SEL : DIALOG));
+    draw_label(row,column,"Scheme: ",attribute(focus==SchemeChoice?BUTTON_SEL:DIALOG));
     attrset(attribute(DIALOG));
-    column += 8;
-    for (int scheme = 0; scheme < kColorSchemeCount; ++scheme) {
-        const std::string label = (symbol(matching_scheme(palette) == scheme ? Symbol::RadioOn : Symbol::RadioOff) + " ") + names[scheme];
-        text(row, column, label);
-        column += static_cast<int>(label.size()) + 3;
+    text(row,column+8,std::string(scheme_name(palette.scheme))+"  (Tab to browse)");
+}
+// Group headings occupy rows but never become keyboard stops.
+static void draw_scheme_list(int top,int left,int rows,int selected) {
+    std::vector<std::pair<std::string,int>> entries;
+    std::string_view previous;
+    int selected_row=0;
+    for(int scheme=0;scheme<kColorSchemeCount;++scheme) {
+        if(scheme_group(scheme)!=previous) {
+            previous=scheme_group(scheme); entries.push_back({std::string(previous),-1});
+        }
+        if(scheme==selected) selected_row=static_cast<int>(entries.size());
+        entries.push_back({std::string(scheme_name(scheme)),scheme});
+    }
+    const int first=std::max(0,selected_row-rows+1);
+    for(int offset=0;offset<rows;++offset) {
+        const int entry=first+offset;
+        attrset(attribute(FIELD)); text(top+offset,left,std::string(27,' '));
+        if(entry>=static_cast<int>(entries.size())) continue;
+        const auto& choice=entries[entry];
+        attrset(attribute(choice.second==selected?BUTTON_SEL:FIELD)|(choice.second<0?A_BOLD:0));
+        text(top+offset,left,(choice.second==selected?"* ":"  ")+choice.first,27);
     }
 }
 // Keep the current part visible and show explicit scroll directions on the border.
@@ -452,17 +468,18 @@ static void draw_color_actions(int row, int left, int focus, bool inherited, boo
     std::string hint = "Letter: fore  ";
     if (optional) hint += "S: same  ";
     if (!inherited) hint += "Shift+letter: back  ";
-    hint += focus == SchemeChoice ? "Left/Right/Space: scheme" : "Up/Down: part";
+    hint += focus == SchemeChoice ? "Arrows: scheme  Initial: jump" : "Up/Down: part";
     fill(LINES-1, 0, 1, COLS, MESSAGE);
     attrset(attribute(MESSAGE));
     text(LINES-1, 1, hint, COLS-2);
 }
 // Scheme arrows replace the draft and remember the scheme used by Reset.
 static void change_scheme(wint_t key, int& last_scheme, Palette& draft) {
-    if (key != KEY_LEFT && key != KEY_RIGHT) return;
-    const int direction = key == KEY_LEFT ? -1 : 1;
+    if (key != KEY_LEFT && key != KEY_RIGHT && key != KEY_UP && key != KEY_DOWN) return;
+    const int direction = (key == KEY_LEFT || key == KEY_UP) ? -1 : 1;
     last_scheme = (last_scheme + direction + kColorSchemeCount) % kColorSchemeCount;
     draft = color_scheme(static_cast<ColorScheme>(last_scheme));
+    draft.scheme_selected = true;
 }
 // Apply only recognized colour keys; ignored keys must also preserve monochrome attributes.
 static void change_color(wint_t key, ColorPart part, Palette& draft) {
@@ -485,7 +502,10 @@ static bool colors_dialog(const Redraw& redraw, Palette& palette, const Redraw& 
     int focus = PartChoice;
     int selected = 0;
     int last_scheme = palette.scheme;
+    bool had_custom_changes = matching_scheme(palette)<0; // Keep the replacement notice after a scheme replaces edits.
     while (true) {
+        had_custom_changes = had_custom_changes || matching_scheme(draft)<0;
+        init_theme(draft);
         redraw();
         // Cap the dialog at a readable desktop width; leave a cell at either side.
         const int width = std::min(COLS - 2, 110);
@@ -506,7 +526,8 @@ static bool colors_dialog(const Redraw& redraw, Palette& palette, const Redraw& 
         draft_pairs(draft);
         box(top, left, height, width, DIALOG, "Colors");
         draw_schemes(top + 1, left + 2, draft, focus);
-        draw_parts(top + 3, left + 2, rows, selected, focus);
+        if (focus == SchemeChoice) draw_scheme_list(top+4,left+3,rows,last_scheme);
+        else draw_parts(top + 3, left + 2, rows, selected, focus);
         // Leave the longest bright-colour name inside the border at eighty columns.
         draw_color_grid(top + 3, left + 30, chosen, optional, inherited);
         draw_sample(top + 13, left + 31, sample_rows, width - 33, draft, part);
@@ -515,7 +536,7 @@ static bool colors_dialog(const Redraw& redraw, Palette& palette, const Redraw& 
         attrset(attribute(DIALOG));
         std::string description = std::string(color_name(effective.foreground)) + " on " +
             std::string(color_name(effective.background));
-        if (draft.parts[static_cast<size_t>(part)] == color_scheme(ColorScheme::Platen).parts[static_cast<size_t>(part)])
+        if (draft.parts[static_cast<size_t>(part)] == color_scheme(static_cast<ColorScheme>(last_scheme)).parts[static_cast<size_t>(part)])
             description = "Scheme colour";
         description[0] = static_cast<char>(std::towupper(description[0]));
         if (const auto separator = description.find(" on "); separator != std::string::npos)
@@ -524,10 +545,10 @@ static bool colors_dialog(const Redraw& redraw, Palette& palette, const Redraw& 
         if (chosen.foreground == Color::Inherit) description += " (same as document)";
         else if (inherited) description += " (document background)";
         text(description_row, left + 31, description, width - 34);
-        std::string detail;
+        std::string detail = had_custom_changes ? "Scheme replaces changes; Cancel restores" : "";
         // An unreadable part blocks OK, so it takes the row before any warning.
         if (invisible) detail = std::string(color_part_label(*invisible)) + ": same colours";
-        else if (hard_to_read(effective)) detail = "Hard to read";
+        else if (!had_custom_changes && hard_to_read(effective)) detail = "Hard to read";
         text(description_row + 1, left + 31, detail, width - 34);
         draw_color_actions(top + height - 3, left, focus, inherited, optional, invisible.has_value());
         curs_set(0);
@@ -535,16 +556,16 @@ static bool colors_dialog(const Redraw& redraw, Palette& palette, const Redraw& 
         wint_t key = 0;
         int status = 0;
         const auto input = read_dialog_key(status, key);
-        const auto action = dialog_action(input, false, focus >= OkButton, true);
+        const auto action = dialog_action(input, focus == SchemeChoice, focus >= OkButton, true);
         if (status == ERR) continue;
-        if (action == DialogAction::Cancel) return false;
+        if (action == DialogAction::Cancel) { init_theme(palette); return false; }
         bool press = action == DialogAction::Accept;
         if (action == DialogAction::Shortcut) {
             if (std::towlower(key) == L'r') { focus = ResetButton; press = true; }
             if (!press) continue;
         }
         if (press) {
-            if (focus == CancelButton) return false;
+            if (focus == CancelButton) { init_theme(palette); return false; }
             if (focus == ResetButton) reset_color_part(draft, part, static_cast<ColorScheme>(last_scheme));
             else if (!invisible) {
                 palette = draft;
@@ -567,10 +588,20 @@ static bool colors_dialog(const Redraw& redraw, Palette& palette, const Redraw& 
                 focus = (focus + direction + kColorFocusCount) % kColorFocusCount;
             continue;
         }
-        move_part(status, key, rows, selected);
+        if (focus == PartChoice) move_part(status, key, rows, selected);
         if (focus == SchemeChoice) {
             if (status == OK && key == L' ') change_scheme(KEY_RIGHT, last_scheme, draft);
             else if (status == KEY_CODE_YES) change_scheme(key, last_scheme, draft);
+            else if (status == OK && key < 128) {
+                // Repeated initials cycle through names and wrap at the end.
+                for(int distance=1;distance<=kColorSchemeCount;++distance) {
+                    const int candidate=(last_scheme+distance)%kColorSchemeCount;
+                    if(std::towlower(scheme_name(candidate).front())==std::towlower(key)) {
+                        last_scheme=candidate; draft=color_scheme(static_cast<ColorScheme>(candidate)); draft.scheme_selected=true; break;
+                    }
+                }
+            }
+            continue;
         }
         if (status == OK) change_color(key, part, draft);
     }
@@ -695,18 +726,17 @@ enum class Tint : short { FieldSoft, FieldIcon, FieldAccent, PanelAccent, MenuSo
 static std::array<bool, static_cast<size_t>(Tint::Count)> usable_tints{};
 constexpr short kTintPair = kSwatchPair + kColorCount;
 
-// Tints belong to Platen's own surfaces; their contrast was chosen for those.
+// Derive quieter and accented inks on each scheme's own surfaces.
 static void install_tints(const Palette& palette) {
-    struct Choice { ColorPart surface; Color ink; };
-    constexpr Choice choices[] = {{ColorPart::Field, Color::ShadowInk}, {ColorPart::Field, Color::Yellow},
-        {ColorPart::Field, Color::AccentBlue}, {ColorPart::Dialog, Color::AccentBlue}, {ColorPart::Menu, Color::EdgeDark}};
+    constexpr ColorPart surfaces[] = {ColorPart::Field, ColorPart::Field, ColorPart::Field, ColorPart::Dialog, ColorPart::Menu};
     const auto platen = color_scheme(ColorScheme::Platen);
+    const auto inks = scheme_tints(palette);
     for (size_t index = 0; index < usable_tints.size(); ++index) {
-        const auto part = static_cast<size_t>(choices[index].surface);
+        const auto part = static_cast<size_t>(surfaces[index]);
         const short pair = kTintPair + static_cast<short>(index);
         usable_tints[index] = has_colors() && COLORS >= 256 && pair < COLOR_PAIRS && !palette.monochrome &&
-                              palette.parts[part] == platen.parts[part];
-        if (usable_tints[index]) install_pair(pair, {choices[index].ink, palette.parts[part].background});
+                              (palette.scheme != 0 || palette.parts[part] == platen.parts[part]);
+        if (usable_tints[index]) install_pair(pair, inks[index]);
     }
 }
 // The tint's attribute, or the surface's normal one where it can't be used.
@@ -714,8 +744,9 @@ static int tinted(Tint tint, Pair surface) {
     return usable_tints[static_cast<size_t>(tint)] ? COLOR_PAIR(kTintPair + static_cast<short>(tint)) : attribute(surface);
 }
 
-void init_theme(const Palette& palette) {
-    active_palette = palette;
+void init_theme(const Palette& original) {
+    active_palette = original;
+    const auto palette=terminal_palette(original);
     if (!has_colors()) return;
     start_color();
     // Semantic pair identifiers stay stable when the user changes a palette.
@@ -738,11 +769,11 @@ void init_theme(const Palette& palette) {
     // Furniture shades have the same named fallbacks as editable colours.
     // Edges take the dialog's own background, or older schemes show pale patches.
     const auto panel = effective_color(palette, ColorPart::Dialog).background;
-    install_pair(EDGE_LIGHT, {Color::EdgeLight, panel});
-    install_pair(EDGE_DARK, {Color::EdgeDark, panel});
+    install_pair(EDGE_LIGHT, {scheme_shade(palette,Color::EdgeLight), panel});
+    install_pair(EDGE_DARK, {scheme_shade(palette,Color::EdgeDark), panel});
     install_tints(palette);
-    install_pair(SHADOW, {Color::ShadowInk, Color::ShadowBack});
-    install_pair(BUTTON, {Color::InkBlack, Color::ButtonGrey});
+    install_pair(SHADOW, {scheme_shade(palette,Color::ShadowInk), scheme_shade(palette,Color::ShadowBack)});
+    install_pair(BUTTON, {scheme_shade(palette,Color::InkBlack), scheme_shade(palette,Color::ButtonGrey)});
     // Each surface needs its own pair because curses pairs also fix the background.
     const std::pair<Pair, ColorPart> letter_surfaces[] = {
         {MENU_LETTER, ColorPart::Menu}, {MENU_SELECTED_LETTER, ColorPart::MenuHighlight},
@@ -796,7 +827,21 @@ void shadow(int top, int left, int height, int width) {
         short pair = 0;
         if (mvin_wch(row, column, &cell) == ERR) return;
         getcchar(&cell, characters, &attributes, &pair, nullptr);
-        setcchar(&cell, characters, usable_colors() ? A_NORMAL : A_DIM, usable_colors() ? SHADOW : 0, nullptr);
+        short shadow_pair=usable_colors()?SHADOW:0;
+        // Preserve Platen's approved shadow; other schemes dim each covered surface.
+        const short derived_pair=kTintPair+static_cast<short>(Tint::Count)+pair;
+        if(usable_colors() && COLORS>=256 && active_palette.scheme>=4 && derived_pair<COLOR_PAIRS) {
+            short foreground=0, background=0;
+            if(pair_content(pair,&foreground,&background)!=ERR && foreground>=0 && background>=0) {
+                const auto page=effective_color(active_palette,ColorPart::Text).background;
+                const auto page_rgb=terminal_rgb(shade_index(page,256));
+                // Contrast against white identifies the preview's dark-page branch.
+                const bool dark_page=color_contrast(page_rgb,rgb_color(255,255,255))>4.2;
+                install_pair(derived_pair,shadow_colors({terminal_rgb(foreground),terminal_rgb(background)},dark_page));
+                shadow_pair=derived_pair;
+            }
+        }
+        setcchar(&cell, characters, usable_colors() ? A_NORMAL : A_DIM, shadow_pair, nullptr);
         mvadd_wch(row, column, &cell);
     };
     for (int row = 1; row <= height; ++row) {

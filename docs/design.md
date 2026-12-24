@@ -90,7 +90,10 @@ Modelled on Word for DOS 5.5:
   last chosen scheme. Colors OK saves independently of Preferences cancellation.
   Preview and swatch pairs are private and fit an eight-colour terminal's 64 pairs;
   monochrome terminals show colour names. Platen is the default, with named 256-colour shades and explicit terminal fallbacks; Blue,
-  Black and Black and White are complete alternatives. The latter uses the
+  Black and Black and White retain their original rendering alongside nineteen additional schemes.
+  The grouped scrolling scheme list previews the whole screen and restores the draft on Cancel.
+  Twelve base RGB colours per scheme derive the shades and readable inks; display uses
+  nearest fixed 256-colour entries without changing the terminal palette. The latter uses the
   monochrome formatting attributes. Core data names sixteen DOS colours and the Platen shades,
   parses settings and rejects invisible foreground/background choices. Breaks
   and formatting inherit the document background. The screen checks runtime colour and pair limits; OK applies the
@@ -114,7 +117,7 @@ as before, apart from the DOS underline default. Preview rules use the editor's
 CP437 solid and double line characters.
 
 Shortcut letters use Menu letter colour and underline, retaining the item's
-background. Highlighted letter defaults to bright yellow in all four schemes
+background. Highlighted letter defaults to bright yellow in the four original schemes
 and is saved as `color_highlighted_letter`. A letter matching its background
 uses the item's text colour instead. Black and White and terminals without
 colour use bold and underline. Disabled items have no shortcut emphasis.
@@ -378,9 +381,15 @@ To do (not yet placed in the order above):
 - Tab stops on the ruler, for the paragraph the cursor is in, and a way to
   set, move and clear them: Format > Tabs, and with the keyboard on the ruler
   itself. Kept in Word files.
+- Two views, after the colour schemes and before the mouse. **Draft**: one long
+  column at each section's true width, as in Word, with borders and shading.
+  **Layout**: the whole page, columns side by side, scaled to the window.
+  A document opens in Draft; one key switches, and the choice is remembered.
 - Pictures. Word 5.5 keeps only a link in the text (`.G.`, then the file
-  name, width, height and kind). Aim for something better than Word's plain
-  link line; how it should look and work is still to be decided.
+  name, width, height and kind). Shown in
+  its place in both views: the real picture where the screen can, blocks where
+  it can't, a named frame when the file is missing. Word's own screen captures
+  are PCX files with a different first byte.
 - Page formatting: margins, headers and footers, starting from a standard
   page that is then adjusted to what the printer can do.
 - Section options (Format > Section): page numbers continue or start at a

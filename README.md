@@ -16,7 +16,7 @@ Pg1 Li1 Co15                <F1=Help>                Electric Platen
 Esc or F10 for menus. Alt+letter opens a menu.
 ```
 
-Version 0.0.8. Early days: editing, character formatting and files work; printing is next.
+Version 0.0.9. Early days: editing, character formatting and files work; printing is next.
 
 ## Features
 
@@ -112,7 +112,7 @@ Without a selection they affect the text typed next. Ctrl+I remains Tab.
 **File > Printer Setup** chooses the font description.
 Save as Word to keep formatting; plain text cannot store it. Terminal cells
 approximate some attributes. Preferences > Colors assigns colours to each screen
-part, break line and formatting group. Platen (the default), Blue, Black and Black and White schemes
+part, break line and formatting group. Twenty-three grouped schemes, including Platen (the default), Classic Blue, Black and Black and White,
 provide starting choices; Reset this part restores the last chosen scheme. Black and White uses terminal
 attributes for formatting. Bold and underline retain their attributes and can have optional colours.
 See [Fonts](docs/design.md#fonts).
@@ -145,7 +145,8 @@ screen furniture on; ruler and the other non-printing symbols off.
 Colors shows schemes, a scrolling part list and a lettered colour grid beside it.
 The selected part stays highlighted. A titled sample shows that part and names its colours.
 Tab visits Scheme, Part, OK, Cancel and Reset; the dialog opens on Part.
-Arrows, page keys and Home/End move the part; Left/Right changes the focused scheme.
+Arrows, page keys and Home/End move the part; Arrows browse the focused scheme list; typing an initial jumps to a name.
+Schemes preview throughout the screen; Cancel restores the original colours.
 Bold and Underline offer s for Same as document text. Eight-colour screens offer
 A-H only; monochrome screens show names without blocks. Low contrast warns
 "Hard to read" without blocking OK.
@@ -163,7 +164,7 @@ bold takes priority over underline when both have colours. DOS defaults underlin
 to bright cyan because colour text screens cannot underline (not yet run on DOS).
 
 Shortcut letters use Menu letter colour and underline, retaining the item's
-background. Highlighted letter defaults to bright yellow in all four schemes
+background. Highlighted letter defaults to bright yellow in the four original schemes
 and is saved as `color_highlighted_letter`. A letter matching its background
 uses the item's text colour instead. Black and White and terminals without
 colour use bold and underline. Disabled items have no shortcut emphasis.
@@ -200,6 +201,18 @@ folder.
 
 Written by ZeroBaud with the help of AI coding assistants: Claude (Anthropic)
 and Codex (OpenAI).
+
+Published palettes (intermediate shades are our own):
+
+- [Dracula](https://github.com/dracula/dracula-theme): MIT.
+- [Nord](https://github.com/nordtheme/nord): MIT.
+- [Catppuccin](https://github.com/catppuccin/palette): MIT.
+- [Gruvbox](https://github.com/morhetz/gruvbox): MIT.
+- [One Dark (Atom)](https://github.com/atom/one-dark-syntax): MIT.
+- [Solarized](https://github.com/altercation/solarized): MIT.
+- [Tokyo Night](https://github.com/folke/tokyonight.nvim): Apache-2.0.
+
+The app-inspired schemes are our own designs.
 
 ## Licence
 

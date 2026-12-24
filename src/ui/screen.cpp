@@ -300,6 +300,7 @@ int Screen::run() {
 #endif
     initscr();
     ui::init_theme(settings_.palette);
+    if (!settings_.unknown_scheme.empty()) message_ = "Unknown colour scheme: " + settings_.unknown_scheme + "; using Platen";
     raw();     // Ctrl-S and Ctrl-Q reach the editor instead of freezing the screen
     noecho();
     keypad(stdscr, TRUE);

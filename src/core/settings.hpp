@@ -62,7 +62,7 @@ constexpr int kBasicColorCount = 8;
 // Number of saved explicit colours, excluding the inheritance choice.
 constexpr int kColorCount = 16;
 // Number of complete starting palettes in the scheme picker.
-constexpr int kColorSchemeCount = 4;
+extern const int kColorSchemeCount;
 // Every independently editable part of the screen, in dialog order.
 enum class ColorPart {
     Text, Frame, Ribbon, Ruler, Menu, MenuHighlight, MenuLetter, Status, Message,
@@ -82,12 +82,30 @@ constexpr size_t kColorPartCount = static_cast<size_t>(ColorPart::Count);
 struct Palette {
     std::array<PartColor, kColorPartCount> parts;
     bool monochrome = false;
+    bool scheme_selected = false; // An explicit picker choice replaces a retained future name.
     int scheme = 0; // Retain the reset baseline even after one part is customised.
     // Compare displayed choices independently of the reset baseline.
     bool operator==(const Palette& other) const { return parts == other.parts && monochrome == other.monochrome; }
 };
 // Named starting palettes; every scheme supplies every part.
 enum class ColorScheme { Platen, Blue, Black, BlackAndWhite };
+// Published name and group keep the picker and file writer in agreement.
+std::string_view scheme_name(int scheme);
+std::string_view scheme_group(int scheme);
+// Packed RGB colours retain exact scheme values until the screen reduces them.
+Color rgb_color(int red, int green, int blue);
+// RGB for a fixed xterm cube or grey entry, independent of terminal palette changes.
+Color terminal_rgb(int entry);
+// Quantise a complete draft and separate its structural surfaces.
+Palette terminal_palette(const Palette& palette);
+// Relative contrast for exact RGB scheme inks and reduction tests.
+double color_contrast(Color first, Color second);
+// Soft metadata, icons and accents retain contrast on their actual surfaces.
+std::array<PartColor,5> scheme_tints(const Palette& palette);
+// Darken covered cells without losing the underlying surface or text.
+PartColor shadow_colors(PartColor covered, bool dark_page);
+// Derive furniture from the same bases as editable surfaces.
+Color scheme_shade(const Palette& palette, Color shade);
 // Return a complete, visible starting palette.
 Palette color_scheme(ColorScheme scheme);
 // Return the matching scheme index, or -1 for custom effective colours or attributes.
@@ -120,6 +138,7 @@ struct SettingsFile {
     ViewSettings view;
     Palette palette = color_scheme(ColorScheme::Platen);
     std::vector<std::string> lines;
+    std::string unknown_scheme; // Preserve newer names while displaying the safe default.
 };
 
 // Read boolean and colour choices; absent or invalid values use visible defaults.
