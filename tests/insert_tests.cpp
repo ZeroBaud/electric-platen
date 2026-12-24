@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/character.hpp"
 #include "core/editor.hpp"
 #include "core/worddoc.hpp"
 
@@ -88,6 +89,132 @@ void columns_and_pages() {
     require(editor.document().size() == 2 && editor.document()[0].back() == kPageBreak, "a page break ends its paragraph");
 }
 
+size_t numbers_in(const Document& document) {
+    size_t count = 0;
+    for (size_t paragraph = 0; paragraph < document.size(); ++paragraph)
+        for (const auto& anchor : document.anchors(paragraph)) count += anchor.kind == Anchor::NoteReference;
+    return count;
+}
+// Every note number must have its note, in the same order. Notes are found by the text put in them.
+void check_notes(const Document& document, size_t count) {
+    size_t numbers = 0, texts = 0;
+    bool in_notes = false;
+    for (size_t paragraph = 0; paragraph < document.size(); ++paragraph)
+        for (const auto& anchor : document.anchors(paragraph)) {
+            if (anchor.kind == Anchor::NoteText) { ++texts; in_notes = true; require(anchor.offset == 0, "a note begins its paragraph"); }
+            if (anchor.kind != Anchor::NoteReference) continue;
+            ++numbers;
+            require(!in_notes && document[paragraph].at(anchor.offset) == kNoteNumber, "note numbers stand in the text");
+        }
+    require(numbers == count && texts == count, "each number has one note");
+}
+
+void footnotes() {
+    Editor editor;
+    editor.type(U"alpha beta gamma");
+    const auto insert_after = [&](size_t offset, std::u32string_view words) {
+        editor.place_cursor({0, offset});
+        editor.insert_note();
+        require(editor.in_note(), "the cursor goes into the note");
+        editor.type(words);
+        require(editor.other_end_of_note() && editor.cursor() == Position{0, offset + 1}, "leaving returns behind the number");
+        require(character_value(editor.current_format(), CharacterField::Baseline) == 0, "text goes on unraised");
+    };
+    // Out of order: the notes must still end up in the order of their numbers.
+    insert_after(16, U"third");
+    insert_after(5, U"first");
+    insert_after(11, U"second");
+    check_notes(editor.document(), 3);
+    const auto note = [&](size_t paragraph) { return editor.document()[paragraph].substr(2); };
+    require(editor.document().size() == 4 && note(1) == U"first" && note(2) == U"second" && note(3) == U"third", "notes follow the order of the text");
+
+    const auto reopened = saved_and_reopened(editor.document());
+    check_notes(reopened, 3);
+    require(reopened[2] == editor.document()[2], "Word files keep the notes");
+
+    // From a number to its note and back.
+    editor.place_cursor({0, 9});
+    const bool found = editor.other_end_of_note();
+    require(!found, "only a number leads to a note");
+    editor.place_cursor({0, 12});
+    require(editor.other_end_of_note() && editor.cursor() == Position{2, 2}, "the second number leads to the second note");
+    editor.insert_note();
+    check_notes(editor.document(), 3);
+
+    // Deleting a number deletes its note; one Undo brings both back.
+    editor.place_cursor({0, 5});
+    editor.delete_char();
+    check_notes(editor.document(), 2);
+    require(note(1) == U"second", "the right note goes");
+    editor.undo();
+    check_notes(editor.document(), 3);
+    while (editor.can_undo()) editor.undo();
+    check_notes(editor.document(), 0);
+    require(editor.document().size() == 1, "undoing everything removes the notes");
+    while (editor.can_redo()) editor.redo();
+    check_notes(editor.document(), 2);
+
+    // The number goes behind a selection, which stays in the text; bold does not reach the note.
+    Editor bold;
+    bold.toggle_character(CharacterField::Bold);
+    bold.type(U"strong words");
+    bold.place_cursor({0, 0});
+    bold.place_cursor({0, 6}, true);
+    bold.insert_note();
+    require(bold.document()[0] == std::u32string(U"strong") + kNoteNumber + U" words", "the number follows the selection");
+    require(!character_value(bold.current_format(), CharacterField::Bold), "notes are not bold");
+    bold.undo();
+    require(bold.document()[0] == U"strong words" && bold.document().size() == 1, "one Undo removes number and note");
+}
+
+// The numbers people see: what each special character stands for, in the order of the document.
+std::vector<size_t> shown_numbers(const Editor& editor) {
+    std::vector<size_t> numbers;
+    const auto& document = editor.document();
+    for (size_t paragraph = 0; paragraph < document.size(); ++paragraph)
+        for (size_t offset = 0; offset < document[paragraph].size(); ++offset)
+            if (document[paragraph][offset] == kNoteNumber) numbers.push_back(editor.layout().note_number(document, {paragraph, offset}));
+    return numbers;
+}
+// A layout kept up to date edit by edit must equal one made from scratch.
+void check_layout(const Editor& editor) {
+    Layout fresh;
+    fresh.build(editor.document(), editor.page());
+    require(fresh.line_count() == editor.layout().line_count(), "the lines are those of a fresh layout");
+    for (size_t line = 0; line < fresh.line_count(); ++line) {
+        const Line& expected = fresh.line(line);
+        const Line& kept = editor.layout().line(line);
+        require(kept.paragraph == expected.paragraph && kept.start == expected.start && kept.length == expected.length &&
+                kept.columns == expected.columns, "each line is that of a fresh layout");
+    }
+    const auto& document = editor.document();
+    for (size_t paragraph = 0; paragraph < document.size(); ++paragraph)
+        for (size_t offset = 0; offset < document[paragraph].size(); ++offset)
+            if (document[paragraph][offset] == kNoteNumber)
+                require(fresh.note_number(document, {paragraph, offset}) == editor.layout().note_number(document, {paragraph, offset}),
+                        "note numbers are those of a fresh layout");
+}
+
+void note_numbers() {
+    Editor editor;
+    editor.type(U"a b c d e f g h i j k l");
+    // From the end to the start, so each new note renumbers all others, past nine as well.
+    for (size_t letter = 12; letter-- > 0;) {
+        editor.place_cursor({0, letter * 2 + 1});
+        editor.insert_note();
+        check_layout(editor);
+    }
+    std::vector<size_t> expected;
+    for (int round = 0; round < 2; ++round) for (size_t number = 1; number <= 12; ++number) expected.push_back(number);
+    require(shown_numbers(editor) == expected, "twelve notes count from one to twelve in text and notes");
+    // Numbering begins again in a new section.
+    editor.place_cursor({0, 15});
+    editor.insert_break(BreakKind::NextPage);
+    check_layout(editor);
+    const auto divided = shown_numbers(editor);
+    require(divided[4] == 5 && divided[5] == 1 && divided[12 + 5] == 1, "a new section starts at one again");
+}
+
 // Many breaks and edits anywhere, then everything undone and done again.
 void random_breaks() {
     std::mt19937 random(1961);
@@ -104,19 +231,19 @@ void random_breaks() {
                 editor.place_cursor({other, random() % (editor.document()[other].size() + 1)}, true);
             }
             const auto before = contents(editor.document());
-            if (random() % 3) editor.insert_break(kinds[random() % 6]);
+            if (random() % 5 == 0) editor.insert_note();
+            else if (random() % 2 && !editor.in_note()) editor.insert_break(kinds[random() % 6]);
             else if (random() % 2) editor.type(U"some words ");
             else editor.delete_char();
             const auto after = contents(editor.document());
+            check_notes(editor.document(), numbers_in(editor.document()));
             if (after != before) {
                 editor.undo();
                 require(contents(editor.document()) == before, "each step undoes exactly");
                 editor.redo();
                 require(contents(editor.document()) == after, "each step redoes exactly");
             }
-            Layout fresh;
-            fresh.build(editor.document(), editor.page());
-            require(fresh.line_count() == editor.layout().line_count(), "the lines are those of a fresh layout");
+            check_layout(editor);
         }
         const auto finished = sections_of(editor.document());
         while (editor.can_undo()) editor.undo();
@@ -129,7 +256,7 @@ void random_breaks() {
 
 int main() {
     try {
-        sections(); numbering_goes_on(); columns_and_pages(); random_breaks();
+        sections(); numbering_goes_on(); columns_and_pages(); footnotes(); note_numbers(); random_breaks();
         std::cout << "Insert menu passed, " << checks << " checks\n";
         return 0;
     } catch (const std::exception& error) { std::cerr << "Insert menu: " << error.what() << "\n"; return 1; }

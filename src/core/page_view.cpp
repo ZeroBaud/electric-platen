@@ -64,9 +64,9 @@ std::optional<PicturePlace> picture_place(const Document& document, size_t parag
 }
 
 // MS 1989 special characters 1, 2 and 3 mean page, current date and current time.
-std::u32string Layout::field_text(char32_t character, size_t page) const {
+std::u32string Layout::field_text(char32_t character, size_t value) const {
     constexpr char32_t page_field = 1, date_field = 2, time_field = 3;
-    if (character == page_field) return from_utf8(std::to_string(page));
+    if (character == page_field || character == kNoteNumber) return from_utf8(std::to_string(value));
     static const char* months[] = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"};
     if (character == date_field) return from_utf8(std::string(months[std::clamp(clock_.tm_mon, 0, 11)]) + " " +
         std::to_string(clock_.tm_mday) + ", " + std::to_string(clock_.tm_year + 1900));

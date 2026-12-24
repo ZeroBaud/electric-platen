@@ -79,8 +79,13 @@ public:
     void page_break();
     // Insert any kind of break. A section break divides the cursor's section in two.
     void insert_break(BreakKind kind);
+    // Insert a footnote number after the cursor or selection, and go to the note's own text,
+    // which is kept at the end of the document. Notes are numbered in the order of the text.
+    void insert_note();
+    // Go between a footnote's text and its number. False if the cursor is at neither.
+    bool other_end_of_note();
     // Whether the cursor is in the text of a footnote, where breaks and other notes can't go.
-    bool in_note() const;
+    bool in_note() const { return in_note(cursor_.paragraph); }
     void backspace();
     void delete_char();            // the Delete key: the character at the cursor
 
@@ -202,6 +207,10 @@ private:
     }
     // The section properties of a document that has none of its own.
     SectionProperties plain_section() const;
+    // Footnotes belong together by order: the third number in the text has the third note.
+    size_t notes_before(Position position) const;
+    bool in_note(size_t paragraph) const;
+    Position note_place(Anchor::Kind kind, size_t number) const;
     // One entry point records every document mutation, including compound edits.
     void change(const std::string& kind, const std::function<void()>& operation);
     // Whether typing at the cursor only makes the last typing step longer.

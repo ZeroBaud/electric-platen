@@ -33,6 +33,8 @@ Version 0.2.0. Early days: editing and files work; printing is next.
   raised or lowered text. The screen uses fixed-size cells to approximate it.
 - Shows stored paragraph indents, alignment, spacing, borders and shading.
   Tab inserts a real tab; stored tab stops are used and shown on the ruler.
+- Footnotes, numbered by themselves: **Insert > Footnote** adds a number and goes to the
+  note, and **Insert > Leave Footnote** goes back. Double-clicking a number does too.
 - Date, page and time fields show their values. A linked picture gets a box
   with its name; the picture itself is not shown yet.
 - Opens and saves Word for DOS files up to Word 5.5, keeping character and

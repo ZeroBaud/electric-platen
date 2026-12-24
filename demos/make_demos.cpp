@@ -26,7 +26,7 @@ const Look kBold{CharacterField::Bold}, kItalic{CharacterField::Italic}, kUnderl
 Look points(int size) { return {CharacterField::Size, size * 2}; }
 
 // The fields Word fills in by itself. They are stored as these characters with a mark.
-constexpr char32_t kPageNumber = 1, kDate = 2, kNoteNumber = 5;
+constexpr char32_t kPageNumber = 1, kDate = 2;
 
 // Where a tab stop stands, and what kind it is.
 struct Tab {

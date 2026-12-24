@@ -218,13 +218,58 @@ bool Layout::joined(const Document& doc, size_t first, size_t second) const {
 }
 
 // The fields a paragraph holds: special characters 1, 2 and 3 mean page, date and time.
-static unsigned char fields_in(const Document& doc, size_t paragraph, unsigned char page_field, unsigned char clock_field) {
+unsigned char Layout::fields_in(const Document& doc, size_t paragraph) {
     unsigned char fields = 0;
     const auto& text = doc[paragraph];
     for (size_t offset = 0; offset < text.size(); ++offset)
-        if (text[offset] >= 1 && text[offset] <= 3 && is_field(doc.char_format(paragraph, offset)))
-            fields |= text[offset] == 1 ? page_field : clock_field;
+        if (is_shown_field(text[offset]) && is_field(doc.char_format(paragraph, offset)))
+            fields |= text[offset] == 1 ? PageField : text[offset] == kNoteNumber ? NoteField : ClockField;
     return fields;
+}
+
+// Footnotes are numbered from 1 in each section (MS 1989, "Footnotes"). A note's own text
+// begins with the number of its reference: the third reference has the third text.
+void Layout::number_notes(const Document& doc) {
+    note_marks_.assign(doc.size(), {});
+    note_count_ = highest_note_ = 0;
+    std::vector<uint16_t> numbers; // Of all references in order; 0 for one with a mark of its own.
+    size_t number = 0, text_index = 0;
+    for (size_t paragraph = 0; paragraph < doc.size(); ++paragraph) {
+        const auto& anchors = doc.anchors(paragraph);
+        if (anchors.empty() && !doc.section_breaks(paragraph)) continue;
+        NoteMarks marks;
+        marks.first = static_cast<uint16_t>(number + 1);
+        std::vector<size_t> references;
+        for (const auto& anchor : anchors) {
+            if (anchor.kind == Anchor::NoteReference) references.push_back(anchor.offset);
+            if (anchor.kind != Anchor::NoteText) continue;
+            marks = {text_index < numbers.size() ? numbers[text_index] : uint16_t(0), 1};
+            ++text_index;
+        }
+        std::sort(references.begin(), references.end());
+        const auto& text = doc[paragraph];
+        size_t seen = 0; // How far section breaks have been looked for.
+        for (const size_t offset : references) {
+            for (; seen < offset; ++seen) if (is_section_break(text[seen])) number = 0;
+            const bool automatic = offset < text.size() && text[offset] == kNoteNumber;
+            numbers.push_back(automatic ? static_cast<uint16_t>(++number) : uint16_t(0));
+            highest_note_ = std::max(highest_note_, number);
+            ++marks.count;
+        }
+        for (; seen < text.size(); ++seen) if (is_section_break(text[seen])) number = 0;
+        note_count_ += marks.count;
+        note_marks_[paragraph] = marks;
+    }
+}
+
+size_t Layout::note_number(const Document& doc, Position position) const {
+    size_t number = note_marks_[position.paragraph].first;
+    const auto& text = doc[position.paragraph];
+    for (size_t offset = 0; offset < position.offset; ++offset) {
+        if (is_section_break(text[offset])) number = 1;
+        else if (text[offset] == kNoteNumber && is_field(doc.char_format(position.paragraph, offset))) ++number;
+    }
+    return number;
 }
 
 // The first paragraph that starts a note, or the paragraph count if there are none.
@@ -251,6 +296,7 @@ void Layout::build_pass(const Document& doc, const PageSetup& page) {
                 sections_[paragraph].gap * (sections_[paragraph].count - 1));
     }
     first_note_ = first_note(doc);
+    number_notes(doc);
     stamps_.assign(doc.size(), 0);
     paragraph_fields_.assign(doc.size(), 0);
     page_field_paragraphs_ = clock_field_paragraphs_ = 0;
@@ -264,7 +310,7 @@ void Layout::build_pass(const Document& doc, const PageSetup& page) {
     for (size_t paragraph = 0; paragraph < doc.size(); ++paragraph) {
         stamps_[paragraph] = doc.stamp(paragraph);
         paragraph_breaks_[paragraph] = doc.section_breaks(paragraph) != 0;
-        set_fields(paragraph, fields_in(doc, paragraph, PageField, ClockField));
+        set_fields(paragraph, fields_in(doc, paragraph));
         if (page.layout_width && (paragraph_fields_[paragraph] & PageField))
             view_field_pages_[paragraph].resize(doc[paragraph].size(), 1);
         append_paragraph(doc, paragraph, built);
@@ -332,6 +378,24 @@ bool Layout::update(const Document& doc, const PageSetup& page) {
     }
     document_version_ = doc.version();
     const size_t replaced = old_end - before, replacing = new_end - before;
+    size_t old_notes = 0, new_notes = 0;
+    bool breaks = false;
+    for (size_t paragraph = before; paragraph < old_end; ++paragraph) {
+        old_notes += note_marks_[paragraph].count;
+        breaks = breaks || paragraph_breaks_[paragraph];
+    }
+    for (size_t paragraph = before; paragraph < new_end; ++paragraph) {
+        for (const auto& anchor : doc.anchors(paragraph))
+            new_notes += anchor.kind == Anchor::NoteReference || anchor.kind == Anchor::NoteText;
+        breaks = breaks || doc.section_breaks(paragraph);
+    }
+    const bool same_paragraph = replaced == 1 && replacing == 1 && old_notes == new_notes;
+    if ((note_count_ || new_notes) && (breaks || ((old_notes || new_notes) && !same_paragraph))) {
+        const size_t highest_before = highest_note_;
+        number_notes(doc);
+        // Lines are laid out for the digits of their numbers, so more digits mean laying out anew.
+        if (std::max(highest_before, highest_note_) > 9) return false;
+    } else if (!same_paragraph) note_marks_.replace(before, replaced, replacing, NoteMarks{});
     stamps_.replace(before, replaced, replacing, 0);
     if (page.layout_width)
         view_field_pages_.replace(before, replaced, std::vector<std::vector<size_t>>(replacing));
@@ -356,7 +420,7 @@ bool Layout::update(const Document& doc, const PageSetup& page) {
     std::vector<Line> rebuilt;
     for (size_t paragraph = before; paragraph < new_end; ++paragraph) {
         stamps_[paragraph] = doc.stamp(paragraph);
-        set_fields(paragraph, fields_in(doc, paragraph, PageField, ClockField));
+        set_fields(paragraph, fields_in(doc, paragraph));
         if (page.layout_width && (paragraph_fields_[paragraph] & PageField))
             view_field_pages_[paragraph].resize(doc[paragraph].size(), 1);
         append_paragraph(doc, paragraph, rebuilt);
@@ -426,7 +490,7 @@ std::vector<Line> Layout::expanded_lines(const Document& doc, size_t paragraph_i
                         decimal = following;
                         found_decimal = true;
                     }
-                    following += is_field(doc.char_format(paragraph_index, look)) ? field_text(stored[look], 1).size() : 1;
+                    following += is_field(doc.char_format(paragraph_index, look)) ? field_text(stored[look], field_value(doc, {paragraph_index, look}, 1)).size() : 1;
                 }
                 if (!found_decimal) decimal = following;
                 size_t stop = 0;
@@ -449,7 +513,7 @@ std::vector<Line> Layout::expanded_lines(const Document& doc, size_t paragraph_i
             else if (is_field(doc.char_format(paragraph_index, offset))) {
                 const auto& hints = layout_width_ ? view_field_pages_[paragraph_index] :
                     (field_pages_.empty() ? empty_hints : field_pages_[paragraph_index]);
-                width = field_text(character, hints.empty() ? 1 : hints[offset]).size();
+                width = field_text(character, field_value(doc, {paragraph_index, offset}, hints.empty() ? 1 : hints[offset])).size();
             }
             if (column + width > limit && line.length) {
                 if (last_space > start) {
@@ -517,7 +581,8 @@ void Layout::append_paragraph(const Document& doc, size_t paragraph_index, std::
     // Expand only paragraphs containing wide objects; ordinary typing keeps its fast path.
     bool wide = false;
     for (size_t offset = 0; !ordinary && offset < stored.size(); ++offset)
-        if (stored[offset] == U'\t' || (stored[offset] >= 1 && stored[offset] <= 3 && is_field(doc.char_format(paragraph_index, offset)))) wide = true;
+        if (stored[offset] == U'\t' || (is_shown_field(stored[offset]) && is_field(doc.char_format(paragraph_index, offset)) &&
+            (stored[offset] != kNoteNumber || note_number(doc, {paragraph_index, offset}) > 9))) wide = true;
     if (wide) paragraph_lines = expanded_lines(doc, paragraph_index, properties, left, right, first_left);
     if (picture)
         paragraph_lines = picture_lines(doc, paragraph_index, *picture, left, right);

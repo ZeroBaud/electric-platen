@@ -109,6 +109,8 @@ std::vector<ui::Menu> menus(const ViewSettings& settings, const Editor& editor) 
         }},
         {"&Insert", {
             {"&Break...", PAGE_BREAK, "Ends a page, column or section at the cursor"},
+            editor.in_note() ? MenuItem{"Leave &Footnote", FOOTNOTE, "Goes back to the footnote's number in the text"}
+                             : MenuItem{"&Footnote", FOOTNOTE, "Adds a number here and lets you write the note"},
         }},
         {"F&ormat", {
             {"&Character...", CHARACTER, "Font, size, bold, italic, underline"},
@@ -219,6 +221,10 @@ void Screen::command(int id) {
         case CHARACTER: character_dialog(); break;
         case FONT: format_list(CharacterField::Font); break;
         case FONT_SIZE: format_list(CharacterField::Size); break;
+        case FOOTNOTE:
+            if (editor_.in_note()) editor_.other_end_of_note();
+            else editor_.insert_note();
+            break;
         case PAGE_BREAK:
             if (editor_.in_note()) {
                 ui::ask(redraw(), "Break", {"A footnote can't hold a break."}, {"OK"});

@@ -122,11 +122,13 @@ void Editor::change(const std::string& kind, const std::function<void()>& operat
     if (sections)
         if (const auto ending = document_.section_break_from(has_selection() ? std::max(*selection_start_, cursor_) : cursor_))
             last = std::max(last, ending->paragraph);
+    // A footnote's text goes after everything else in the document.
+    if (kind == "footnote") last = original_size - 1;
     // References can remove distant note paragraphs; capture them before trimming the step.
     bool whole = kind == "paste";
     // Typing at the cursor removes nothing, and one deleted character removes at
     // most its own reference; copying a long document for those would be felt.
-    const bool inserts = !has_selection() && (kind == "typing" || kind == "enter");
+    const bool inserts = !has_selection() && (kind == "typing" || kind == "enter" || kind == "footnote");
     const bool deletes_one = !has_selection() && (kind == "backspace" || kind == "delete");
     const Position deleted = kind == "backspace" && cursor_.offset ? Position{cursor_.paragraph, cursor_.offset - 1} : cursor_;
     for (size_t paragraph = first; !inserts && paragraph <= last; ++paragraph)
