@@ -36,6 +36,8 @@ Version 0.2.0. Early days: editing and files work; printing is next.
 - Changes paragraph alignment, indents, spacing, page breaks, tab stops, borders and shading.
 - Changes section columns, starts, numbering settings and footnote placement.
 - Changes page size and margins, for the whole document or one section.
+- **Insert > Page Numbers** numbers the pages at the top or bottom, in five styles, for the whole
+  document or one section. Layout view shows them.
 - **Insert > Picture** puts a link to a picture file in the text, as Word 5.5 does. The page
   shows a box of its size and name; the picture itself is not drawn yet.
 - Footnotes, numbered by themselves: **Insert > Footnote** adds a number and goes to the

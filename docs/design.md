@@ -467,7 +467,10 @@ To do (not yet placed in the order above):
 - Built: Insert > Picture. It writes the link Word writes, in a centered paragraph of its own. The
   kind and shape come from the file's first bytes. A file below the document's folder gets a short
   name, so both can move together. To do: change the size of a picture that is already there.
-- Insert > Page Numbers.
+- Built: Insert > Page Numbers, for the selected sections. Layout view shows the number on the
+  paper's edge line, at the top or bottom, because there is no room to draw the margins at their
+  real size. A new number is centered, as people expect today; Word starts at 7.25" from the left.
+  To do: page number fields in the text show the sheet's count, not the section's own number.
 - The View menu in Word's order: Layout first, then Ribbon, Ruler and Status
   Bar, then Preferences.
 - Several documents open at once, with a Window menu, Close All and Save All.

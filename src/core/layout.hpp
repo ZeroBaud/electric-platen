@@ -96,11 +96,20 @@ struct Line {
 };
 
 // Geometry needed to snake text through a printed section.
+struct PageNumbering {
+    unsigned char place = 0; // 0 none, 1 top of the page, 2 bottom
+    unsigned char alignment = 0; // 0 from the left edge, 1 right margin, 2 center, 3 left margin
+    unsigned char style = 0; // see page_number_text()
+    uint16_t start = 65535; // first number, or 65535 to go on from the section before
+    int left = 0; // from the left margin, in twips; can be negative
+    int text_width = 1; // all columns together, in twips
+};
 struct SectionGeometry {
     int count = 1; // Newspaper columns, bounded for damaged files.
     int gap = 0; // Screen cells between neighbouring columns.
     int height = 54; // Printable body rows on a page.
     unsigned start = 0; // Word bkc: same page, column, page, odd page or even page.
+    PageNumbering numbers; // Insert > Page Numbers.
 };
 
 class Layout {

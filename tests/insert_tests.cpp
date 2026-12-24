@@ -480,9 +480,81 @@ void random_breaks() {
 }
 }  // namespace
 
+PageNumberPatch number_patch(std::initializer_list<std::pair<PageNumberField, int>> values) {
+    PageNumberPatch patch;
+    for (const auto& [field, value] : values) patch[static_cast<size_t>(field)] = value;
+    return patch;
+}
+
+// The number on each page of the sheet, as "row in page:column:text"; empty when none is printed.
+std::vector<std::string> printed_numbers(Editor& editor) {
+    std::vector<std::string> marks;
+    auto& view = editor.page_view();
+    while (!view.settle_some(editor.document(), editor.layout())) {}
+    for (size_t row = 0;;) {
+        const auto& page = view.at_row(row, editor.document(), editor.layout());
+        const auto mark = page_number_mark(page, editor.layout().widest_columns());
+        marks.push_back(mark.text.empty() ? "" : std::to_string(mark.row - page.top) + ":" + std::to_string(mark.column) + ":" + mark.text);
+        if (page.next >= editor.layout().line_count()) return marks;
+        row = page.top + static_cast<size_t>(page.height + 4);
+    }
+}
+
+void page_numbers() {
+    const std::pair<size_t, const char*> styled[] = {{1, "1 I i A a"}, {4, "4 IV iv D d"}, {26, "26 XXVI xxvi Z z"},
+        {27, "27 XXVII xxvii AA aa"}, {1994, "1994 MCMXCIV mcmxciv 1994 1994"}, {0, "0 0 0 0 0"}, {4000, "4000 4000 4000 4000 4000"}};
+    for (const auto& [number, expected] : styled) {
+        std::string all;
+        for (unsigned style = 0; style < 5; ++style) all += (style ? " " : "") + page_number_text(number, style);
+        require(all == expected, "number styles of " + std::to_string(number));
+    }
+    // What Word's own box shows before anything is changed.
+    const SectionProperties standard;
+    require(page_number_value(standard, PageNumberField::Place) == 0 && page_number_value(standard, PageNumberField::Distance) == 720 &&
+            page_number_value(standard, PageNumberField::Left) == 10440, "Word's standard number position");
+    // At the bottom Word stores 10.5 inches from the top for half an inch.
+    auto bottom = page_numbers_change(standard, number_patch({{PageNumberField::Place, 2}}));
+    require(bottom.page_number_bottom && bottom.auto_page_number && bottom.page_number_top == 15120, "a number at the bottom");
+    MarginPatch shorter;
+    shorter[static_cast<size_t>(MarginField::Height)] = 15840 - 1440;
+    require(page_number_value(margins_change(bottom, shorter), PageNumberField::Distance) == 720, "a shorter page keeps the number near the bottom");
+    for (const auto& wrong : {number_patch({{PageNumberField::Distance, 15841}}), number_patch({{PageNumberField::Left, 12241}}),
+                              number_patch({{PageNumberField::Place, 3}}), number_patch({{PageNumberField::Style, 5}})}) {
+        bool refused = false;
+        try { page_numbers_change(standard, wrong); } catch (const std::invalid_argument&) { refused = true; }
+        require(refused, "a value outside the page is refused");
+    }
+    // Three pages in two sections; the second restarts in small roman numerals.
+    Editor editor;
+    editor.view_width(65);
+    editor.type(U"one"); editor.insert_break(BreakKind::Page); editor.type(U"two");
+    editor.insert_break(BreakKind::NextPage); editor.type(U"three");
+    require(printed_numbers(editor) == std::vector<std::string>({"", "", ""}), "no numbers at first");
+    editor.format_page_numbers(number_patch({{PageNumberField::Place, 2}, {PageNumberField::Alignment, 1},
+                                             {PageNumberField::Style, 2}, {PageNumberField::Start, 4}}));
+    require(printed_numbers(editor) == std::vector<std::string>({"", "", "55:65:iv"}), "only the section with the cursor is numbered");
+    editor.place_cursor({0, 0});
+    editor.format_page_numbers(number_patch({{PageNumberField::Place, 1}, {PageNumberField::Alignment, 2}}));
+    require(printed_numbers(editor) == std::vector<std::string>({"0:34:1", "0:34:2", "55:65:iv"}), "each section has its own numbers");
+    editor.select_all();
+    const auto mixed = editor.page_number_values();
+    require(!mixed[0] && !mixed[2] && mixed[1] == 720, "settings that differ are left empty");
+    editor.format_page_numbers(number_patch({{PageNumberField::Start, 65535}}));
+    require(printed_numbers(editor) == std::vector<std::string>({"0:34:1", "0:34:2", "55:64:iii"}), "numbers go on from the section before");
+    editor.undo();
+    require(printed_numbers(editor) == std::vector<std::string>({"0:34:1", "0:34:2", "55:65:iv"}), "Undo brings the start back");
+    // A file keeps everything, including a distance of zero, which is not Word's standard.
+    editor.format_page_numbers(number_patch({{PageNumberField::Distance, 0}, {PageNumberField::Left, 0}}));
+    TemporaryFile file("pagenum");
+    editor.save(file.path, Editor::FileFormat::Word);
+    Editor reopened;
+    reopened.load(file.path);
+    require(sections_of(reopened.document()) == sections_of(editor.document()), "page numbers survive saving");
+}
+
 int main() {
     try {
-        sections(); numbering_goes_on(); columns_and_pages(); footnotes(); note_numbers(); inserted_files(); pasted_sections(); bookmarks(); pictures(); random_breaks();
+        sections(); numbering_goes_on(); columns_and_pages(); footnotes(); note_numbers(); inserted_files(); pasted_sections(); bookmarks(); pictures(); page_numbers(); random_breaks();
         std::cout << "Insert menu passed, " << checks << " checks\n";
         return 0;
     } catch (const std::exception& error) { std::cerr << "Insert menu: " << error.what() << "\n"; return 1; }

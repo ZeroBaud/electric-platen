@@ -131,10 +131,15 @@ void Layout::measure_sections(const Document& document, const PageSetup& page,
         width = std::max(1, (properties.column_width + 72) / 144);
         height = std::max(1, (properties.text_height + 120) / 240);
         geometry = {std::clamp(static_cast<int>(properties.columns), 1, 16),
-                    (properties.column_spacing + 72) / 144, std::clamp(height, 1, 600), properties.break_kind};
+                    (properties.column_spacing + 72) / 144, std::clamp(height, 1, 600), properties.break_kind, {}};
         if (!page.layout_width) return;
+        const int text_width = geometry.count * properties.column_width + (geometry.count - 1) * properties.column_spacing;
+        geometry.numbers = {static_cast<unsigned char>(page_number_value(properties, PageNumberField::Place)),
+                            static_cast<unsigned char>(properties.page_number_alignment),
+                            static_cast<unsigned char>(properties.page_number_format), properties.first_page_number,
+                            properties.page_number_left - properties.left_margin, std::max(1, text_width)};
         // Rounded up, two columns can be a character wider than the page; the last letters would be cut.
-        const int page_cells = (geometry.count * properties.column_width + (geometry.count - 1) * properties.column_spacing + 72) / 144;
+        const int page_cells = (text_width + 72) / 144;
         if (width * geometry.count + geometry.gap * (geometry.count - 1) > page_cells)
             width = std::max(1, (page_cells - geometry.gap * (geometry.count - 1)) / geometry.count);
         const int whole = width * geometry.count + geometry.gap * (geometry.count - 1);
@@ -212,6 +217,24 @@ void PageView::sync(const Layout& layout) {
     revision_ = layout.revision();
 }
 
+// The number keeps its place in proportion when the sheet is drawn wider than the paper.
+PageNumberMark page_number_mark(const ViewPage& page, int width) {
+    PageNumberMark mark;
+    mark.row = page.numbering.place == 2 ? page.top + static_cast<size_t>(page.height + 1) : page.top;
+    if (!page.numbering.place) return mark;
+    mark.text = page_number_text(page.number, page.numbering.style);
+    const int length = static_cast<int>(mark.text.size());
+    constexpr int margin = 2; // Cells between the sheet's edge and its text.
+    switch (page.numbering.alignment) {
+        case 3: mark.column = margin; break;
+        case 2: mark.column = margin + (width - length) / 2; break;
+        case 1: mark.column = margin + width - length; break;
+        default: mark.column = margin + static_cast<int>(static_cast<long long>(page.numbering.left) * width / page.numbering.text_width);
+    }
+    mark.column = std::max(margin, std::min(mark.column, margin + width - length));
+    return mark;
+}
+
 // Completion is checked without asking Layout to number all its Draft pages.
 bool PageView::settled(const Layout& layout) const {
     return valid_ && pages_[valid_ - 1].next >= layout.line_count();
@@ -223,7 +246,18 @@ ViewPage PageView::compose(const Document& document, const Layout& layout) const
     page.first = page.next = valid_ ? pages_[valid_ - 1].next : 0;
     page.top = valid_ ? pages_[valid_ - 1].top + static_cast<size_t>(pages_[valid_ - 1].height + 4) : 0;
     if (page.first >= layout.line_count()) return page;
-    page.height = layout.section_for(layout.line(page.first).paragraph).height;
+    const auto& section = layout.section_for(layout.line(page.first).paragraph);
+    page.height = section.height;
+    page.numbering = section.numbers;
+    page.number = valid_ ? pages_[valid_ - 1].number + 1 : 1;
+    // Only a section that starts with this page can restart its number. An empty sheet follows a section too.
+    bool starts_section = !valid_ || pages_[valid_ - 1].lines.empty();
+    if (!starts_section) {
+        const auto& previous = layout.line(pages_[valid_ - 1].lines.back().line);
+        starts_section = previous.length && is_section_break(document[previous.paragraph][previous.start]);
+    }
+    const size_t continued = page.number;
+    if (starts_section && page.numbering.start != 65535) page.number = page.numbering.start;
     // MS 1989 p. 29: odd/even starts insert an empty intervening sheet.
     if (valid_ && !pages_[valid_ - 1].lines.empty()) {
         const auto& previous = layout.line(pages_[valid_ - 1].lines.back().line);
@@ -231,7 +265,11 @@ ViewPage PageView::compose(const Document& document, const Layout& layout) const
         const unsigned start = layout.section_for(layout.line(page.first).paragraph).start;
         const size_t number = valid_ + 1;
         if (previous.length && is_section_break(text[previous.start]) &&
-            ((start == 3 && number % 2 == 0) || (start == 4 && number % 2 != 0))) return page;
+            ((start == 3 && number % 2 == 0) || (start == 4 && number % 2 != 0))) {
+            page.number = continued;
+            page.numbering = {}; // Nothing is printed on the empty sheet.
+            return page;
+        }
     }
     int section_top = 0;
     int first_column = 0;

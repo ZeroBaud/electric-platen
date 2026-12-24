@@ -84,6 +84,7 @@ private:
     bool drawn_layout_selected_ = false; // Clearing a selection must repaint its old highlight.
     std::string drawn_layout_status_; // Printed-page status changes independently of text rows.
     std::vector<LayoutPicture> layout_pictures_; // Visible rows only, never the document tail.
+    std::vector<PageNumberMark> drawn_page_numbers_; // on the sheet edges in view
     std::optional<ui::ViewGeometry> column_geometry_; // Temporary rectangle for Draft's renderer.
     LayoutCanvas* layout_canvas_ = nullptr; // Reused scratch row; owned by this screen.
     // Paint sheet edges and gaps on some screen rows, from the first to one past the last.
@@ -160,6 +161,7 @@ private:
     // Puts a chosen file into the text at the cursor.
     void do_insert_file();
     void picture_dialog();
+    void page_numbers_dialog();
     bool do_save(bool ask_name); // true if saved
     void about();
     void character_dialog();     // Format > Character

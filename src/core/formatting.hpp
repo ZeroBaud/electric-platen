@@ -27,6 +27,16 @@ SectionProperties section_change(const SectionProperties& properties, const Sect
 // Parse bounded whole numbers for page and line numbering; blank means no request.
 std::optional<int> section_number(std::string_view text, int maximum);
 
+// Insert > Page Numbers. Place is 0 none, 1 top, 2 bottom; Distance is from that edge of the page.
+// Alignment is stored as 0 from the left edge, 1 right margin, 2 center, 3 left margin.
+enum class PageNumberField { Place, Distance, Alignment, Left, Style, Start, Count };
+using PageNumberPatch = std::array<std::optional<int>, static_cast<size_t>(PageNumberField::Count)>;
+int page_number_value(const SectionProperties& properties, PageNumberField field);
+// Changes only what is asked for. Throws when a value doesn't fit the page.
+SectionProperties page_numbers_change(const SectionProperties& properties, const PageNumberPatch& patch);
+// A number in a section's style: 0 is 1, 2, 3; 1 is I, II, III; 2 is i, ii, iii; 3 is A, B, C; 4 is a, b, c.
+std::string page_number_text(size_t number, unsigned style);
+
 // Only properties whose byte meanings are established by MS 1989 Appendix PAP.
 enum class ParagraphField { Alignment, Left, Right, First, Spacing, Before, After,
                             KeepTogether, KeepNext, Count };

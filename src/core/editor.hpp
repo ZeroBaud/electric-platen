@@ -156,6 +156,9 @@ public:
     SectionPatch section_values() const;
     // Apply the complete Section form atomically as one history step.
     void format_section(const SectionPatch& patch);
+    // Insert > Page Numbers, for the selected sections; one history step.
+    PageNumberPatch page_number_values() const;
+    void format_page_numbers(const PageNumberPatch& patch);
 
     // Place a pointer-selected position, clamping untrusted screen coordinates.
     void place_cursor(Position position, bool extend = false);
@@ -257,6 +260,8 @@ private:
     }
     // Ending breaks of selected sections; an absent position identifies the final section.
     std::vector<std::optional<Position>> section_targets() const;
+    // The properties of a section found by section_targets().
+    SectionProperties section_at(const std::optional<Position>& ending) const;
     // The section properties of a document that has none of its own.
     SectionProperties plain_section() const;
     // Footnotes belong together by order: the third number in the text has the third note.

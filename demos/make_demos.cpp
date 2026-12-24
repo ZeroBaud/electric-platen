@@ -10,6 +10,7 @@
 #include "core/character.hpp"
 #include "core/document.hpp"
 #include "core/textio.hpp"
+#include "core/formatting.hpp"
 #include "core/worddoc.hpp"
 
 namespace {
@@ -131,6 +132,14 @@ SectionProperties page(unsigned columns = 1, bool same_page = false) {
     return section;
 }
 
+// The same page with its number at the bottom, in the center.
+SectionProperties numbered_page() {
+    PageNumberPatch numbers;
+    numbers[static_cast<size_t>(PageNumberField::Place)] = 2;
+    numbers[static_cast<size_t>(PageNumberField::Alignment)] = 2;
+    return page_numbers_change(page(), numbers);
+}
+
 void save(const std::string& folder, const std::string& name, const std::string& title, const Paragraphs& paragraphs,
           std::vector<SectionProperties> sections = {page()}) {
     std::vector<ParagraphData> data;
@@ -217,7 +226,7 @@ void paragraphs(const std::string& folder) {
         heading(U"Shading"),
         Paragraph(U"10 percent").shade(10), Paragraph(U"30 percent").shade(30), Paragraph(U"60 percent").shade(60),
         Paragraph(U"Boxed and shaded", {kBold}).box(0).shade(20).align(Paragraph::Center).space(120, 0),
-    });
+    }, {numbered_page()});
 }
 
 void invoice(const std::string& folder) {

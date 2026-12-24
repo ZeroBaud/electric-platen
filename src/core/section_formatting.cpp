@@ -43,6 +43,9 @@ SectionProperties margins_change(const SectionProperties& properties, const Marg
     if (changed(MarginField::Top) || changed(MarginField::Bottom) || changed(MarginField::Height)) {
         const int height = get(MarginField::Height) - get(MarginField::Top) - get(MarginField::Bottom);
         if (height < 240 || height > 65535) throw std::invalid_argument("These margins leave no room for text between top and bottom.");
+        // Word stores a number at the bottom by its distance from the top; keep it near the bottom.
+        if (properties.page_number_bottom)
+            result.page_number_top = static_cast<uint16_t>(std::max(0, properties.page_number_top + get(MarginField::Height) - properties.page_height));
         result.page_height = static_cast<uint16_t>(get(MarginField::Height));
         result.top_margin = static_cast<uint16_t>(get(MarginField::Top));
         result.text_height = static_cast<uint16_t>(height);
