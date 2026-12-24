@@ -435,6 +435,10 @@ Done:
    Formatting colours and five character shortcut keys are also built.
    Double-width mapping remains unverified (see Fonts).
 
+   Built since, outside this order: Draft and Layout views, the mouse, colour schemes, the DOS
+   build and the whole Insert menu, with page numbers. The Format menu is next to finished:
+   header/footer and position are on the `format-menu` branch, and styles are being built.
+
 Next:
 
 5. Printing engine: the description format, fallbacks, print preview, and
@@ -443,8 +447,7 @@ Next:
 7. Markdown.
 8. Save as PDF.
 9. Comfort: word count and spelling.
-10. Later: headers, footers and page numbers; page setup and summary information in Word files;
-    Windows and DOS builds.
+10. Later: summary information in Word files; the Windows build.
 
 **Done: open and save Word 5.5 files without losing anything**, checked in
 Word 5.5 with files saved unchanged and after an edit. Everything in the file is read into the document,

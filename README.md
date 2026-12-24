@@ -19,7 +19,8 @@ Draft view, shortened and without colours:
  Esc  Menus    F1  About    Ctrl+S  Save    Ctrl+F  Search
 ```
 
-Version 0.3.1. Early days: editing and files work; printing is next.
+Version 0.3.1. Early days: editing and Word files work, printing does not yet.
+See [where it stands](#where-it-stands).
 
 ## Features
 
@@ -68,18 +69,42 @@ Windows has not been built or tried yet.
 The [`demos`](demos/README.md) folder has documents that show these features, such as
 a newsletter in columns and a report with footnotes.
 
-## Coming
+## Where it stands
+
+As of December 24, 2026. The latest version is 0.3.1.
+
+| Part | State |
+|---|---|
+| Editing, search, undo, mouse, colour schemes | Working |
+| Word for DOS files, opened and saved | Working; checked against Word 5.5 itself |
+| Insert menu | Finished, in 0.3.0 |
+| Format menu | In 0.3.1: Character, Paragraph, Tabs, Borders, Margins, Section |
+| | On the `format-menu` branch: Header/Footer, Position, tab stops on the ruler |
+| | Being built: styles. With them the menu is finished, and becomes 0.4.0 |
+| Printing | Not started; next after the Format menu |
+| Linux | The main system: built and tested there |
+| MS-DOS | Runs in DOSBox-X at 386 speed; never tried on a real PC |
+| Windows | Not built or tried yet |
+
+**If you saved Word files with 0.3.0 or earlier:** those versions lost where positioned
+pictures and paragraphs stand on the page ([#52](https://github.com/ZeroBaud/electric-platen/issues/52)).
+0.3.1 keeps them. Go back to the original of such a file.
 
 These do not work yet:
 
-- Printing.
-- Showing pictures.
-- Style sheets: documents that rely on one look plain.
+- Printing and print preview.
+- Showing pictures: a named box stands in their place.
+- Style sheets: documents that rely on one look plain, and keep their styles when saved.
 - Footnotes at the foot of their page in Layout.
 - Linked spreadsheets.
+- More than one document open at a time.
 
-Print preview, more printers, Markdown highlighting and PDF output are also
-planned. See the [design and roadmap](docs/design.md).
+On a 386, some keys are still slower than in Word 5.5, mostly in long documents and in Layout view.
+Being as fast or faster on every key is a goal ([#28](https://github.com/ZeroBaud/electric-platen/issues/28)).
+
+After the Format menu come printing, pictures, a file format of our own, and saving for today's Word.
+What is planned and in progress is on the [project board](https://github.com/users/ZeroBaud/projects/5);
+the reasons are in the [design and roadmap](docs/design.md).
 
 ## Build
 
