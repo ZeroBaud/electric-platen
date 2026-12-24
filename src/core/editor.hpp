@@ -164,6 +164,8 @@ public:
     HeaderPatch header_footer_values() const;
     // The distance from the edge a new header or footer would get here.
     int header_distance(bool footer) const;
+    PositionPatch position_values() const;
+    void format_position(const PositionPatch& patch);
     // Change paragraph flags and section distances together as one Undo step.
     void format_header_footer(const HeaderPatch& patch);
     // Common border values for the touched paragraphs, with mixed fields empty.
@@ -233,14 +235,17 @@ public:
     static FileFormat file_format_for(const std::string& path);   // .DOC is Word; any other name plain text
 
     // Where the cursor is, for the status line (all 1-based).
-    size_t page_number() const { return page_.layout_width ? page_view_.locate(line(), document_, layout_).page : layout_.page_of(line()); }
+    size_t page_number() const { return page_.layout_width ? page_view_.locate_cursor(cursor_, line(), document_, layout_).page : layout_.page_of(line()); }
     // In Layout the line number is a physical row inside the printed body.
     size_t line_on_page() const {
         if (!page_.layout_width) return layout_.line_on_page(line());
-        const auto place = page_view_.locate(line(), document_, layout_);
+        const auto place = page_view_.locate_cursor(cursor_, line(), document_, layout_);
         return place.row - page_view_.at_row(place.row, document_, layout_).top;
     }
-    size_t column() const { return layout_.screen_column(line(), cursor_.offset) + 1; }
+    size_t column() const {
+        return (page_.layout_width && !layout_.positioned_paragraphs().empty() ?
+            page_view_.column(cursor_, document_, layout_) : layout_.screen_column(line(), cursor_.offset)) + 1;
+    }
     // Many parts of the screen ask, so the last answer is kept while it is still right.
     size_t line() const {
         if (line_revision_ != layout_.revision() || line_position_ != cursor_) {

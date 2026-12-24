@@ -79,7 +79,7 @@ void Screen::draw_ruler(const ui::ViewGeometry& view, bool everything) {
     const std::pair<int, uint32_t> shown_for{layout.columns_for(paragraph), editor_.document().para_format_id(paragraph)};
     // In Layout the text stands inside the sheet's edge, in one of several columns: the ruler goes over it.
     const int column_left = !settings_.view.layout ? 0 :
-        editor_.page_view().locate(editor_.line(), editor_.document(), layout).left;
+        editor_.page_view().locate(editor_.cursor(), editor_.document(), layout).left;
     const bool moved = column_left != drawn_ruler_left_ || ruler_preview_ || drawn_ruler_preview_;
     drawn_ruler_left_ = column_left;
     drawn_ruler_preview_ = ruler_preview_.has_value();

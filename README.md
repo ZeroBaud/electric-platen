@@ -38,6 +38,7 @@ Version 0.3.1. Early days: editing and files work; printing is next.
 - Changes paragraph alignment, indents, spacing, page breaks, tab stops, borders and shading.
 - **Format > Header/Footer** makes selected paragraphs running text, chooses first/odd/even
   pages and sets their distance from the page edge. Layout repeats them above and below the body.
+- **Format > Position** places any body paragraph in a frame, with text flowing around it in Layout.
 - Changes section columns, starts, numbering settings and footnote placement.
 - Changes page size and margins, for the whole document or one section.
 - **Insert > Page Numbers** numbers the pages at the top or bottom, in five styles, for the whole
@@ -178,6 +179,12 @@ edge of the paper. Distance is from the top for a header and from
 the bottom for a footer; it belongs to the section. Draft marks the sources with H/F in the window gutter when borders are shown.
 Layout repeats them at rounded screen-cell positions, outside the body flow; use Draft to edit a
 source hidden by its current page choice. Headers span all columns.
+**Format > Position** (Alt+O, O) sets horizontal and vertical place and their reference frames,
+paragraph width and distance from text. Choose a named place or type inches, cm or pt.
+Mixed blanks preserve each paragraph's own setting. In line returns it to body flow.
+Layout shows fixed-cell frames and flows text around their rectangles; Draft keeps source order.
+Inside and Outside change sides between odd and even pages. See the
+[format coverage](docs/reference/word-doc-format/COVERAGE.md#format-position) for screen limits.
 **Format > Section** sets columns and spacing, where sections start, numbering and footnote placement.
 Numbering settings and footnote placement are saved but not shown on screen yet.
 **File > Printer Setup** chooses a font description, not a working printer.

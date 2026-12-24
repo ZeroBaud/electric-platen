@@ -21,6 +21,8 @@ add_library(ep_core STATIC
   src/core/header_footer_formatting.cpp
   src/core/ruler.cpp
   src/core/running_layout.cpp
+  src/core/position_formatting.cpp
+  src/core/position_layout.cpp
   src/core/formatting.cpp
   src/core/section_formatting.cpp
   src/core/paragraph_flow.cpp
@@ -29,6 +31,9 @@ add_library(ep_core STATIC
   src/core/document.cpp
   src/core/layout.cpp
   src/core/page_view.cpp
+  src/core/page_navigation.cpp
+  src/core/page_reuse.cpp
+  src/core/page_flow.cpp
   src/core/editing.cpp
   src/core/inserting.cpp
   src/core/entries.cpp
@@ -69,6 +74,7 @@ add_library(ep_ui STATIC
   src/ui/bars_drawing.cpp
   src/ui/commands.cpp
   src/ui/form_dialog.cpp
+  src/ui/format_position.cpp
   src/ui/format_paragraph.cpp
   src/ui/format_tabs.cpp
   src/ui/ruler_tabs.cpp
@@ -146,9 +152,17 @@ else()
   target_compile_definitions(insert_tests PRIVATE EP_DEMOS="${CMAKE_SOURCE_DIR}/demos")
 endif()
 add_test(NAME core COMMAND ep_tests)
+# Instrument only the independent layout tests and benchmark, keeping key paths
+# in the editor and ordinary tests free of counter updates.
+get_target_property(EP_CORE_SOURCES ep_core SOURCES)
+add_library(ep_core_measured STATIC ${EP_CORE_SOURCES})
+target_include_directories(ep_core_measured PUBLIC src)
+target_compile_definitions(ep_core_measured PUBLIC EP_LAYOUT_STATISTICS=1)
+add_executable(position_speed EXCLUDE_FROM_ALL tests/position_speed.cpp)
+target_link_libraries(position_speed PRIVATE ep_core_measured)
 # Layout has an independent made-up-text test program.
 add_executable(page_view_tests tests/page_view_tests.cpp)
-target_link_libraries(page_view_tests PRIVATE ep_core)
+target_link_libraries(page_view_tests PRIVATE ep_core_measured)
 add_test(NAME page_view COMMAND page_view_tests)
 add_executable(format_tests tests/format_tests.cpp tests/format_header_footer_tests.cpp tests/format_margins_tests.cpp tests/format_section_tests.cpp)
 target_link_libraries(format_tests PRIVATE ep_core)

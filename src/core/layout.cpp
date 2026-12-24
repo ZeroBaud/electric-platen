@@ -4,6 +4,7 @@
 #include "core/worddoc.hpp"
 #include "core/utf8.hpp"
 #include "core/character.hpp"
+#include "core/formatting.hpp"
 
 namespace ep {
 
@@ -154,6 +155,7 @@ bool Layout::joined(const Document& doc, size_t first, size_t second) const {
         return properties.size() > 16 ? static_cast<unsigned char>(properties[16]) & 15 : 0;
     };
     if (running_code(first_format) != running_code(second_format)) return false;
+    if (positioned_paragraph(first_format) || positioned_paragraph(second_format)) return false;
     const auto before = paragraph_layout(first_format);
     const auto after = paragraph_layout(second_format);
     return before.border_type == ParagraphLayout::BoxBorder && after.border_type == ParagraphLayout::BoxBorder &&
@@ -228,6 +230,8 @@ static size_t first_note(const Document& doc) {
 
 // Rebuild rows from stored characters, keeping every screen-only expansion out of the document.
 void Layout::build_pass(const Document& doc, const PageSetup& page) {
+    unchanged_tail_ = static_cast<size_t>(-1);
+    same_page_shape_ = false;
     ++revision_;
     changed_from_ = 0;
     layout_width_ = page.layout_width;
@@ -241,6 +245,8 @@ void Layout::build_pass(const Document& doc, const PageSetup& page) {
             widest_columns_ = std::max(widest_columns_, sections_[paragraph].width * sections_[paragraph].count +
                 sections_[paragraph].gap * (sections_[paragraph].count - 1));
     }
+    positioned_paragraphs_.clear();
+    update_positions(doc, 0, 0, doc.size());
     running_paragraphs_.clear();
     update_running(doc, 0, 0, doc.size());
     first_note_ = first_note(doc);
@@ -367,7 +373,14 @@ bool Layout::update(const Document& doc, const PageSetup& page) {
             sections_.replace(before, old_end - before, std::vector<SectionGeometry>(new_end - before, section));
         }
     }
+    const auto old_position = std::lower_bound(positioned_paragraphs_.begin(), positioned_paragraphs_.end(), before);
+    const bool edited_position = old_position != positioned_paragraphs_.end() && *old_position < old_end;
+    const auto old_running = std::lower_bound(running_paragraphs_.begin(), running_paragraphs_.end(), before);
+    const bool edited_running = old_running != running_paragraphs_.end() && *old_running < old_end;
+    const bool positions_were_empty = positioned_paragraphs_.empty();
+    const bool running_was_empty = running_paragraphs_.empty();
     update_running(doc, before, old_end, new_end);
+    update_positions(doc, before, old_end, new_end);
     std::vector<Line> rebuilt;
     for (size_t paragraph = before; paragraph < new_end; ++paragraph) {
         stamps_[paragraph] = doc.stamp(paragraph);
@@ -391,8 +404,23 @@ bool Layout::update(const Document& doc, const PageSetup& page) {
     }
     const size_t settled_end = std::max(renumbered_, old_end_line);
     const size_t added = rebuilt.size(), removed = old_end_line - first_line;
+    same_page_shape_ = added == removed && old_end == new_end && running_was_empty &&
+        running_paragraphs_.empty() && positions_were_empty == positioned_paragraphs_.empty();
+    edited_first_ = first_line;
+    edited_end_ = first_line + added;
+    for (size_t index = 0; same_page_shape_ && index < added; ++index) {
+        const auto& old = lines_[first_line + index];
+        const auto& fresh = rebuilt[index];
+        same_page_shape_ = old.break_rule == fresh.break_rule && old.following_start == fresh.following_start &&
+            old.running == fresh.running && old.keep == fresh.keep && old.footnotes == fresh.footnotes &&
+            old.picture_row == fresh.picture_row && old.picture_height == fresh.picture_height &&
+            old.column_break == fresh.column_break && old.blank == fresh.blank &&
+            old.outside == fresh.outside && old.last == fresh.last && old.border_rule == fresh.border_rule &&
+            old.picture_width == fresh.picture_width;
+    }
     lines_.replace(first_line, removed, std::move(rebuilt));
     const size_t end_line = first_line + added;
+    unchanged_tail_ = old_size == new_size && added == removed ? end_line : static_cast<size_t>(-1);
     const auto moved = [&](size_t index) { return index - old_end_line + end_line; }; // From old to new places.
     if (old_end != new_end) {
         const size_t difference = new_end - old_end; // Wraps round when paragraphs were removed.
@@ -408,22 +436,65 @@ bool Layout::update(const Document& doc, const PageSetup& page) {
     changed_from_ = keep_restart(first_line);
     if (old_end != new_end && !running_paragraphs_.empty()) changed_from_ = 0;
     const auto running = std::lower_bound(running_paragraphs_.begin(), running_paragraphs_.end(), before);
-    if (running != running_paragraphs_.end() && *running < new_end) changed_from_ = 0;
+    if (edited_running || (running != running_paragraphs_.end() && *running < new_end)) {
+        changed_from_ = 0; unchanged_tail_ = static_cast<size_t>(-1);
+    }
+    const auto position = std::lower_bound(positioned_paragraphs_.begin(), positioned_paragraphs_.end(), before);
+    if (edited_position || (position != positioned_paragraphs_.end() && *position < new_end)) {
+        // A positioned block can cross a sheet boundary. Editing any of its
+        // paragraphs changes the earlier exclusion and the following continuation.
+        size_t block_begin = before;
+        while (block_begin && positioned_paragraph(doc.para_format(block_begin - 1))) --block_begin;
+        changed_from_ = std::min(changed_from_, first_line_of(block_begin));
+        unchanged_tail_ = static_cast<size_t>(-1);
+    }
     numbered_ = changed_from_;
     body_lines_ = paragraph_heights_.back();
     return true;
 }
 
+// A stored tab remains one editable character, even when its stop exceeds the free row.
+size_t Layout::tab_width(const Document& doc, size_t paragraph, size_t offset,
+                         const ParagraphLayout& properties, size_t column, size_t limit) const {
+    const auto& stored = doc[paragraph];
+    size_t following = 0, decimal = 0;
+    bool found_decimal = false;
+    for (size_t look = offset + 1; look < stored.size() && stored[look] != U'\t' && stored[look] != U'\v' && !is_break(stored[look]); ++look) {
+        if (stored[look] == U'.' && !found_decimal) {
+            decimal = following;
+            found_decimal = true;
+        }
+        following += is_field(doc.char_format(paragraph, look)) ? field_text(stored[look], field_value(doc, {paragraph, look}, 1)).size() : 1;
+    }
+    if (!found_decimal) decimal = following;
+    size_t stop = 0;
+    for (const auto& tab : properties.tabs) {
+        const size_t position = static_cast<size_t>(std::max(0, cells(tab.position, 144)));
+        if (position <= column || tab.kind == ParagraphLayout::BarTab) continue;
+        const size_t adjustment = tab.kind == ParagraphLayout::CentreTab ? following / 2 : tab.kind == ParagraphLayout::RightTab ? following : tab.kind == ParagraphLayout::DecimalTab ? decimal : 0;
+        if (position > column + adjustment && position - adjustment + following <= limit) {
+            stop = position - adjustment;
+            break;
+        }
+    }
+    if (!stop) {
+        const size_t base = properties.tabs.empty() ? 0 : static_cast<size_t>(std::max(0, cells(properties.tabs.back().position, 144)));
+        stop = column < base ? base : base + ((column - base) / static_cast<size_t>(tab_cells_) + 1) * static_cast<size_t>(tab_cells_);
+    }
+    // A stop beyond the edge wraps following text, retaining the tab itself.
+    return stop > limit ? std::max<size_t>(1, limit > column ? limit - column : 1) : stop - column;
+}
+
 // Resolve tabs and fields only for paragraphs that contain them.
+template<bool Fragment>
 std::vector<Line> Layout::expanded_lines(const Document& doc, size_t paragraph_index,
-                                        const ParagraphLayout& properties, int left, int right, int first_left) const {
-    constexpr int twips_per_column = 144; // Ten fixed screen cells per inch.
-    const int page_width = paragraph_columns_[paragraph_index];
+                                        const ParagraphLayout& properties, int left, int right, int first_left, size_t start, int width_override) const {
+    const int page_width = Fragment ? width_override : layout_width_ && positioned_paragraph(doc.para_format(paragraph_index)) ?
+        position_width(doc, paragraph_index, paragraph_columns_[paragraph_index]) : paragraph_columns_[paragraph_index];
     const auto& stored = doc[paragraph_index];
     std::vector<Line> paragraph_lines;
     const std::vector<size_t> empty_hints; // Draft fields without a pagination pass use page one.
 
-    size_t start = 0;
     do {
         Line line{paragraph_index, start, 0, false};
         const size_t boundary = static_cast<size_t>(start == 0 ? first_left : left);
@@ -437,37 +508,19 @@ std::vector<Line> Layout::expanded_lines(const Document& doc, size_t paragraph_i
             if (is_break(character)) break;
             size_t width = 1;
             if (character == U'\t') {
-                size_t following = 0, decimal = 0;
-                bool found_decimal = false;
-                for (size_t look = offset + 1; look < stored.size() && stored[look] != U'\t' && stored[look] != U'\v' && !is_break(stored[look]); ++look) {
-                    if (stored[look] == U'.' && !found_decimal) {
-                        decimal = following;
-                        found_decimal = true;
-                    }
-                    following += is_field(doc.char_format(paragraph_index, look)) ? field_text(stored[look], field_value(doc, {paragraph_index, look}, 1)).size() : 1;
-                }
-                if (!found_decimal) decimal = following;
-                size_t stop = 0;
-                for (const auto& tab : properties.tabs) {
-                    const size_t position = static_cast<size_t>(std::max(0, cells(tab.position, twips_per_column)));
-                    if (position <= column || tab.kind == ParagraphLayout::BarTab) continue;
-                    const size_t adjustment = tab.kind == ParagraphLayout::CentreTab ? following / 2 : tab.kind == ParagraphLayout::RightTab ? following : tab.kind == ParagraphLayout::DecimalTab ? decimal : 0;
-                    if (position > column + adjustment && position - adjustment + following <= limit) {
-                        stop = position - adjustment;
-                        break;
-                    }
-                }
-                if (!stop) {
-                    const size_t base = properties.tabs.empty() ? 0 : static_cast<size_t>(std::max(0, cells(properties.tabs.back().position, twips_per_column)));
-                    stop = column < base ? base : base + ((column - base) / static_cast<size_t>(tab_cells_) + 1) * static_cast<size_t>(tab_cells_);
-                }
-                // A stop beyond the edge wraps following text, retaining the tab itself.
-                width = stop > limit ? std::max<size_t>(1, limit > column ? limit - column : 1) : stop - column;
+                width = tab_width(doc, paragraph_index, offset, properties, column, limit);
             }
             else if (is_field(doc.char_format(paragraph_index, offset))) {
                 const auto& hints = layout_width_ ? view_field_pages_[paragraph_index] :
                     (field_pages_.empty() ? empty_hints : field_pages_[paragraph_index]);
                 width = field_text(character, field_value(doc, {paragraph_index, offset}, hints.empty() ? 1 : hints[offset])).size();
+            }
+            // Spaces after a word that fits hang past the edge. Keep them stored on
+            // this row, so the next row begins with the next word.
+            if (Fragment && character == U' ' && column >= limit) {
+                do { ++line.length; line.columns.push_back(++column); }
+                while (start + line.length < stored.size() && stored[start + line.length] == U' ');
+                break;
             }
             if (column + width > limit && line.length) {
                 if (last_space > start) {
@@ -489,8 +542,67 @@ std::vector<Line> Layout::expanded_lines(const Document& doc, size_t paragraph_i
         start += line.length;
         line.last = start == stored.size();
         paragraph_lines.push_back(std::move(line));
-    } while (start < stored.size());
+    } while (!Fragment && start < stored.size());
     return paragraph_lines;
+}
+
+// Alignment measures ink, excluding hanging spaces; both normal and obstacle rows use it.
+static void align_line(Line& line, const std::u32string& text, const ParagraphLayout& properties,
+                       size_t boundary, size_t available) {
+    size_t visible = line.length;
+    while (visible && (text[line.start + visible - 1] == U' ' || text[line.start + visible - 1] == U'\v')) --visible;
+    const size_t visible_cells = line.columns.empty() ? visible : line.columns[visible] - boundary;
+    const size_t extra = available > visible_cells ? available - visible_cells : 0;
+    line.origin = boundary;
+    if (properties.alignment == ParagraphLayout::Centre) line.origin += extra / 2;
+    if (properties.alignment == ParagraphLayout::Right) line.origin += extra;
+    if (!line.columns.empty()) {
+        for (auto& column : line.columns) column += line.origin - boundary;
+    }
+    if (properties.alignment == ParagraphLayout::Justified && !line.last &&
+        line.length && text[line.start + line.length - 1] != U'\v') {
+        size_t first_word = 0;
+        while (first_word < visible && text[line.start + first_word] == U' ') ++first_word;
+        size_t spaces = 0;
+        for (size_t character = first_word; character < visible; ++character)
+            if (text[line.start + character] == U' ') ++spaces;
+        if (spaces) {
+            const auto original_columns = line.columns;
+            line.columns.clear();
+            line.columns.reserve(line.length + 1);
+            size_t column = boundary, seen_spaces = 0;
+            for (size_t character = 0; character <= line.length; ++character) {
+                line.columns.push_back(column);
+                column += original_columns.empty() || character == line.length ? 1 : original_columns[character + 1] - original_columns[character];
+                if (character > first_word && character < visible && text[line.start + character] == U' ') {
+                    column += extra / spaces + (seen_spaces < extra % spaces ? 1 : 0);
+                    ++seen_spaces;
+                }
+            }
+        }
+    }
+}
+
+// Only paragraphs beside frames enter this path. Normal editing keeps its fast wrapper.
+Line Layout::wrap_fragment(const Document& document, size_t paragraph, size_t start, int width) const {
+    count_layout_work(&LayoutWork::wrapped_fragments);
+    auto properties = paragraph_layout(document.para_format(paragraph));
+    if (properties.styled) {
+        properties.left = properties.right = properties.first = 0;
+        properties.alignment = ParagraphLayout::Left;
+    }
+    const int left = std::clamp(cells(properties.left, 144), 0, width - 1);
+    const int right = std::clamp(cells(properties.right, 144), 0, width - left - 1);
+    const int first_left = std::clamp(left + cells(properties.first, 144), 0, width - right - 1);
+    auto line = expanded_lines<true>(document, paragraph, properties, left, right, first_left, start, width).front();
+    const size_t boundary = static_cast<size_t>(start == 0 ? first_left : left);
+    align_line(line, document[paragraph], properties, boundary, static_cast<size_t>(width - right) - boundary);
+    // Consecutive cells need no mapping table, just as in ordinary Layout lines.
+    if (std::all_of(line.columns.begin(), line.columns.end(), [&, column = line.origin](size_t value) mutable {
+            return value == column++;
+        })) line.columns.clear();
+    line.column_break = line.length && document[paragraph][start + line.length - 1] == 14;
+    return line;
 }
 
 // Lay out one paragraph's lines on its section's width.
@@ -511,7 +623,8 @@ void Layout::append_paragraph_body(const Document& doc, size_t paragraph_index, 
         properties.spacing = properties.before = properties.after = 0;
         properties.alignment = ParagraphLayout::Left;
     }
-    const int page_width = paragraph_columns_[paragraph_index];
+    const int page_width = layout_width_ && positioned_paragraph(doc.para_format(paragraph_index)) ?
+        position_width(doc, paragraph_index, paragraph_columns_[paragraph_index]) : paragraph_columns_[paragraph_index];
     const int left = std::clamp(cells(properties.left, twips_per_column), 0, page_width - 1);
     const int right = std::clamp(cells(properties.right, twips_per_column), 0, page_width - left - 1);
     const int first_left = std::clamp(left + cells(properties.first, twips_per_column), 0, page_width - right - 1);
@@ -568,41 +681,11 @@ void Layout::append_paragraph_body(const Document& doc, size_t paragraph_index, 
         const auto& text = doc[paragraph_index];
         const bool rule = line.length && is_break(text[line.start]);
         line.break_rule = !line.blank && line.length == 1 && rule;
+        line.column_break = layout_width_ && line.length && text[line.start + line.length - 1] == 14;
         if (!rule && !line.picture_row) {
             const size_t boundary = static_cast<size_t>(line_index == 0 ? first_left : left);
             const size_t available = static_cast<size_t>(page_width - right) - boundary;
-            size_t visible = line.length;
-            while (visible && (text[line.start + visible - 1] == U' ' || text[line.start + visible - 1] == U'\v')) --visible;
-            const size_t visible_cells = line.columns.empty() ? visible : line.columns[visible] - boundary;
-            const size_t extra = available > visible_cells ? available - visible_cells : 0;
-            line.origin = boundary;
-            if (properties.alignment == ParagraphLayout::Centre) line.origin += extra / 2;
-            if (properties.alignment == ParagraphLayout::Right) line.origin += extra;
-            if (!line.columns.empty()) {
-                for (auto& column : line.columns) column += line.origin - boundary;
-            }
-            if (properties.alignment == ParagraphLayout::Justified && !line.last &&
-                line.length && text[line.start + line.length - 1] != U'\v') {
-                size_t first_word = 0;
-                while (first_word < visible && text[line.start + first_word] == U' ') ++first_word;
-                size_t spaces = 0;
-                for (size_t character = first_word; character < visible; ++character)
-                    if (text[line.start + character] == U' ') ++spaces;
-                if (spaces) {
-                    const auto original_columns = line.columns;
-                    line.columns.clear();
-                    line.columns.reserve(line.length + 1);
-                    size_t column = boundary, seen_spaces = 0;
-                    for (size_t character = 0; character <= line.length; ++character) {
-                        line.columns.push_back(column);
-                        column += original_columns.empty() || character == line.length ? 1 : original_columns[character + 1] - original_columns[character];
-                        if (character > first_word && character < visible && text[line.start + character] == U' ') {
-                            column += extra / spaces + (seen_spaces < extra % spaces ? 1 : 0);
-                            ++seen_spaces;
-                        }
-                    }
-                }
-            }
+            align_line(line, text, properties, boundary, available);
         }
         if (rule && ends_in_break && line_below && line_index + 1 == paragraph_lines.size()) border_row(below_side, line.start);
         lines.push_back(std::move(line));

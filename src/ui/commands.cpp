@@ -140,7 +140,7 @@ std::vector<ui::Menu> menus(const ViewSettings& settings, const Editor& editor) 
             {"&Margins...", MARGINS, "Page size and margins"},
             {"&Header/Footer...", HEADER_FOOTER, "Running paragraphs and their page positions"},
             {"", 0, ""},
-            {"P&osition...", POSITION, "Paragraph frames and page positions", false},
+            {"P&osition...", POSITION, "Paragraph frames and page positions"},
         }},
         {"&Utilities", {
             {"&Spelling...", SPELLING, "Checks spelling", false},
@@ -247,6 +247,7 @@ void Screen::command(int id) {
         case RULER_TABS: ruler_keys(); break;
         case BORDERS: borders_dialog(); break;
         case MARGINS: margins_dialog(); break;
+        case POSITION: position_dialog(); break;
         case HEADER_FOOTER: header_footer_dialog(); break;
         case SECTION: section_dialog(); break;
         case FONT: format_list(CharacterField::Font); break;

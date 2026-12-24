@@ -15,6 +15,10 @@ unsigned default_byte(size_t offset) {
     if (offset == 0) return 60; // Standard paragraph identity, direct properties.
     if (offset == 2) return 30; // Standard character variant.
     if (offset == 10) return 240; // Single line (12 pt).
+    if (offset == 20) return 240; // Distance from text: 1/6 inch in Word's Position box.
+    // Position, as Word 5.5 writes it for a paragraph that has none: left (-80), in line (-70), one column (-90).
+    constexpr unsigned char standard_position[] = {0xB0, 0xFF, 0xBA, 0xFF, 0xA6, 0xFF};
+    if (offset >= 102 && offset < 108) return standard_position[offset - 102];
     return 0;
 }
 // Read even a prefix ending in the middle of a measurement word.

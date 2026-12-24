@@ -274,11 +274,13 @@ void Editor::change(const std::string& kind, const std::function<void()>& operat
 // Drop the oldest complete steps until the byte budget is satisfied, but keep the newest.
 void Editor::history_limit(size_t bytes) {
     history_limit_ = bytes;
-    while (history_bytes_ > bytes && history_.size() > 1) {
-        history_bytes_ -= history_.front().bytes;
-        history_.erase(history_.begin());
-        if (history_position_) --history_position_;
-    }
+    if (history_bytes_ <= bytes) return;
+    // Forget an eighth more than needed: moving all later steps up is slow, so it mustn't happen on every key.
+    const size_t wanted = bytes - bytes / 8;
+    size_t forgotten = 0;
+    while (history_bytes_ > wanted && forgotten + 1 < history_.size()) history_bytes_ -= history_[forgotten++].bytes;
+    history_.erase(history_.begin(), history_.begin() + static_cast<std::ptrdiff_t>(forgotten));
+    history_position_ -= std::min(history_position_, forgotten);
 }
 
 // Restore the selection as well as the document so replacement can be undone naturally.

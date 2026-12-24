@@ -1,6 +1,7 @@
 #include "core/editor.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <cctype>
 #include <ctime>
 #include <filesystem>
@@ -301,12 +302,22 @@ void Editor::vertical(long delta) {
 // Physical column order can differ from stored order around a linked picture.
 void Editor::up() {
     if (!page_.layout_width) { vertical(-1); return; }
+    if (!layout_.positioned_paragraphs().empty()) {
+        break_group(); pending_format_.reset();
+        cursor_ = page_view_.move(cursor_, -1, goal_column_, false, document_, layout_);
+        return;
+    }
     const auto target = page_view_.vertical_target(line(), false, document_, layout_);
     vertical(static_cast<long>(target) - static_cast<long>(line()));
 }
 // Continue at the next column's top when the current one ends.
 void Editor::down() {
     if (!page_.layout_width) { vertical(1); return; }
+    if (!layout_.positioned_paragraphs().empty()) {
+        break_group(); pending_format_.reset();
+        cursor_ = page_view_.move(cursor_, 1, goal_column_, false, document_, layout_);
+        return;
+    }
     const auto target = page_view_.vertical_target(line(), true, document_, layout_);
     vertical(static_cast<long>(target) - static_cast<long>(line()));
 }
@@ -314,6 +325,11 @@ void Editor::down() {
 void Editor::page_up(size_t rows) {
     const long distance = -static_cast<long>(std::max<size_t>(rows, 1));
     if (!page_.layout_width) { vertical(distance); return; }
+    if (!layout_.positioned_paragraphs().empty()) {
+        break_group(); pending_format_.reset();
+        cursor_ = page_view_.move(cursor_, distance, goal_column_, true, document_, layout_);
+        return;
+    }
     const size_t target = page_view_.screen_target(line(), distance, document_, layout_);
     vertical(static_cast<long>(target) - static_cast<long>(line()));
 }
@@ -321,6 +337,11 @@ void Editor::page_up(size_t rows) {
 void Editor::page_down(size_t rows) {
     const long distance = static_cast<long>(std::max<size_t>(rows, 1));
     if (!page_.layout_width) { vertical(distance); return; }
+    if (!layout_.positioned_paragraphs().empty()) {
+        break_group(); pending_format_.reset();
+        cursor_ = page_view_.move(cursor_, distance, goal_column_, true, document_, layout_);
+        return;
+    }
     const size_t target = page_view_.screen_target(line(), distance, document_, layout_);
     vertical(static_cast<long>(target) - static_cast<long>(line()));
 }
@@ -328,13 +349,21 @@ void Editor::page_down(size_t rows) {
 void Editor::line_start() {
     break_group();
     pending_format_.reset();
-    cursor_ = layout_.position_at(line(), 0);
+    if (page_.layout_width && !layout_.positioned_paragraphs().empty()) {
+        const auto place = page_view_.locate(cursor_, document_, layout_);
+        cursor_ = page_view_.position_at(place, 0, document_, layout_);
+    } else cursor_ = layout_.position_at(line(), 0);
     moved();
 }
 
 void Editor::line_end() {
     break_group();
     pending_format_.reset();
+    if (page_.layout_width && !layout_.positioned_paragraphs().empty()) {
+        const auto place = page_view_.locate(cursor_, document_, layout_);
+        cursor_ = page_view_.position_at(place, std::numeric_limits<size_t>::max(), document_, layout_);
+        moved(); return;
+    }
     const Line& current_line = layout_.line(line());
     const size_t text_end = current_line.start + current_line.length;
     const auto& paragraph = document_[current_line.paragraph];

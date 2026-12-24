@@ -48,6 +48,14 @@ FormatBytes header_change(const FormatBytes& bytes, const HeaderPatch& patch);
 // Extend a direct paragraph prefix through a documented field with the existing Standard defaults.
 FormatBytes paragraph_prefix(const FormatBytes& bytes, size_t length);
 
+// MS 1989 Appendix PAP. Unspecified entries preserve mixed values and unrelated bytes.
+enum class PositionField { Horizontal, HorizontalFrom, Vertical, VerticalFrom, Width, Distance, Count };
+using PositionPatch = std::array<std::optional<int>, static_cast<size_t>(PositionField::Count)>;
+int position_value(const FormatBytes& bytes, PositionField field);
+bool position_value_valid(PositionField field, int value);
+FormatBytes position_change(const FormatBytes& bytes, const PositionPatch& patch);
+bool positioned_paragraph(const FormatBytes& bytes);
+
 // Only properties whose byte meanings are established by MS 1989 Appendix PAP.
 enum class ParagraphField { Alignment, Left, Right, First, Spacing, Before, After,
                             KeepTogether, KeepNext, Count };

@@ -301,3 +301,55 @@ rounded to fixed rows and columns. The remaining Position properties have not be
 
 New running paragraphs default to all pages when only their kind is changed; existing
 running paragraphs retain their own page choices in mixed selections. This is an editor default.
+
+## Format Position
+
+The MS 1989 Appendix PAP structure establishes these offsets (internal bytes,
+without the FPAP length byte): byte 19 bits 0–1 `pcVert`, bits 2–3 `pcHorz`;
+signed word 20 `dxaFromText`; signed words 102, 104 and 106 `dxaAbs`, `dyaAbs`
+and `dxaWidth`. Other byte-19 bits hold shading/reserved data and are preserved.
+The form offers horizontal Column/Margins/Page (0/1/2), vertical Margins/Page
+(0/1), Left/Center/Right/Inside/Outside (-80/-81/-82/-83/-84), In line/Top/Center/Bottom
+(-70/-71/-72/-73), and One column/Two columns/Between margins/Picture width
+(-90/-91/-92/-93). Nonnegative numeric positions and widths and distance from
+text use signed-word twips, restricted to 0..32767. A change stores the whole record, as Word does.
+Styled and running paragraphs are refused by the editing operation.
+
+Checked in Word 5.5: files it saved with typed measurements, Center, Right, Inside (-83), Outside (-84),
+Top, Center and Bottom, and both reference frames, hold exactly these values. A paragraph without a position
+shows Left, Inline, 0.167" and Single Column in its box, and Word fills in those values when it writes the
+whole record. Zero is a real measurement. A record that ends before byte 102 has no position.
+
+There is no verified independent vertical text distance, frame height, wrap-side, page-lock or table-object
+property. A table made of tab-separated text can be a positioned paragraph. Picture width without a
+picture is shown as one column. In line paragraphs stay in the text on screen, whatever their horizontal place and width:
+how Word prints those hasn't been checked.
+
+NEWS has three positioned paragraphs: two title paragraphs measured from the page, and its picture at the
+right and bottom of the margins.
+Position round-trip tests edit NEWS, REPORT and LETTER and compare complete
+paragraph data and all untouched paragraphs after writing and parsing again.
+
+Layout rounds to fixed screen cells. Adjacent positioned paragraphs with the same six
+Position values in the same section share one block; NEWS's empty upper-rule paragraph
+and title then occupy consecutive rows. This is a layout interpretation of the sample
+and Word preview, not a new byte mapping. A frame uses its original paragraph's
+wrapped lines, decorations, fields and picture box. The page composer balances continuous section bands over the rows and widths
+left free by the rectangles. Full-column frames remove rows without changing
+the text's existing wrapping. Paragraphs that meet a narrower free interval
+are wrapped again from their stored text, returning to full width below the
+frame; old line ends do not constrain their new rows. Hanging spaces remain
+on the preceding row. Tabs and fields remain whole editable characters, with
+tab stops and alignment measured for the new row. Breaks, keeps, spacing and
+running text use the shared section pass. One distance
+is applied to the exclusion rectangle on both axes as a screen convention.
+Frames stay with their source page; an anchor pushed out by exclusions starts
+the next page. Oversized frames continue on later sheets; horizontal positions
+outside the displayed text area clamp to its edge, and overwide frames are clipped. Multiple frames may overlap each
+other; body text avoids the union of their rectangles. These are editor display
+policies, not claims about Word's exact pagination or a physical print engine.
+
+Partial-column rectangles keep one screen cell clear for the insertion cursor and border strokes,
+in addition to the rounded stored text distance. A frame that exactly fills a column removes
+its rows without taking an extra cursor cell from an adjoining column. Margin-relative coordinates retain the
+section margin origin even when a running header reserves more body space.

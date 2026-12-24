@@ -12,6 +12,19 @@
 
 namespace ep {
 
+// Cumulative work counters for reproducible layout benchmarks.
+struct LayoutWork {
+    size_t wrapped_fragments = 0, placed_lines = 0, reused_pages = 0;
+};
+inline LayoutWork& layout_work() { static LayoutWork work; return work; }
+inline void count_layout_work(size_t LayoutWork::* counter) {
+#ifdef EP_LAYOUT_STATISTICS
+    ++(layout_work().*counter);
+#else
+    (void)counter;
+#endif
+}
+
 struct PageSetup {
     int form_lines = 66;     // 11-inch form at 6 lines per inch
     int top_margin = 6;      // 1 inch
@@ -70,6 +83,7 @@ struct PicturePlace {
 std::optional<PicturePlace> picture_place(const Document& document, size_t paragraph);
 
 struct Line {
+    bool operator==(const Line&) const = default;
     // Boundary flags make keep pagination local; ordinary lines have neither bit.
     enum Keep { KeepParagraph = 1, KeepFollowing = 2 };
     size_t paragraph;       // paragraph it comes from
@@ -90,6 +104,7 @@ struct Line {
     bool automatic_page = false; // draw a boundary only when text fills a page
     size_t page_used = 0; // Lines used on the page before this one; lets page counting resume here.
     size_t page_rules = 0; // Automatic page boundaries up to and including the one above this line.
+    bool column_break = false; // Cached character 14 at the line end, for page-shape reuse.
     bool break_rule = false; // A page or section break drawn as a rule: what follows starts a new page.
     unsigned char following_start = 2; // Cached start after a section rule; Draft needs no document scan.
     unsigned char running = 0; // PAP running-head flags; Layout removes these rows from body flow.
@@ -112,6 +127,9 @@ struct SectionGeometry {
     int height = 54; // Printable body rows on a page.
     unsigned start = 0; // Word bkc: same page, column, page, odd page or even page.
     size_t identity = 0; // Section identity survives local paragraph splits without renumbering the tail.
+    int paper_width = 85; // Rounded paper width.
+    int text_twips = 9360; // Full text width before screen scaling.
+    int column_twips = 9360; // One physical column.
     int top_margin = 6; // Fixed-cell distance from paper edge to body.
     int paper_height = 66; // Paper rows, used only where running text needs real margins.
     int header_row = 3; // Header distance from the top, rounded to a screen row.
@@ -144,12 +162,22 @@ public:
     size_t revision() const { return revision_; }
     // Earliest line replaced by the most recent build.
     size_t changed_from() const { return changed_from_; }
+    // Same line count and pagination boundaries after a local edit; only source contents changed.
+    bool same_page_shape() const { return same_page_shape_; }
+    // Beyond this boundary line and paragraph identities survived the most recent edit.
+    size_t unchanged_tail() const { return unchanged_tail_; }
+    size_t edited_first() const { return edited_first_; }
+    size_t edited_end() const { return edited_end_; }
     // Minimum rows kept together here, bounded by one body or column height.
     size_t keep_requirement(size_t line, size_t height) const;
     // Section geometry is cached only when Layout view asks for it.
     const SectionGeometry& section_for(size_t paragraph) const { return sections_[paragraph]; }
     // Sparse running sources; ordinary documents have an empty list.
     const std::vector<size_t>& running_paragraphs() const { return running_paragraphs_; }
+    const std::vector<size_t>& positioned_paragraphs() const { return positioned_paragraphs_; }
+    int frame_width(const Document& doc, size_t paragraph) const { return position_width(doc, paragraph, paragraph_columns_[paragraph]); }
+    // Wrap one affected body row from stored text, independent of Draft line ends.
+    Line wrap_fragment(const Document&, size_t paragraph, size_t start, int width) const;
     // Resolve a paragraph boundary through the existing binary line lookup.
     size_t paragraph_line(size_t paragraph) const { return first_line_of(paragraph); }
     // Bring the Layout-only paragraph caches near the cursor before the next Enter.
@@ -224,8 +252,11 @@ private:
     size_t page_field_paragraphs_ = 0, clock_field_paragraphs_ = 0; // Paragraphs holding each kind.
     uint32_t document_version_ = 0; // The document's version() this layout was built from.
     // Expand tabs and fields without burdening ordinary text wrapping.
+    template<bool Fragment = false>
     std::vector<Line> expanded_lines(const Document& document, size_t paragraph,
-        const ParagraphLayout& properties, int left, int right, int first_left) const;
+        const ParagraphLayout& properties, int left, int right, int first_left, size_t start = 0, int width = 0) const;
+    size_t tab_width(const Document&, size_t paragraph, size_t offset, const ParagraphLayout&,
+                     size_t column, size_t limit) const;
     // Build a named picture box and its caption with the existing fixed-cell measurements.
     std::vector<Line> picture_lines(const Document& document, size_t paragraph,
         const PicturePlace& picture, int left, int right) const;
@@ -251,8 +282,14 @@ private:
     // Build one pagination pass; the second pass uses the first pass's page hints.
     void build_pass(const Document& doc, const PageSetup& page);
     size_t revision_ = 0; // Monotonic edit identity for the page cache.
+    size_t unchanged_tail_ = static_cast<size_t>(-1);
+    bool same_page_shape_ = false;
+    size_t edited_first_ = 0, edited_end_ = 0;
     size_t changed_from_ = 0; // First changed wrapped line in that revision.
     int layout_width_ = 0; // Scale used by the current wrapped lines.
+    std::vector<size_t> positioned_paragraphs_; // Sparse, maintained only over edited paragraphs.
+    void update_positions(const Document&, size_t before, size_t old_end, size_t new_end);
+    int position_width(const Document&, size_t paragraph, int column_width) const;
     std::vector<size_t> running_paragraphs_; // Only running text; adjusted locally when paragraphs split or join.
     // Update sparse running sources in the replaced paragraph interval.
     void update_running(const Document& document, size_t before, size_t old_end, size_t new_end);

@@ -36,6 +36,7 @@ private:
     void section_dialog();
     // Edit running paragraphs using the shared mixed-value form.
     void header_footer_dialog();
+    void position_dialog();
     // Apply the Preferences draft only on OK and save accepted changes.
     void preferences_dialog();
     // Save through the safe writer, reporting failure without losing the live choices.
@@ -101,7 +102,7 @@ private:
     void draw_layout_line(const LayoutPicture& tile);
     // Describe what belongs on a window row, given the line it shows.
     // `drawn` is what the row shows now; an unchanged paragraph's checksum is taken from it.
-    RowPicture picture_of(size_t row, size_t line_index, const RowPicture& drawn) const;
+    RowPicture picture_of(size_t row, size_t line_index, const RowPicture& drawn, const Line* fragment = nullptr) const;
     // Whether a window row still shows what it should; quicker than making its picture.
     bool row_unchanged(size_t row, size_t line_index, const RowPicture& drawn) const;
     // Put a typed letter, or the gap a deleted one leaves, on the screen before the

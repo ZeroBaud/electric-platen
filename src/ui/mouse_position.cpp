@@ -34,7 +34,7 @@ Position position_under_cell(const Editor& editor, const ViewGeometry& view, boo
         if (candidate < distance) { nearest = &place; distance = candidate; }
     }
     if (!nearest) return editor.cursor();
-    return layout.position_at(nearest->line,
-        static_cast<size_t>(std::max(0, document_column - nearest->left)));
+    return editor.page_view().position_at(*nearest,
+        static_cast<size_t>(std::max(0, document_column - nearest->left)), editor.document(), layout);
 }
 }

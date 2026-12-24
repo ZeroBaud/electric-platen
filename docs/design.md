@@ -160,7 +160,7 @@ and tails. Their storage evidence and prefix expansion rules are recorded in
 [the format coverage](reference/word-doc-format/COVERAGE.md#paragraph-editing).
 Styled paragraphs are refused atomically until external styles can be resolved.
 The side-by-side flag is preserved but its editing and display are unfinished;
-the dialog says it is unavailable. Header/Footer and Position remain grey.
+the dialog says it is unavailable. Header/Footer and Position have their own boxes.
 
 Both views use their existing fixed-cell approximation for indents, alignment
 and spacing. Keep flags mark paragraph boundaries in cached wrapped lines.
@@ -519,7 +519,7 @@ To do (not yet placed in the order above):
 - The rest of the Format menu comes before printing. Paragraph's direct controls
   are built as described above; side by side remains unfinished. Tabs and Borders
   are built. Margins editing is built, with the paper-edge preview limit above.
-  Header/Footer is built. Position is still greyed out. Styles are
+  Header/Footer and Position are built. Styles are
   outside this work.
 - Pictures, after printing, sharing the work done for print preview. Word 5.5
   keeps only a link in the text (`.G.`, then the file name, width, height and
@@ -576,3 +576,36 @@ composed lazily. Actual 386 timing remains to be measured.
 
 New running paragraphs default to all pages when only their kind is changed; existing
 running paragraphs retain their own page choices in mixed selections. This is an editor default.
+
+
+### Positioned paragraphs
+
+Format > Position changes the documented PAP position words and reference-frame bits
+as one Undo step. It applies to every selected body paragraph, including a linked picture
+or tab-separated table text. The form uses the shared integer measurement parser and
+keyboard/mouse controls. Inside and Outside have the values Word 5.5 writes; no additional object or wrapping properties are invented.
+
+Draft keeps source order. Layout wraps the positioned source at its frame width and places
+it relative to its column, text margins or paper. Sparse source identities are maintained
+over the edited interval. Extra wrapping happens lazily on pages with frames; each body
+slice still refers to its stored characters. Cursor movement, selection, Home/End, mouse
+hits and page fields use those slices. Ordinary documents retain their existing wrapping
+and navigation path. Physical margins use rounded screen rows as for running paragraphs.
+The screen uses the widest free interval beside a frame, returning to full-width rows
+below it. Sections use the same column and band composer with or without frames.
+Adjacent paragraphs with identical positions share a frame, as NEWS's title rules do.
+Completed continuous sections balance over the free rows and widths before the next
+band begins. A full-column frame removes rows without changing word wrapping.
+Only text beside a narrower frame is wrapped again from stored paragraph text;
+its new rows can cross the old line ends, including after returning to full width. Overlapping
+frames, paper-edge clipping and oversized continuations are screen policies documented
+in the format coverage, not a substitute for physical printer pagination.
+
+Ordinary Layout pages retain their rectangles after local content changes which leave
+line count, break/keep boundaries and object rows unchanged. Column breaks are cached
+explicitly and field-width rewraps invalidate this shortcut. Ordinary scrolling follows
+rectangles already in visual order; pictures which reorder a section and running text
+keep the general navigation path. Positioned pages retain their own fragment owners;
+ordinary rectangles carry no shared-ownership work. After a local edit, a page that
+ends at its old boundary can retain the untouched following pages when their line
+and paragraph identities have not moved.
