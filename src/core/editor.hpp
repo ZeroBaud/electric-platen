@@ -9,6 +9,7 @@
 #include <string>
 
 #include "core/character.hpp"
+#include "core/formatting.hpp"
 #include "core/document.hpp"
 #include "core/layout.hpp"
 #include "core/page_view.hpp"
@@ -133,6 +134,31 @@ public:
     // for all of it. With no selection, flips it for the text typed next.
     void toggle_character(CharacterField field);
 
+    // Inclusive paragraph endpoints: even a selected endpoint touches its paragraph.
+    std::pair<size_t, size_t> paragraph_targets() const;
+    // Common values for a dialog; mixed fields have no value.
+    ParagraphPatch paragraph_values() const;
+    // Apply only supplied fields to touched paragraphs as one history step.
+    void format_paragraph(const ParagraphPatch& patch);
+    // Apply a whole Tabs draft to the touched paragraphs in one history step.
+    void format_tabs(const std::vector<TabEdit>& edits);
+    // Common border values for the touched paragraphs, with mixed fields empty.
+    BorderPatch border_values() const;
+    // Apply a complete Borders draft in one Undo step.
+    void format_borders(const BorderPatch& patch);
+
+    // Summarize just the sections touched by the current selection, for mixed fields.
+    MarginPatch margin_values() const;
+    // Apply requested margins atomically using the existing section history representation.
+    void format_margins(const MarginPatch& patch);
+
+    // Common section settings, with differing values left empty for the dialog.
+    SectionPatch section_values() const;
+    // Whether the document ends with a section that has no text, whose settings a Word file loses.
+    bool loses_empty_section() const;
+    // Apply the complete Section form atomically as one history step.
+    void format_section(const SectionPatch& patch);
+
     // Place a pointer-selected position, clamping untrusted screen coordinates.
     void place_cursor(Position position, bool extend = false);
     // Insert > File: put everything in another file at the cursor, as one change. Returns what
@@ -228,6 +254,8 @@ private:
         document_.has_section_table = section.has_table;
         document_.has_final_section = section.has_own;
     }
+    // Ending breaks of selected sections; an absent position identifies the final section.
+    std::vector<std::optional<Position>> section_targets() const;
     // The section properties of a document that has none of its own.
     SectionProperties plain_section() const;
     // Footnotes belong together by order: the third number in the text has the third note.

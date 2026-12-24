@@ -62,7 +62,7 @@ int width_of(const std::string& utf8_text);
 // Show a stored border colour when it remains legible on the current page.
 int border_attribute(unsigned color);
 // Tint a paragraph surface while preserving formatting and selection attributes.
-void paragraph_shade(int row, int left, int width, unsigned percent);
+void paragraph_shade(int row, int left, int width, unsigned percent, unsigned color = 8);
 // Darken existing cells while retaining their characters.
 void shadow(int top, int left, int height, int width);
 // Draw a sunken control, with a truthful optional vertical scroll thumb.

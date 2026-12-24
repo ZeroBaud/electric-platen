@@ -18,6 +18,9 @@ endif()
 add_library(ep_core STATIC
   src/core/settings.cpp
   src/core/character.cpp
+  src/core/formatting.cpp
+  src/core/section_formatting.cpp
+  src/core/paragraph_flow.cpp
   src/core/printer.cpp
   src/core/utf8.cpp
   src/core/document.cpp
@@ -58,6 +61,12 @@ add_library(ep_ui STATIC
   src/ui/page_drawing.cpp
   src/ui/bars_drawing.cpp
   src/ui/commands.cpp
+  src/ui/form_dialog.cpp
+  src/ui/format_paragraph.cpp
+  src/ui/format_tabs.cpp
+  src/ui/format_borders.cpp
+  src/ui/format_margins.cpp
+  src/ui/format_section.cpp
   # Menus, boxes and drawing, which know nothing of the document
   src/ui/tui.cpp
   src/ui/colors.cpp
@@ -90,6 +99,9 @@ target_link_libraries(make_demos PRIVATE ep_core)
 add_executable(demo_tests tests/demo_tests.cpp)
 target_link_libraries(demo_tests PRIVATE ep_core)
 add_test(NAME demos COMMAND demo_tests)
+add_executable(shading_tests tests/shading_tests.cpp)
+target_link_libraries(shading_tests PRIVATE ep_ui)
+add_test(NAME shading COMMAND shading_tests)
 add_executable(insert_tests tests/insert_tests.cpp)
 target_link_libraries(insert_tests PRIVATE ep_core)
 add_test(NAME insert COMMAND insert_tests)
@@ -98,7 +110,7 @@ if(EP_DOS)
   target_include_directories(dos_screen_tests PRIVATE src ${CURSES_INCLUDE_DIRS})
   target_link_libraries(dos_screen_tests PRIVATE ep_core ${CURSES_LIBRARIES})
   target_compile_definitions(ep_ui PRIVATE EP_ASSEMBLY=$<BOOL:${EP_ASSEMBLY}>)
-  foreach(screen_target ep dos_screen_tests mouse_tests)
+  foreach(screen_target ep dos_screen_tests mouse_tests shading_tests)
     target_link_options(${screen_target} PRIVATE -Wl,--wrap=refresh,--wrap=wrefresh,--wrap=doupdate)
     target_compile_definitions(${screen_target} PRIVATE EP_ASSEMBLY=$<BOOL:${EP_ASSEMBLY}>)
     if(EP_ASSEMBLY)
@@ -125,5 +137,13 @@ add_test(NAME core COMMAND ep_tests)
 add_executable(page_view_tests tests/page_view_tests.cpp)
 target_link_libraries(page_view_tests PRIVATE ep_core)
 add_test(NAME page_view COMMAND page_view_tests)
+add_executable(format_tests tests/format_tests.cpp tests/format_margins_tests.cpp tests/format_section_tests.cpp)
+target_link_libraries(format_tests PRIVATE ep_core)
+if(EP_DOS)
+  target_compile_definitions(format_tests PRIVATE EP_FORMAT_SAMPLES="samples")
+else()
+  target_compile_definitions(format_tests PRIVATE EP_FORMAT_SAMPLES="${CMAKE_SOURCE_DIR}/var/samples/word55")
+endif()
+add_test(NAME format COMMAND format_tests)
 
 file(COPY printers DESTINATION "${CMAKE_BINARY_DIR}")

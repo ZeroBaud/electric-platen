@@ -196,6 +196,8 @@ public:
     }
     const FormatBytes& mark_format(size_t paragraph) const { return char_formats_[mark_format_ids_[paragraph]]; }
     const FormatBytes& para_format(size_t paragraph) const { return para_formats_[para_format_ids_[paragraph]]; }
+    // Intern direct paragraph edits without copying text or character properties.
+    void set_para_format(size_t paragraph, const FormatBytes& format);
 
     // Sections. A section's formatting belongs to the break that ends it, as in
     // Word: these are the file's "SEP" (section properties).

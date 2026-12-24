@@ -70,6 +70,8 @@ struct PicturePlace {
 std::optional<PicturePlace> picture_place(const Document& document, size_t paragraph);
 
 struct Line {
+    // Boundary flags make keep pagination local; ordinary lines have neither bit.
+    enum Keep { KeepParagraph = 1, KeepFollowing = 2 };
     size_t paragraph;       // paragraph it comes from
     size_t start;      // first character
     size_t length;     // characters, including spaces it ends with
@@ -89,6 +91,8 @@ struct Line {
     size_t page_used = 0; // Lines used on the page before this one; lets page counting resume here.
     size_t page_rules = 0; // Automatic page boundaries up to and including the one above this line.
     bool break_rule = false; // A page or section break drawn as a rule: what follows starts a new page.
+    unsigned char following_start = 2; // Cached start after a section rule; Draft needs no document scan.
+    unsigned char keep = 0; // First/last paragraph row carries the applicable Keep flags.
 };
 
 // Geometry needed to snake text through a printed section.
@@ -105,6 +109,8 @@ public:
     // Building again after an edit redoes only the paragraphs whose stamps or
     // widths changed; the result is always the same as building from nothing.
     void build(const Document& doc, const PageSetup& page, const std::tm& clock = {}, int default_tab_twips = 720);
+    // Force geometry to be measured after a property-only edit, preserving cache revision identity.
+    void invalidate() { page_columns_ = -1; }
     // Get ready, a little at a time, for lines being added near this one. True when done.
     bool prepare(size_t line, size_t paragraph, size_t most_moves) {
         const bool lines = lines_.prepare(line, most_moves);
@@ -121,6 +127,8 @@ public:
     size_t revision() const { return revision_; }
     // Earliest line replaced by the most recent build.
     size_t changed_from() const { return changed_from_; }
+    // Minimum rows kept together here, bounded by one body or column height.
+    size_t keep_requirement(size_t line, size_t height) const;
     // Section geometry is cached only when Layout view asks for it.
     const SectionGeometry& section_for(size_t paragraph) const { return sections_[paragraph]; }
     // Bring the Layout-only paragraph caches near the cursor before the next Enter.
@@ -202,6 +210,10 @@ private:
         const PicturePlace& picture, int left, int right) const;
     // Append one paragraph's lines, with its borders and spacing, without page numbers.
     void append_paragraph(const Document& doc, size_t paragraph_index, std::vector<Line>& lines) const;
+    // Existing wrapping remains independent of the paragraph boundary keep policy.
+    void append_paragraph_body(const Document& doc, size_t paragraph_index, std::vector<Line>& lines) const;
+    // A following edit can move the preceding keep chain; inspect at most one page.
+    size_t keep_restart(size_t line) const;
     // Whether two neighbouring boxed paragraphs share one box.
     bool joined(const Document& doc, size_t first, size_t second) const;
     // Work out each section's width and height for all paragraphs.
@@ -233,6 +245,7 @@ private:
     mutable size_t changed_until_ = 0; // No line from here on was changed since pages were last counted.
     int body_lines_ = 54;
     int widest_columns_ = 65; // Widest section, independent of cursor position.
+    GapList<unsigned char> section_starts_; // Start policy measured alongside the existing section widths.
     GapList<int> paragraph_columns_; // Constant-time section width for screen drawing.
     GapList<int> paragraph_heights_; // Section text height for long-column page counting.
     GapList<uint32_t> stamps_; // The paragraph stamps this layout was built from.

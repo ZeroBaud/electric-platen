@@ -59,6 +59,120 @@ printer files (3) and autosaved documents (byte 0x75 bit 1).
 
 ## Implementation status
 
+### Paragraph editing
+
+Format Paragraph changes these established PAP properties, retaining all other
+bytes and bits. Offsets omit the FPROP length byte:
+
+| Property | Storage | Source and sample check |
+|---|---|---|
+| Alignment | byte 1, low two bits | MS 1989 PAP/jc definitions; MEMO/REPORT alignment records |
+| Keep together / with next | byte 1, masks 04 / 08 | MS 1989 PAP fKeep/fKeepFollow; NEWS/REPORT have 04; no with-next sample found |
+| Right / left / first-line indent | words 4 / 6 / 8 | MS 1989 PAP; REPORT contains positive and hanging indents; first-line word is signed |
+| Line spacing | word 10 | MS 1989 PAP: unsigned twips, FFB0 means Auto; MEMO/WINNERS contain 00F0, NEWS/REPORT also contain FFB0 |
+| Space before / after | words 12 / 14 | MS 1989 PAP; NEWS contains nonzero distances |
+
+The checked Microsoft sample identities are in the existing
+[SHA256 manifest](../../../tests/samples/word55/SHA256SUMS).
+`format_tests` checks these records, all prefix lengths 0–108, untouched bits
+including side by side, and complete paragraph bytes after saving edited samples.
+Untouched prefixes retain their exact length. Changed prefixes grow only through
+the edited field. Direct Standard properties use the sampled unstyled identity
+`3C`, Standard character variant `1E`, 240-twip single spacing and zero other
+measurements (Write chapter 8, printed pp. 112–113). Write's default byte 0 of
+`3D` has the styled bit set; it is deliberately **not** used for a new direct
+format. Existing identity and variant bytes are preserved. Inferring the direct
+Standard base for omitted fields is an interpretation of that documentation
+and the explicit Word records; it has not been checked by opening newly edited
+files in Word. External style resolution is not inferred: styled targets refuse
+the whole edit rather than clearing their style flag or silently ignoring it.
+
+MS 1989 also names fSideBySide (byte 1, mask 10). Its bit is preserved, but
+side-by-side editing and rendering are not implemented. The document establishes
+the bit, not sufficient layout behavior for this implementation; no matching
+sample was found in the checked paragraph records. No replacement behavior is
+invented. Keep-with-next behavior follows the editor's bounded pagination policy;
+its on-disk bit is documented, rather than sample-proven. Distances on screen
+remain rounded to fixed cells. These are editor layout choices, not new byte
+interpretations. No new reserved or undocumented field is written.
+
+### Tabs and Borders editing
+
+Format Borders edits the MS 1989 Appendix A PAP definitions: byte 16 low four
+bits are running-head flags (preserved), bits 4–5 are none/box/chosen-sides and
+bits 6–7 are single/bold/double/thick. Byte 17 low four bits are left, right,
+above and below, with border colour in bits 4–6; bit 7 survives. Byte 18's low
+seven bits hold shading (edited range 0–100), and byte 19 bits 4–6 hold its
+colour; its position flags and reserved bit survive. Colours follow MS 1989's
+CHP clr identities: black/red/green/blue/violet/magenta/yellow/white. This main
+source outranks OFV's inferred cyan at index 6. NEWS supplies real border,
+side-mask, style and shading records; tests edit them and compare complete PAPs
+after round trips. All eight colour identities are documented; the samples do
+not independently prove every colour/style combination. The editor's screen
+mixing, contrast substitutions and limited-screen patterns are approximations,
+not additional file-format claims. No new byte interpretation is guessed.
+
+Format Tabs edits the PAP table at byte 22: MS 1989 Appendix A defines
+`itbdMax=20`, nineteen stops plus a null position; Write chapter 8, pp.112–113,
+defines four-byte descriptors (unsigned position word, kind/leader byte,
+alignment character). The local OFV Word reference's PAP table establishes
+left/centre/right/decimal and leader bits 3–4: none/dots/hyphens/underline.
+The checked WINNERS sample has six or seven explicit stops in its nonempty
+paragraph records; tests change its table and compare complete properties after
+save/reload. No bar-tab choice or arbitrary leader character is invented.
+Unused flag bits, the alignment character and PAP bytes outside the edited
+table survive; moved descriptors retain all four bytes. A terminator changes
+only its position word, leaving its unused metadata and following bytes alone.
+Unchanged operations retain exact prefixes. New records use the established
+direct Standard prefix and zero descriptor defaults. Duplicate positions,
+malformed tables, a twentieth stop and colliding moves are refused. Existing
+unknown kinds survive unless explicitly changed. Word itself has not reopened
+these edited outputs; the sample and independent encoder checks are internal.
+
+### Margins editing
+
+MS 1989 Appendix A SEP (the local transcription's SEP listing, bytes 2–24)
+establishes page height/width at words 2/4, top/text height at 8/10,
+left/column width at 12/14, mirror bit 10h at byte 16, column count at 17,
+and column gap/gutter at words 22/24. These offsets omit the FSEP length byte.
+The existing named section decoder/encoder is reused; no new byte meaning is
+introduced. NEWS confirms Letter paper, 1080-twip margins and widths
+10080, 2250, 10080 and 4860 for 1, 4, 1 and 2 columns, separated by 360 twips.
+MARGIN confirms Letter, 1440 top/bottom and 1800 left/right with an 8640-wide
+single column. Both files have zero gutter and no mirror flag. Sample identity
+for MARGIN: `e1bf27633d0d9a340d6df2d8d42bb80a5da0694b4cb53ead85a3ff6e89ae6bfc`.
+
+Bottom = page height minus top minus text height. Right = page width minus
+left, gutter, all column widths and intervening gaps. The gutter is treated as
+extra inside margin; its nonzero geometry and mirror rendering have not been
+independently checked in Word. Existing values outside a changed axis remain
+unchanged, including numbering, running-head settings and flags. All targets
+are validated before mutation; styled sections and insufficient text space are refused. Leftover
+twips from equally sized columns go to the right margin. Untouched section values survive
+saving through the existing encoder. Its documented default suffix compression
+remains in effect; preservation concerns values, not original FSEP prefix length.
+No new reserved bits or bytes are written. Word reopening, physical paper margin
+preview and printer output have not been tested.
+
+### Section editing
+
+MS 1989 Appendix A SEP documents start (byte 1 low three bits), page-number
+style (byte 1 bits 3–5), line-number restart (byte 1 bits 6–7), page start
+(word 6), line-number enable and section-end notes (byte 16 bits 5 and 7),
+columns (byte 17), gap (word 22), line-number distance (word 30) and interval
+(byte 32). The existing named decoder and encoder are reused. NEWS's 1/4/1/2
+columns and gaps, and SECT5's page start 5/FFFF, corroborate existing mappings;
+FFFF continues page numbering in Word 5.5. Other numbering options and note
+placement are documented rather than individually sample-proven. No separator
+line field is documented in the permitted sources; no such bit is invented.
+Unrelated section values, PAP/CHP bytes and anchors are retained. Numbering and
+note placement are saved but not shown. A terminal form feed's implicit empty
+paragraph is not an additional imported section; the settings of a newly inserted
+empty trailing section are not saved, and saving says so. No unproven
+SETB encoding for equal endpoints is written. Word reopening is untested.
+
+### Remaining implementation
+
 Header names, document options, code page, fAsvFormatted, summary fields and section properties are decoded
 as values and rebuilt from the document; saves use version 3 and omit pagination caches.
 Footnotes, annotations, bookmarks and sequences are decoded as paragraph anchors and rebuilt after editing.

@@ -123,15 +123,25 @@ void Layout::measure_sections(const Document& document, const PageSetup& page,
     const auto measure = [&](const SectionProperties& properties) {
         width = std::max(1, (properties.column_width + 72) / 144);
         height = std::max(1, (properties.text_height + 120) / 240);
-        if (!page.layout_width) return;
         geometry = {std::clamp(static_cast<int>(properties.columns), 1, 16),
                     (properties.column_spacing + 72) / 144, std::clamp(height, 1, 600), properties.break_kind};
+        if (!page.layout_width) return;
+        // Rounded up, two columns can be a character wider than the page; the last letters would be cut.
+        const int page_cells = (geometry.count * properties.column_width + (geometry.count - 1) * properties.column_spacing + 72) / 144;
+        if (width * geometry.count + geometry.gap * (geometry.count - 1) > page_cells)
+            width = std::max(1, (page_cells - geometry.gap * (geometry.count - 1)) / geometry.count);
         const int whole = width * geometry.count + geometry.gap * (geometry.count - 1);
-        if (page.layout_width > whole)
-            width = std::max(1, (page.layout_width - geometry.gap * (geometry.count - 1)) / geometry.count);
+        // The page grows with the window. Text between 1 inch margins fills it, and wider margins
+        // leave it narrower in proportion, so that changing them shows in a wide window too.
+        constexpr int usual_margins = 2 * 1440;
+        const int usual = std::max(whole, (properties.page_width - usual_margins) / 144);
+        const int available = page.layout_width * whole / std::max(usual, 1);
+        if (available > whole)
+            width = std::max(1, (available - geometry.gap * (geometry.count - 1)) / geometry.count);
     };
     if (document.has_section_table || document.has_final_section) measure(document.final_section);
     else if (page.layout_width > width) width = page.layout_width;
+    section_starts_.assign(document.size(), 0);
     widths.assign(document.size(), 0);
     heights.assign(document.size(), 0);
     if (page.layout_width) {
@@ -142,6 +152,7 @@ void Layout::measure_sections(const Document& document, const PageSetup& page,
     for (size_t paragraph = document.size(); paragraph-- > 0;) {
         if (document.section_breaks(paragraph))
             measure(document.section_format(*std::find_if(document[paragraph].begin(), document[paragraph].end(), is_section_break)));
+        section_starts_[paragraph] = static_cast<unsigned char>(geometry.start);
         widths[paragraph] = width;
         heights[paragraph] = height;
         if (page.layout_width) sections_[paragraph] = geometry;
@@ -174,8 +185,8 @@ bool Layout::hint_page_fields(const Document& document, size_t index, size_t pag
     lines_.replace(first, after - first, std::move(rebuilt));
     renumbered_ = renumbered_ - after + end;
     changed_until_ = changed_until_ > after ? changed_until_ - after + end : end;
-    numbered_ = first;
-    changed_from_ = first;
+    changed_from_ = keep_restart(first);
+    numbered_ = changed_from_;
     ++revision_;
     return true;
 }
@@ -229,12 +240,20 @@ ViewPage PageView::compose(const Document& document, const Layout& layout) const
         bool section_end = false, page_end = false;
         size_t consumed = 0, occupied = 0;
         bool forced_column = false;
+        bool kept = false; // Keep groups use full-height columns instead of rebalancing them.
         while (page.next < layout.line_count()) {
             const auto& line = layout.line(page.next);
             const auto& text = document[line.paragraph];
             const bool rule = line.length && is_break(text[line.start]);
             // A hard break after a full column still belongs to the page it ends.
             if (occupied >= capacity && !rule) break;
+            if (!rule) {
+                const size_t required = line.keep ? layout.keep_requirement(page.next, static_cast<size_t>(room)) : 1;
+                kept = kept || required > 1;
+                const size_t remaining = static_cast<size_t>(room) - occupied % static_cast<size_t>(room);
+                if (required > remaining) occupied += remaining;
+                if (occupied >= capacity) break;
+            }
             ++page.next;
             ++consumed;
             if (rule) {
@@ -252,7 +271,7 @@ ViewPage PageView::compose(const Document& document, const Layout& layout) const
         }
         const bool complete = section_end || page.next == layout.line_count();
         const int columns_left = geometry.count - first_column;
-        const int balanced = complete && !page_end && !forced_column && break_kind == 0 ?
+        const int balanced = complete && !page_end && !forced_column && !kept && break_kind == 0 ?
             std::clamp(static_cast<int>((consumed + static_cast<size_t>(columns_left) - 1) / static_cast<size_t>(columns_left)), 1, room) : room;
         arrange(page, begin, section_top, first_column, balanced, geometry, document, layout);
         const int column = page.lines.empty() ? first_column :
@@ -294,6 +313,10 @@ void PageView::arrange(ViewPage& page, size_t begin, int top, int first_column, 
             const auto& line = layout.line(index);
             const auto& text = document[line.paragraph];
             const bool rule = line.length && is_break(text[line.start]);
+            if (!rule && line.keep && row > 0 && layout.keep_requirement(index, static_cast<size_t>(limit)) > static_cast<size_t>(std::max(0, limit - row))) {
+                ++column;
+                row = 0;
+            }
             if (row >= limit && (!rule || column + 1 < geometry.count)) { ++column; row = 0; }
             placed_column = column;
             placed_row = row++;

@@ -403,7 +403,7 @@ void Screen::draw_row(int window_row, const RowPicture& picture, size_t line_ind
         const int first = std::max(border_left - (left_side ? 1 : 0), static_cast<int>(first_column_));
         const int last = std::min(border_right + (right_side ? 1 : 0), static_cast<int>(first_column_) + width);
         if (last > first) ui::paragraph_shade(screen_row, view.text_left + first - static_cast<int>(first_column_),
-                                              last - first, decoration.shading);
+                                              last - first, decoration.shading, decoration.shading_color);
     };
     if (line.picture_row) {
         const RowPicture& row_picture = picture;
@@ -459,6 +459,12 @@ void Screen::draw_row(int window_row, const RowPicture& picture, size_t line_ind
         return;
     }
     draw_text_line(screen_row, line, picture);
+    // The space a line was wrapped at hangs over the box's right side, so that goes on last.
+    if (right_side && !line.border_rule) {
+        attrset(ui::border_attribute(decoration.border_color) | (decoration.border_style == ParagraphLayout::BoldLine ? A_BOLD : A_NORMAL));
+        stroke(border_right, decoration.border_style == ParagraphLayout::DoubleLine ? ui::Symbol::BorderDoubleSide :
+            decoration.border_style == ParagraphLayout::SolidBlock ? ui::Symbol::BorderBlock : ui::Symbol::BorderSide);
+    }
     // Bar stops are decorations at fixed column coordinates, never cursor positions.
     for (const auto& stop : paragraph_layout_of(line.paragraph).tabs) {
         constexpr int twips_per_cell = 144;

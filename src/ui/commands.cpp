@@ -124,8 +124,16 @@ std::vector<ui::Menu> menus(const ViewSettings& settings, const Editor& editor) 
             {"&Character...", CHARACTER, "Font, size, bold, italic, underline"},
             {"&Font", FONT, "Drops the list of fonts"},
             {"&Size", FONT_SIZE, "Drops the list of font sizes"},
-            {"&Paragraph...", PARAGRAPH, "Indents, alignment, spacing", false},
-            {"&Margins...", MARGINS, "Page size and margins", false},
+            {"", 0, ""},
+            {"&Paragraph...", PARAGRAPH, "Indents, alignment, spacing and paragraph keeps"},
+            {"&Tabs...", TABS, "Paragraph tab stops and leaders"},
+            {"&Borders...", BORDERS, "Paragraph borders and shading"},
+            {"", 0, ""},
+            {"S&ection...", SECTION, "Section starts, columns and numbering"},
+            {"&Margins...", MARGINS, "Page size and margins"},
+            {"&Header/Footer...", HEADER_FOOTER, "Running paragraphs and their page positions", false},
+            {"", 0, ""},
+            {"P&osition...", POSITION, "Paragraph frames and page positions", false},
         }},
         {"&Utilities", {
             {"&Spelling...", SPELLING, "Checks spelling", false},
@@ -227,6 +235,11 @@ void Screen::command(int id) {
             break;
         case ABOUT: about(); break;
         case CHARACTER: character_dialog(); break;
+        case PARAGRAPH: paragraph_dialog(); break;
+        case TABS: tabs_dialog(); break;
+        case BORDERS: borders_dialog(); break;
+        case MARGINS: margins_dialog(); break;
+        case SECTION: section_dialog(); break;
         case FONT: format_list(CharacterField::Font); break;
         case FONT_SIZE: format_list(CharacterField::Size); break;
         case FOOTNOTE:

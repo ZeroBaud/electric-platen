@@ -33,6 +33,9 @@ Version 0.2.0. Early days: editing and files work; printing is next.
   raised or lowered text. The screen uses fixed-size cells to approximate it.
 - Shows stored paragraph indents, alignment, spacing, borders and shading.
   Tab inserts a real tab; stored tab stops are used and shown on the ruler.
+- Changes paragraph alignment, indents, spacing, page breaks, tab stops, borders and shading.
+- Changes section columns, starts, numbering settings and footnote placement.
+- Changes page size and margins, for the whole document or one section.
 - Footnotes, numbered by themselves: **Insert > Footnote** adds a number and goes to the
   note, and **Insert > Leave Footnote** goes back. Double-clicking a number does too.
 - **Insert > File** puts a whole document into the one you are writing, with its formatting,
@@ -80,6 +83,7 @@ cmake -S . -B build
 cmake --build build
 build/ep_tests          # run the core tests
 build/ep demos/NEWSLET.DOC   # open a demo document
+ctest --test-dir build --output-on-failure  # all test programs, including Format
 ```
 
 ### Cross-building for DOS
@@ -147,6 +151,18 @@ Content it cannot save safely is listed on opening and blocks Word saving.
 
 Use **Format > Character** (Alt+O, C) to format selected text or the next text
 you type. Only fields you change affect the selection.
+**Format > Paragraph** (Alt+O, P) sets alignment, indents, spacing and what stays
+together on a page, for every paragraph the selection touches. Sizes can be typed in
+inches, `cm`, `pt` or `lines`. A field that is empty differs between the paragraphs, and
+stays as it is unless you fill it in. Paragraphs formatted by a Word style sheet can't be
+changed yet.
+**Format > Tabs** (Alt+O, T) sets, moves and clears tab stops: left, center, right or on
+the decimal point, with dots, dashes or a line in the gap.
+**Format > Borders** (Alt+O, B) draws a box or single sides around paragraphs, and shades them.
+**Format > Margins** (Alt+O, M) sets the paper (Letter, Legal, A4 or your own size) and the
+margins of every section the selection touches.
+**Format > Section** sets columns and spacing, where sections start, numbering and footnote placement.
+Numbering settings and footnote placement are saved but not shown on screen yet.
 **File > Printer Setup** chooses a font description, not a working printer.
 See [Fonts](docs/design.md#fonts).
 

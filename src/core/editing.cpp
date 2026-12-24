@@ -120,7 +120,7 @@ void Editor::change(const std::string& kind, const std::function<void()>& operat
     if (kind == "delete" && last + 1 < original_size && (has_selection() || deletes_end)) ++last;
     if (kind == "replace all") { first = 0; last = original_size - 1; }
     // Dividing a section also changes the break that ends it, however far on that is.
-    const bool divides = kind == "section break";
+    const bool divides = kind == "section break" || kind == "margins" || kind == "section format";
     // Pasted breaks can give the document its first sections.
     const bool sections = divides || kind == "paste";
     if (divides)
@@ -288,7 +288,7 @@ void Editor::undo() {
     if (step.separate.empty()) document_.restore(step.first, step.after.size(), step.before);
     else for (const auto& paragraph : step.separate)
         document_.restore(paragraph.paragraph, 1, {paragraph.before});
-    if (step.section_before) set_last_section(*step.section_before);
+    if (step.section_before) { set_last_section(*step.section_before); layout_.invalidate(); }
     cursor_ = step.cursor_before; selection_start_ = step.selection_before; state_ = step.state_before;
     pending_format_.reset(); modified_ = state_ != saved_state_; relayout(); moved();
 }
@@ -301,7 +301,7 @@ void Editor::redo() {
     if (step.separate.empty()) document_.restore(step.first, step.before.size(), step.after);
     else for (const auto& paragraph : step.separate)
         document_.restore(paragraph.paragraph, 1, {paragraph.after});
-    if (step.section_after) set_last_section(*step.section_after);
+    if (step.section_after) { set_last_section(*step.section_after); layout_.invalidate(); }
     cursor_ = step.cursor_after; selection_start_ = step.selection_after; state_ = step.state_after;
     pending_format_.reset(); modified_ = state_ != saved_state_; relayout(); moved();
 }

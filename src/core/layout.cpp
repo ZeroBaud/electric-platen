@@ -7,67 +7,6 @@
 
 namespace ep {
 
-// Microsoft Word 5.0 Binary File Format (19 May 1989), Appendix PAP:
-// bytes 0/1 hold fStyled/stc and jc; words 4,6,8,10,12,14 hold
-// dxaRight, dxaLeft, dxaLeft1, dyaLine, dyaBefore and dyaAfter.
-// The FCHP/FPAP section defines omitted suffixes as default properties.
-// Neither its PAP listing nor the samples prove every omitted default;
-// zero is our plain screen fallback (including unstyled and single spacing).
-ParagraphLayout paragraph_layout(const FormatBytes& bytes) {
-    constexpr size_t style_byte = 0, alignment_byte = 1;
-    constexpr size_t right_word = 4, left_word = 6, first_word = 8;
-    constexpr size_t spacing_word = 10, before_word = 12, after_word = 14;
-    constexpr unsigned styled_mask = 1, alignment_mask = 3; // Low PAP bit and low two alignment bits.
-    constexpr unsigned style_shift = 1, byte_bits = 8; // Style follows fStyled; words are little endian.
-    // Read each missing byte separately: a prefix may end halfway through a word.
-    const auto byte = [&](size_t offset) -> unsigned {
-        return offset < bytes.size() ? static_cast<unsigned char>(bytes[offset]) : 0;
-    };
-    const auto word = [&](size_t offset) -> int {
-        return static_cast<int>(byte(offset) | (byte(offset + 1) << byte_bits));
-    };
-    // Word declares dxaLeft1 signed and describes the signed Auto line sentinel.
-    const auto signed_word = [&](size_t offset) -> int {
-        constexpr int sign_bit = 32768, word_range = 65536;
-        const int value = word(offset);
-        return value >= sign_bit ? value - word_range : value;
-    };
-    ParagraphLayout result;
-    result.styled = (byte(style_byte) & styled_mask) != 0;
-    result.style = byte(style_byte) >> style_shift;
-    result.alignment = static_cast<ParagraphLayout::Alignment>(byte(alignment_byte) & alignment_mask);
-    result.right = word(right_word);
-    result.left = word(left_word);
-    result.first = signed_word(first_word);
-    result.spacing = signed_word(spacing_word);
-    result.before = word(before_word);
-    result.after = word(after_word);
-    // MS 1989 Appendix PAP, bytes 16–19 and btc/bsc definitions:
-    // rhc occupies four bits; border kind and style occupy two each.
-    constexpr size_t border_byte = 16, sides_byte = 17, shade_byte = 18, position_byte = 19;
-    constexpr unsigned kind_shift = 4, style_shift_bits = 6, two_bits = 3;
-    constexpr unsigned side_mask = 15, color_shift = 4, color_mask = 7, percent_mask = 127;
-    result.border_type = (byte(border_byte) >> kind_shift) & two_bits;
-    result.border_style = (byte(border_byte) >> style_shift_bits) & two_bits;
-    result.border_sides = result.border_type == ParagraphLayout::BoxBorder ? side_mask : result.border_type == ParagraphLayout::SideBorders ? byte(sides_byte) & side_mask : 0;
-    result.border_color = (byte(sides_byte) >> color_shift) & color_mask;
-    result.shading = byte(shade_byte) & percent_mask;
-    result.shading_color = (byte(position_byte) >> color_shift) & color_mask;
-    // MS 1989 PAP byte 22: twenty four-byte slots, including the zero terminator.
-    // Write chapter 8 p.112 gives the shared position and kind layout; Word's
-    // leader bits are described in the local Old File Viewer reference.
-    constexpr size_t tabs_begin = 22, tab_bytes = 4, tab_slots = 20;
-    constexpr unsigned kind_mask = 7, leader_shift = 3, leader_mask = 7;
-    for (size_t slot = 0; slot < tab_slots; ++slot) {
-        const size_t offset = tabs_begin + slot * tab_bytes;
-        const int position = word(offset);
-        if (!position) break;
-        result.tabs.push_back({position, byte(offset + 2) & kind_mask, (byte(offset + 2) >> leader_shift) & leader_mask});
-    }
-    std::sort(result.tabs.begin(), result.tabs.end(), [](const auto& first, const auto& second) { return first.position < second.position; });
-    return result;
-}
-
 // Round twips symmetrically to the nearest screen cell, including hanging indents.
 static int cells(int twips, int scale) {
     return twips < 0 ? -((-twips + scale / 2) / scale) : (twips + scale / 2) / scale;
@@ -410,6 +349,8 @@ bool Layout::update(const Document& doc, const PageSetup& page) {
         list.replace(before, replaced, replacing, value);
     };
     if (old_end != new_end) {
+        const auto start = section_starts_[old_end < old_size ? old_end : old_end - 1];
+        section_starts_.replace(before, replaced, replacing, start);
         resize_section(paragraph_columns_);
         resize_section(paragraph_heights_);
         if (page.layout_width && !sections_.empty()) {
@@ -454,8 +395,8 @@ bool Layout::update(const Document& doc, const PageSetup& page) {
     const auto still_uneven = [&](size_t index) { return index > old_end_line ? moved(index) : end_line; };
     changed_until_ = std::max(still_uneven(changed_until_), numbered_ < old_count ? still_uneven(numbered_) : end_line);
     ++revision_;
-    changed_from_ = first_line;
-    numbered_ = first_line;
+    changed_from_ = keep_restart(first_line);
+    numbered_ = changed_from_;
     body_lines_ = paragraph_heights_.back();
     return true;
 }
@@ -540,7 +481,7 @@ std::vector<Line> Layout::expanded_lines(const Document& doc, size_t paragraph_i
 }
 
 // Lay out one paragraph's lines on its section's width.
-void Layout::append_paragraph(const Document& doc, size_t paragraph_index, std::vector<Line>& lines) const {
+void Layout::append_paragraph_body(const Document& doc, size_t paragraph_index, std::vector<Line>& lines) const {
     constexpr int twips_per_column = 144; // Ten fixed screen cells per inch.
     constexpr int twips_per_line = 240; // Six fixed screen rows per inch.
     if (paragraph_index == first_note_) {
@@ -675,18 +616,21 @@ void Layout::settle_lines(size_t wanted) const {
         used_lines = line.page_used;
         rules = line.page_rules;
         if (line.footnotes) return;
-        // Sections start a new page for now; same-page sections await page formatting.
-        if (line.break_rule) {
+        // Draft has one column: a new-column start uses its next page.
+        if (line.break_rule && line.following_start) {
             ++page_number;
+            if ((line.following_start == 3 && page_number % 2 == 0) ||
+                (line.following_start == 4 && page_number % 2 != 0)) ++page_number;
             used_lines = 0;
-        } else ++used_lines;
+        } else if (!line.break_rule) ++used_lines;
     };
     if (numbered_ && numbered_ < wanted) pass(lines_[numbered_ - 1]);
     for (; numbered_ < wanted; ++numbered_) {
         Line& line = lines_[numbered_];
         const size_t height = static_cast<size_t>(paragraph_heights_[line.paragraph]);
         // A rule after a full page still belongs to that page, without using a line.
-        const bool automatic = !line.break_rule && used_lines >= height;
+        const bool automatic = !line.break_rule && (used_lines >= height ||
+            (used_lines && line.keep && keep_requirement(numbered_, height) > height - used_lines));
         if (automatic) {
             ++page_number;
             used_lines = 0;

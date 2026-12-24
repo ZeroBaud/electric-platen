@@ -24,6 +24,16 @@ public:
     ~Screen();
 
 private:
+    // Edit selected paragraph properties in one reversible operation.
+    void paragraph_dialog();
+    // Stage tab-stop edits until a single accepted document change.
+    void tabs_dialog();
+    // Edit paragraph borders and shading as one reversible operation.
+    void borders_dialog();
+    // Edit page dimensions and margins for the selected sections.
+    void margins_dialog();
+    // Edit section starts, columns and documented numbering settings.
+    void section_dialog();
     // Apply the Preferences draft only on OK and save accepted changes.
     void preferences_dialog();
     // Save through the safe writer, reporting failure without losing the live choices.
