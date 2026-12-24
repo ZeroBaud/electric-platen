@@ -120,7 +120,7 @@ void Editor::change(const std::string& kind, const std::function<void()>& operat
     if (kind == "delete" && last + 1 < original_size && (has_selection() || deletes_end)) ++last;
     if (kind == "replace all") { first = 0; last = original_size - 1; }
     // Dividing a section also changes the break that ends it, however far on that is.
-    const bool divides = kind == "section break" || kind == "margins" || kind == "section format" || kind == "page numbers";
+    const bool divides = kind == "section break" || kind == "margins" || kind == "section format" || kind == "page numbers" || kind == "list";
     // Pasted breaks can give the document its first sections.
     const bool sections = divides || kind == "paste";
     if (divides)

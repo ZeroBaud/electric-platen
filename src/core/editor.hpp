@@ -8,6 +8,7 @@
 #include <functional>
 #include <string>
 
+#include "core/entries.hpp"
 #include "core/character.hpp"
 #include "core/formatting.hpp"
 #include "core/document.hpp"
@@ -99,6 +100,18 @@ public:
     // Insert an annotation: a numbered note that also shows its writer's mark, such as initials,
     // behind the number. The note can begin with today's date and the time, as plain text.
     void insert_annotation(std::u32string_view mark, bool with_date, bool with_time);
+    // Mark words for the index, in front of the selection or cursor. `under` can be empty, or name
+    // the main entry that these words belong below. Throws a message when the words can't be used.
+    void mark_index_entry(const std::u32string& words, const std::u32string& under);
+    // What a new index entry most likely is: the selected words, or the word at the cursor.
+    std::u32string words_at_cursor() const;
+    // How the cursor's paragraph stands in the table of contents: 0 not at all, 1 a main heading.
+    size_t heading_level() const;
+    // The same for every selected paragraph with text in it.
+    void set_heading_level(size_t level);
+    // Make the index or table of contents, or bring the one that is there up to date.
+    // False if nothing is marked for it. The cursor goes to the list.
+    bool make_list(ListKind kind, const ListLook& look);
     // Go between a footnote's text and its number. False if the cursor is at neither.
     bool other_end_of_note();
     // Whether the cursor is in the text of a footnote, where breaks and other notes can't go.
@@ -274,6 +287,8 @@ private:
     bool in_note(size_t paragraph) const;
     // Footnotes and annotations differ only in their number's character and what follows it.
     void insert_numbered_note(char32_t number_character, std::u32string_view mark, std::u32string_view opening);
+    // Divide the cursor's section in two, as part of a change.
+    void divide_section(BreakKind kind);
     // The place behind an annotation's number and the mark that belongs to it.
     size_t behind_mark(size_t paragraph, size_t number_offset) const;
     Position note_place(Anchor::Kind kind, size_t number) const;

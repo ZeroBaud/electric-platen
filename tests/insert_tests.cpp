@@ -10,6 +10,7 @@
 
 #include "core/character.hpp"
 #include "core/editor.hpp"
+#include "core/utf8.hpp"
 #include "core/formatting.hpp"
 #include "core/picture_file.hpp"
 #include "core/worddoc.hpp"
@@ -174,6 +175,153 @@ void annotations() {
     longest.insert_annotation(std::u32string(20, U'x'), false, false);
     require(longest.other_end_of_note() && longest.cursor() == Position{0, 22} &&
             character_value(longest.current_format(), CharacterField::Baseline) == 0, "the longest mark is passed over");
+}
+
+// The words of a finished list, one line each, with > for a tab.
+std::vector<std::string> list_lines(const Document& document, ListKind kind) {
+    std::vector<std::string> lines;
+    const auto place = list_place(document, kind);
+    require(place.has_value(), "the list is there");
+    for (size_t paragraph = place->first + 1; paragraph < place->last; ++paragraph) {
+        auto line = to_utf8(document[paragraph]);
+        std::replace(line.begin(), line.end(), '\t', '>');
+        lines.push_back(line);
+    }
+    return lines;
+}
+
+// Type text in which [ and ] switch hidden text on and off, | ends a paragraph and ^ a page.
+void type_marked(Editor& editor, std::string_view text) {
+    bool hidden = false;
+    const auto apply = [&] { editor.format_character(CharacterField::Hidden, hidden); };
+    for (const char32_t letter : from_utf8(text)) {
+        if (letter == U'[' || letter == U']') { hidden = letter == U'['; apply(); }
+        else if (letter == U'|') { editor.enter(); apply(); }
+        else if (letter == U'^') { editor.insert_break(BreakKind::Page); apply(); }
+        else editor.type(letter);
+    }
+}
+
+// Word 5.5 made exactly these lists from the same texts on 2026-12-24.
+void lists_like_word() {
+    Editor editor;
+    type_marked(editor, "[.c.]Chapter One|Body with an [.i.]apple[;] here and [.i.]Zebra[;] there.|[.c.:]Part A|"
+        "More [.i.]fruit:pear[;] text [.i.]fruit:apple[;] and [.i.]apple[;].|[.i.whole hidden;]Seen text.^"
+        "[.c.]Chapter Two[;] trailing words|[.i.]apple[;] again [.i.]Apple[;] and [.i.]fruit[;] and [.i.]2 cats[;] [.i.]banana|"
+        "[.c.::]Deep level|[.i.]a:b:c[;] [.i.]\"quoted; entry\"[;] end^[.i.]apple[;] third page [.i.fruit:apple:red;]x [.c.Hidden heading;]y|[.i.]zoo");
+    ListLook look;
+    require(editor.make_list(ListKind::Index, look), "an index is made");
+    const std::vector<std::string> index = {"2 cats>2", "A", "b", "c>2", "Apple>1, 2, 3", "Banana>2", "Fruit>2", "apple>1", "red>3",
+        "pear>1", "Quoted; entry>2", "Whole hidden>1", "Zebra>1", "Zoo>3"};
+    require(list_lines(editor.document(), ListKind::Index) == index, "the index is Word's");
+    require(editor.make_list(ListKind::Contents, look), "a table of contents is made");
+    const std::vector<std::string> contents = {"Chapter One>1", "Part A>1", "Chapter Two>2", "Deep level>2", "Hidden heading>3"};
+    require(list_lines(editor.document(), ListKind::Contents) == contents, "the table of contents is Word's");
+    require(editor.make_list(ListKind::Index, look) && list_lines(editor.document(), ListKind::Index) == index, "finished lists are not counted");
+
+    Editor harder;
+    type_marked(harder, "[.c.\"]Quoted: one[\"]; x|[.i.]\"a:b\":\"c;d\"[;] [.i.]say \"hi\"[;] [.i.]\xC3\x89mile[;] [.i.]Zoo[;] [.i.]eagle[;] "
+        "[.i.] spaced [;] [.i.]x: y[;] [.i.](paren)[;] [.i.]$cash[;]|[.i.]co-op[;] [.i.]coat[;] [.i.]co op[;] [.i.]Ab[;] [.i.]aB[;]|"
+        "[.c.]No end ;plain semicolon|.i.not hidden;|[.i.]a[;] [.i.];|[.c.:::::]Level six|[.i.]end[|]para");
+    harder.make_list(ListKind::Index, look);
+    harder.make_list(ListKind::Contents, look);
+    const std::vector<std::string> harder_index = {"$cash>1", "(paren)>1", "A>1", "A:b", "c;d>1", "Ab>1", "Co op>1", "Co-op>1", "Coat>1",
+        "Eagle>1", "\xC3\x89mile>1", "End>1", "Say \"hi\">1", "Spaced>1", "X", "y>1", "Zoo>1"};
+    const std::vector<std::string> harder_contents = {"Quoted: one>1", "No end>1", "Level six>1"};
+    require(list_lines(harder.document(), ListKind::Index) == harder_index, "quotation marks, accents and sorting are Word's");
+    require(list_lines(harder.document(), ListKind::Contents) == harder_contents, "headings end where Word ends them");
+}
+
+// Marking with the boxes' commands, and keeping the lists up to date.
+void lists() {
+    Editor editor;
+    require(!editor.make_list(ListKind::Index, {}) && !editor.modified(), "nothing marked, nothing made");
+    editor.type(U"Title");
+    editor.enter();
+    editor.type(U"About: typewriters; and more");
+    editor.enter();
+    editor.type(U"The platen is a roller.");
+    // A heading with : and ; needs quotation marks to stay whole.
+    editor.place_cursor({1, 3});
+    editor.set_heading_level(2);
+    require(editor.heading_level() == 2 && editor.document()[1] == U".c.:\"About: typewriters; and more\"", "a heading is marked");
+    editor.set_heading_level(1);
+    require(editor.heading_level() == 1 && editor.document()[1] == U".c.\"About: typewriters; and more\"", "a new level replaces the old one");
+    editor.set_heading_level(0);
+    require(!editor.heading_level() && editor.document()[1] == U"About: typewriters; and more", "taking the mark away leaves the words");
+    editor.undo();
+    require(editor.heading_level() == 1, "one Undo for a heading");
+
+    // Marking a word keeps it selected and offers it as the entry.
+    editor.place_cursor({2, 4});
+    editor.place_cursor({2, 10}, true);
+    require(editor.words_at_cursor() == U"platen", "the selection is the entry");
+    editor.mark_index_entry(U"platen", U"parts: small");
+    require(editor.document()[2] == U"The .i.\"parts: small\":platen;platen is a roller." && editor.words_at_cursor() == U"platen", "the mark goes in front");
+    editor.place_cursor({2, editor.document()[2].size() - 3});
+    require(editor.words_at_cursor() == U"roller", "without a selection it is the word at the cursor");
+    // In a heading the mark must stay outside the heading's own.
+    editor.place_cursor({1, 8});
+    editor.mark_index_entry(U"typewriters", U"");
+    require(editor.document()[1].substr(0, 21) == U".i.typewriters;.c.\"Ab" && editor.heading_level() == 1, "a heading's mark stays whole");
+    editor.set_heading_level(3);
+    require(editor.document()[1].substr(0, 23) == U".i.typewriters;.c.::\"Ab", "changing the level keeps the index entry");
+
+    const Document marked = editor.document();
+    editor.place_cursor({1, 18});   // behind the marks, which looks like the start of the paragraph
+    ListLook look;
+    look.at_end = false;
+    look.numbers = ListLook::Dotted;
+    require(editor.make_list(ListKind::Contents, look), "a table of contents at the cursor");
+    require(list_place(editor.document(), ListKind::Contents)->first == 1, "it goes before the heading");
+    require(list_lines(editor.document(), ListKind::Contents) == std::vector<std::string>{"About: typewriters; and more>1"}, "it lists the heading");
+    editor.undo();
+    require(editor.document().paragraphs().size() == marked.size() && editor.document()[1] == marked[1], "one Undo for a list");
+    editor.redo();
+
+    // The list's own pages count: sixty headings push the text to a later page.
+    Editor longer;
+    longer.type(U"Cover");
+    for (int heading = 0; heading < 60; ++heading) {
+        longer.enter();
+        longer.type(U"Heading");
+        longer.set_heading_level(1);
+    }
+    longer.place_cursor({0, 5});
+    require(longer.make_list(ListKind::Contents, look), "a list longer than a page");
+    const auto lines = list_lines(longer.document(), ListKind::Contents);
+    require(lines.size() == 60 && lines.front() == "Heading>2" && lines.back() == "Heading>3", "pages are counted with the list in place");
+    longer.make_list(ListKind::Contents, look);
+    require(list_lines(longer.document(), ListKind::Contents) == lines && !list_place(longer.document(), ListKind::Index), "making it again changes nothing");
+
+    // At the end, a new section keeps the list apart from the text, and in front of the footnotes.
+    Editor noted;
+    noted.type(U"words");
+    noted.insert_note();
+    noted.type(U"a note");
+    noted.other_end_of_note();
+    noted.place_cursor({0, 2});
+    noted.mark_index_entry(noted.words_at_cursor(), U"");
+    require(noted.make_list(ListKind::Index, {}), "an index with footnotes");
+    check_notes(noted.document(), 1);
+    require(list_place(noted.document(), ListKind::Index)->first == 1, "the index stands before the notes");
+    const auto reopened = saved_and_reopened(noted.document());
+    check_notes(reopened, 1);
+    require(list_lines(reopened, ListKind::Index) == std::vector<std::string>{"Words>1"}, "Word files keep the index");
+    while (noted.can_undo()) noted.undo();
+    require(noted.document().size() == 1 && noted.document()[0].empty(), "everything can be undone");
+
+    // Page numbers are the printed ones, in the section's own style.
+    Editor styled;
+    styled.type(U"one");
+    styled.mark_index_entry(U"one", U"");
+    PageNumberPatch numbers;
+    numbers[static_cast<size_t>(PageNumberField::Place)] = 1;
+    numbers[static_cast<size_t>(PageNumberField::Style)] = 2;
+    numbers[static_cast<size_t>(PageNumberField::Start)] = 9;
+    styled.format_page_numbers(numbers);
+    styled.make_list(ListKind::Index, {});
+    require(list_lines(styled.document(), ListKind::Index) == std::vector<std::string>{"One>ix"}, "the printed page number is listed");
 }
 
 void footnotes() {
@@ -610,7 +758,7 @@ void page_numbers() {
 
 int main() {
     try {
-        sections(); numbering_goes_on(); columns_and_pages(); footnotes(); annotations(); note_numbers(); inserted_files(); pasted_sections(); bookmarks(); pictures(); page_numbers(); random_breaks();
+        sections(); numbering_goes_on(); columns_and_pages(); footnotes(); annotations(); lists_like_word(); lists(); note_numbers(); inserted_files(); pasted_sections(); bookmarks(); pictures(); page_numbers(); random_breaks();
         std::cout << "Insert menu passed, " << checks << " checks\n";
         return 0;
     } catch (const std::exception& error) { std::cerr << "Insert menu: " << error.what() << "\n"; return 1; }

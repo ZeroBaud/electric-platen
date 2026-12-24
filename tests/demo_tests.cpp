@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "core/entries.hpp"
 #include "core/character.hpp"
 #include "core/editor.hpp"
 #include "core/page_view.hpp"
@@ -22,7 +23,7 @@ void require(bool condition, const std::string& reason) {
     if (!condition) throw std::runtime_error(reason);
 }
 
-const std::vector<std::string> kDemos = {"LETTER", "CHARACTR", "PARAGRAF", "INVOICE", "NEWSLET", "REPORT"};
+const std::vector<std::string> kDemos = {"LETTER", "CHARACTR", "PARAGRAF", "INVOICE", "NEWSLET", "REPORT", "HANDBOOK"};
 std::string path_of(const std::string& name) { return std::string(EP_DEMOS) + "/" + name + ".DOC"; }
 
 struct Demo { Document document; WordInfo info; std::string bytes; };
@@ -118,6 +119,11 @@ void features() {
     }
     require(pictures == 1 && sections == 2, "NEWSLET has a picture and three sections");
 
+    const auto handbook = open("HANDBOOK").document;
+    require(marked_entries(handbook, ListKind::Contents).size() == 5 && marked_entries(handbook, ListKind::Index).size() == 11, "HANDBOOK has headings and index entries");
+    const auto contents = list_place(handbook, ListKind::Contents), index = list_place(handbook, ListKind::Index);
+    require(contents && index && contents->first < index->first, "HANDBOOK begins with its contents and ends with its index");
+    require(handbook[contents->first + 3] == U"Typing\t3" && handbook[index->first + 7] == U"Platen\t2, 3, 4", "HANDBOOK lists the right pages");
     const auto report = open("REPORT").document;
     require(anchors_of(report, Anchor::NoteReference) == 4 && anchors_of(report, Anchor::NoteText) == 4 && count_of(report, kAnnotationNumber) == 2, "REPORT has three footnotes and an annotation");
     require(anchors_of(report, Anchor::BookmarkStart) == 1 && anchors_of(report, Anchor::BookmarkEnd) == 1, "REPORT has a bookmark");

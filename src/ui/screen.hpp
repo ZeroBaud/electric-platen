@@ -163,6 +163,9 @@ private:
     void picture_dialog();
     void page_numbers_dialog();
     void annotation_dialog();
+    void index_entry_dialog();
+    void heading_dialog();
+    void list_dialog(ListKind kind); // Insert > Index and Table of Contents
     struct AnnotationChoices { std::string mark; bool date = false, time = false; };
     AnnotationChoices annotation_; // As last used, until the program closes.
     bool do_save(bool ask_name); // true if saved

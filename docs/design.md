@@ -470,6 +470,12 @@ To do (not yet placed in the order above):
 - Built: Insert > Annotation. A note with its writer's mark, numbered with the footnotes as in
   Word. The box remembers the mark until the program closes. Deleting the number leaves the mark
   in the text, as Word does.
+- Built: Insert > Index Entry, Index, Heading and Table of Contents. The marks and the finished
+  lists are Word 5.5's own, so either program can update the other's. Word leaves the marks to be
+  typed and hidden by hand; ours are made in a box. Beyond Word: dotted lines, and a table of
+  contents can go at the cursor, where Word always adds it at the end. A new index starts a page.
+  To do: the lists count pages as shown, with the hidden marks taking up room; when printing leaves
+  hidden text out, lines and so pages can shift. Contents from an outline or styles.
 - Built: Insert > Page Numbers, for the selected sections. Layout view shows the number on the
   paper's edge line, at the top or bottom, because there is no room to draw the margins at their
   real size. A new number is centered, as people expect today; Word starts at 7.25" from the left.

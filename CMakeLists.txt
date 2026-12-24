@@ -28,6 +28,8 @@ add_library(ep_core STATIC
   src/core/page_view.cpp
   src/core/editing.cpp
   src/core/inserting.cpp
+  src/core/entries.cpp
+  src/core/marking.cpp
   src/core/picture_file.cpp
   src/core/page_numbers.cpp
   src/core/editor.cpp
@@ -79,6 +81,7 @@ add_library(ep_ui STATIC
   src/ui/picture_dialog.cpp
   src/ui/page_numbers_dialog.cpp
   src/ui/annotation_dialog.cpp
+  src/ui/list_dialogs.cpp
   src/ui/break_dialog.cpp
   src/ui/color_dialog.cpp
   src/ui/file_dialog.cpp

@@ -43,6 +43,8 @@ Version 0.2.0. Early days: editing and files work; printing is next.
 - Footnotes, numbered by themselves: **Insert > Footnote** adds a number and goes to the
   note, and **Insert > Leave Footnote** goes back. Double-clicking a number does too.
 - **Insert > Annotation** adds a numbered remark with your initials, and the date and time if you like.
+- **Insert > Index** and **Table of Contents** collect the words marked with **Index Entry** and
+  the paragraphs marked with **Heading**, with their page numbers. Run them again to update.
 - **Insert > File** puts a whole document into the one you are writing, with its formatting,
   footnotes and sections. The last part takes the margins of the place it lands in.
 - **Insert > Bookmark** names a place or some words, lists the bookmarks in the document,

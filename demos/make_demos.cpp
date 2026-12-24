@@ -9,6 +9,7 @@
 
 #include "core/character.hpp"
 #include "core/document.hpp"
+#include "core/editor.hpp"
 #include "core/textio.hpp"
 #include "core/formatting.hpp"
 #include "core/worddoc.hpp"
@@ -142,15 +143,7 @@ SectionProperties numbered_page() {
     return page_numbers_change(page(), numbers);
 }
 
-void save(const std::string& folder, const std::string& name, const std::string& title, const Paragraphs& paragraphs,
-          std::vector<SectionProperties> sections = {page()}) {
-    std::vector<ParagraphData> data;
-    for (const auto& paragraph : paragraphs) data.push_back(paragraph.result());
-    Document document(data);
-    // The last section has no break of its own.
-    document.final_section = sections.back();
-    document.has_section_table = document.has_final_section = true;
-    document.set_section_formats(sections);
+void save(const std::string& folder, const std::string& name, const std::string& title, const Document& document) {
     WordInfo info;
     info.has_summary = true;
     info.title = title;
@@ -161,6 +154,18 @@ void save(const std::string& folder, const std::string& name, const std::string&
     const auto bytes = format_word(document, info, unencodable);
     if (unencodable) throw std::runtime_error(name + " has characters Word can't store");
     write_file(folder + "/" + name, bytes);
+}
+
+void save(const std::string& folder, const std::string& name, const std::string& title, const Paragraphs& paragraphs,
+          std::vector<SectionProperties> sections = {page()}) {
+    std::vector<ParagraphData> data;
+    for (const auto& paragraph : paragraphs) data.push_back(paragraph.result());
+    Document document(data);
+    // The last section has no break of its own.
+    document.final_section = sections.back();
+    document.has_section_table = document.has_final_section = true;
+    document.set_section_formats(sections);
+    save(folder, name, title, document);
 }
 
 void letter(const std::string& folder) {
@@ -350,12 +355,77 @@ void picture(const std::string& folder) {
         }
     write_file(folder + "/TYPEWRTR.SCR", bytes);
 }
+
+// A small handbook with a table of contents and an index. It is typed and marked with the
+// program's own commands, so the lists are what a person would get.
+void handbook(const std::string& folder) {
+    Editor editor;
+    const auto heading = [&](const std::u32string& words, size_t level) {
+        editor.format_character(CharacterField::Bold, 1);
+        editor.type(words);
+        editor.set_heading_level(level);
+        editor.place_cursor(editor.document().end());
+        editor.enter();
+        editor.format_character(CharacterField::Bold, 0);
+    };
+    // Words between stars are marked for the index; with a slash, the main entry comes first.
+    const auto body = [&](const std::u32string& text) {
+        for (size_t start = 0; start < text.size();) {
+            const size_t star = std::min(text.find(U'*', start), text.size());
+            editor.type(text.substr(start, star - start));
+            if (star == text.size()) break;
+            const size_t end = text.find(U'*', star + 1), slash = text.find(U'/', star);
+            const bool below = slash < end;
+            const std::u32string words = text.substr(below ? slash + 1 : star + 1, end - (below ? slash : star) - 1);
+            editor.mark_index_entry(words, below ? text.substr(star + 1, slash - star - 1) : U"");
+            editor.type(words);
+            start = end + 1;
+        }
+        editor.enter();
+        editor.enter();
+    };
+    const auto new_page = [&] { editor.insert_break(BreakKind::Page); };
+    editor.format_character(CharacterField::Bold, 1);
+    editor.type(U"The Typewriter Handbook");
+    editor.format_character(CharacterField::Bold, 0);
+    editor.enter();
+    editor.type(U"Electric Platen demo document");
+    editor.enter();
+    editor.enter();
+    const size_t contents = editor.cursor().paragraph;
+    new_page();
+    heading(U"Getting Started", 1);
+    body(U"Set the machine on a firm table. Feed the paper behind the *platen* and turn the *knobs/left knob* until the top edge shows.");
+    heading(U"Margins", 2);
+    body(U"The *margin stops* sit above the keys. Slide them to where the lines should begin and end. A *bell* rings near the end of a line.");
+    new_page();
+    heading(U"Typing", 1);
+    body(U"Strike the keys evenly. Two *type bars* that rise together will jam; part them by hand.");
+    heading(U"Carriage Return", 2);
+    body(U"When the *bell* rings, finish the word and push the *carriage* lever. It turns the *platen* by one line.");
+    new_page();
+    heading(U"Care", 1);
+    body(U"Brush the *type bars* every week. Wipe the *platen* with a little alcohol, never with oil. Tighten a loose *knobs/right knob* before it falls off.");
+    PageNumberPatch numbers;
+    numbers[static_cast<size_t>(PageNumberField::Place)] = 2;
+    constexpr int centered = 2;
+    numbers[static_cast<size_t>(PageNumberField::Alignment)] = centered;
+    editor.format_page_numbers(numbers);
+    ListLook look;
+    editor.make_list(ListKind::Index, look);
+    look.numbers = ListLook::Dotted;
+    look.indent = 576;
+    look.at_end = false;
+    editor.place_cursor({contents, 0});
+    editor.make_list(ListKind::Contents, look);
+    save(folder, "HANDBOOK.DOC", "Table of contents and index", editor.document());
+}
 }  // namespace
 
 int main(int count, char** arguments) {
     if (count != 2) { std::cerr << "Usage: make_demos FOLDER\n"; return 2; }
     try {
-        for (const auto make : {letter, characters, paragraphs, invoice, newsletter, report, picture}) make(arguments[1]);
+        for (const auto make : {letter, characters, paragraphs, invoice, newsletter, report, handbook, picture}) make(arguments[1]);
         std::cout << "Demo documents written to " << arguments[1] << "\n";
         return 0;
     } catch (const std::exception& error) { std::cerr << error.what() << "\n"; return 1; }

@@ -202,6 +202,22 @@ at most 20. Date and time are plain text in the note, after a comma. Word shows 
 126; we write 2026. Word gives number and mark the style byte 0x35; we raise them instead.
 Deleting the number deletes the note but leaves the mark in the text, in Word and here.
 
+### Index and contents
+
+Read off lists Word 5.5 made on 2026-12-24 from two test texts, both kept in tests/insert_tests.cpp.
+
+- A mark is hidden `.i.` or `.c.`, then the words, shown or hidden, up to a `;`, shown or hidden, or
+  the end of the paragraph. Without hidden formatting it is ordinary text.
+- `:` divides an index entry into levels. Before a heading, each `:` puts it one level deeper.
+- Quotation marks around the words of a level keep `:` and `;` in them, and are left out of the list.
+- Index entries are sorted without regard to capitals and accents, other signs first. Each page is
+  named once, as in `1, 2, 3`. A level that is only passed through has a line without a page.
+- The list stands between hidden paragraphs `.Begin Index.` and `.End Index.`, or `.Begin Table C.`
+  and `.End Table C.`, in a new section at the end, which goes on on the same page.
+- Paragraphs: left indent 576 plus 288 a level for the index, 1152 plus 576 for the contents, with the
+  first line hanging back by 576 or 1152, and a right tab at the width of the text.
+- Not asked of Word: a `:` within an unquoted heading (we keep it as text), and index marks inside a heading.
+
 ### The last section
 
 Word 5.5 forgets the properties of a last section that has no form feed at its end, although

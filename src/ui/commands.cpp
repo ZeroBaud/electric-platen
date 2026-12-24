@@ -120,8 +120,11 @@ std::vector<ui::Menu> menus(const ViewSettings& settings, const Editor& editor) 
                 ? MenuItem{"Leave &Annotation", ANNOTATION, "Goes back to the annotation's number in the text"}
                 : MenuItem{"&Annotation...", ANNOTATION, "Adds a remark with your mark on it", !editor.in_note()},
             {"&Picture...", PICTURE, "Puts a link to a picture here"},
-            {"&Index...", INDEX, "Collects marked words with their pages", false},
-            {"Table of &Contents...", CONTENTS, "Collects the headings with their pages", false},
+            {"", 0, ""},
+            {"Inde&x Entry...", INDEX_ENTRY, "Marks words to be listed in the index", !editor.in_note()},
+            {"&Index...", INDEX, "Makes or updates the index from the marked words"},
+            {"&Heading...", HEADING, "Marks a paragraph for the table of contents", !editor.in_note()},
+            {"Table of &Contents...", CONTENTS, "Makes or updates the list of headings"},
         }},
         {"F&ormat", {
             {"&Character...", CHARACTER, "Font, size, bold, italic, underline"},
@@ -262,6 +265,10 @@ void Screen::command(int id) {
             break;
         case INSERT_FILE: do_insert_file(); break;
         case PICTURE: picture_dialog(); break;
+        case INDEX_ENTRY: index_entry_dialog(); break;
+        case HEADING: heading_dialog(); break;
+        case INDEX: list_dialog(ListKind::Index); break;
+        case CONTENTS: list_dialog(ListKind::Contents); break;
         case PAGE_NUMBERS: page_numbers_dialog(); break;
         case BOOKMARK: {
             const auto done = ui::bookmark_dialog(redraw(), editor_);
