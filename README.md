@@ -34,6 +34,7 @@ Version 0.2.0. Early days: editing and files work; printing is next.
 - Shows stored paragraph indents, alignment, spacing, borders and shading.
   Tab inserts a real tab; stored tab stops are used and shown on the ruler.
 - Changes paragraph alignment, indents, spacing, page breaks, tab stops, borders and shading.
+- Changes section columns, starts, numbering settings and footnote placement.
 - Changes page size and margins, for the whole document or one section.
 - Footnotes, numbered by themselves: **Insert > Footnote** adds a number and goes to the
   note, and **Insert > Leave Footnote** goes back. Double-clicking a number does too.
@@ -156,6 +157,8 @@ the decimal point, with dots, dashes or a line in the gap.
 **Format > Borders** (Alt+O, B) draws a box or single sides around paragraphs, and shades them.
 **Format > Margins** (Alt+O, M) sets the paper (Letter, Legal, A4 or your own size) and the
 margins of every section the selection touches.
+**Format > Section** sets columns and spacing, where sections start, numbering and footnote placement.
+Numbering settings and footnote placement are saved but not shown on screen yet.
 **File > Printer Setup** chooses a font description, not a working printer.
 See [Fonts](docs/design.md#fonts).
 

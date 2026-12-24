@@ -123,9 +123,13 @@ void Layout::measure_sections(const Document& document, const PageSetup& page,
     const auto measure = [&](const SectionProperties& properties) {
         width = std::max(1, (properties.column_width + 72) / 144);
         height = std::max(1, (properties.text_height + 120) / 240);
-        if (!page.layout_width) return;
         geometry = {std::clamp(static_cast<int>(properties.columns), 1, 16),
                     (properties.column_spacing + 72) / 144, std::clamp(height, 1, 600), properties.break_kind};
+        if (!page.layout_width) return;
+        // Rounded up, two columns can be a character wider than the page; the last letters would be cut.
+        const int page_cells = (geometry.count * properties.column_width + (geometry.count - 1) * properties.column_spacing + 72) / 144;
+        if (width * geometry.count + geometry.gap * (geometry.count - 1) > page_cells)
+            width = std::max(1, (page_cells - geometry.gap * (geometry.count - 1)) / geometry.count);
         const int whole = width * geometry.count + geometry.gap * (geometry.count - 1);
         // The page grows with the window. Text between 1 inch margins fills it, and wider margins
         // leave it narrower in proportion, so that changing them shows in a wide window too.
@@ -137,6 +141,7 @@ void Layout::measure_sections(const Document& document, const PageSetup& page,
     };
     if (document.has_section_table || document.has_final_section) measure(document.final_section);
     else if (page.layout_width > width) width = page.layout_width;
+    section_starts_.assign(document.size(), 0);
     widths.assign(document.size(), 0);
     heights.assign(document.size(), 0);
     if (page.layout_width) {
@@ -147,6 +152,7 @@ void Layout::measure_sections(const Document& document, const PageSetup& page,
     for (size_t paragraph = document.size(); paragraph-- > 0;) {
         if (document.section_breaks(paragraph))
             measure(document.section_format(*std::find_if(document[paragraph].begin(), document[paragraph].end(), is_section_break)));
+        section_starts_[paragraph] = static_cast<unsigned char>(geometry.start);
         widths[paragraph] = width;
         heights[paragraph] = height;
         if (page.layout_width) sections_[paragraph] = geometry;

@@ -147,12 +147,29 @@ left, gutter, all column widths and intervening gaps. The gutter is treated as
 extra inside margin; its nonzero geometry and mirror rendering have not been
 independently checked in Word. Existing values outside a changed axis remain
 unchanged, including numbering, running-head settings and flags. All targets
-are validated before mutation; styled sections, insufficient text space and
-unequal fractional-twip columns are refused. Untouched section values survive
+are validated before mutation; styled sections and insufficient text space are refused. Leftover
+twips from equally sized columns go to the right margin. Untouched section values survive
 saving through the existing encoder. Its documented default suffix compression
 remains in effect; preservation concerns values, not original FSEP prefix length.
 No new reserved bits or bytes are written. Word reopening, physical paper margin
 preview and printer output have not been tested.
+
+### Section editing
+
+MS 1989 Appendix A SEP documents start (byte 1 low three bits), page-number
+style (byte 1 bits 3–5), line-number restart (byte 1 bits 6–7), page start
+(word 6), line-number enable and section-end notes (byte 16 bits 5 and 7),
+columns (byte 17), gap (word 22), line-number distance (word 30) and interval
+(byte 32). The existing named decoder and encoder are reused. NEWS's 1/4/1/2
+columns and gaps, and SECT5's page start 5/FFFF, corroborate existing mappings;
+FFFF continues page numbering in Word 5.5. Other numbering options and note
+placement are documented rather than individually sample-proven. No separator
+line field is documented in the permitted sources; no such bit is invented.
+Unrelated section values, PAP/CHP bytes and anchors are retained. Numbering and
+note placement are saved but not shown. A terminal form feed's implicit empty
+paragraph is not an additional imported section; the settings of a newly inserted
+empty trailing section are not saved, and saving says so. No unproven
+SETB encoding for equal endpoints is written. Word reopening is untested.
 
 ### Remaining implementation
 

@@ -139,6 +139,13 @@ public:
     // Apply requested margins atomically using the existing section history representation.
     void format_margins(const MarginPatch& patch);
 
+    // Common section settings, with differing values left empty for the dialog.
+    SectionPatch section_values() const;
+    // Whether the document ends with a section that has no text, whose settings a Word file loses.
+    bool loses_empty_section() const;
+    // Apply the complete Section form atomically as one history step.
+    void format_section(const SectionPatch& patch);
+
     // Place a pointer-selected position, clamping untrusted screen coordinates.
     void place_cursor(Position position, bool extend = false);
     // Select the word under the pointer without copying document text.

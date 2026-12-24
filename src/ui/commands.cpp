@@ -121,7 +121,7 @@ std::vector<ui::Menu> menus(const ViewSettings& settings, const Editor& editor) 
             {"&Tabs...", TABS, "Paragraph tab stops and leaders"},
             {"&Borders...", BORDERS, "Paragraph borders and shading"},
             {"", 0, ""},
-            {"S&ection...", SECTION, "Section starts, columns and numbering", false},
+            {"S&ection...", SECTION, "Section starts, columns and numbering"},
             {"&Margins...", MARGINS, "Page size and margins"},
             {"&Header/Footer...", HEADER_FOOTER, "Running paragraphs and their page positions", false},
             {"", 0, ""},
@@ -231,6 +231,7 @@ void Screen::command(int id) {
         case TABS: tabs_dialog(); break;
         case BORDERS: borders_dialog(); break;
         case MARGINS: margins_dialog(); break;
+        case SECTION: section_dialog(); break;
         case FONT: format_list(CharacterField::Font); break;
         case FONT_SIZE: format_list(CharacterField::Size); break;
         case FOOTNOTE:

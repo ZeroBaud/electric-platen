@@ -7,6 +7,10 @@ namespace ep {
 void Layout::append_paragraph(const Document& document, size_t paragraph, std::vector<Line>& lines) const {
     const size_t first = lines.size();
     append_paragraph_body(document, paragraph, lines);
+    if ((document.has_section_table || document.has_final_section) && document.section_breaks(paragraph) &&
+        !lines.empty() && lines.back().break_rule)
+        lines.back().following_start = paragraph + 1 < document.size() ? section_starts_[paragraph + 1] :
+            static_cast<unsigned char>(document.final_section.break_kind);
     const auto& format = document.para_format(paragraph);
     // MS 1989 Appendix PAP byte 1: fKeep=4 and fKeepFollow=8.
     if (format.size() < 2 || (static_cast<unsigned char>(format[0]) & 1)) return;

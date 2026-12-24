@@ -415,6 +415,8 @@ std::string Editor::save(const std::string& path, FileFormat file_format,
         if (lost_count) note = std::to_string(lost_count) + " characters not in code page " +
                                  std::to_string(word_info_.code_page) +
                          " were saved as ?";
+        if (loses_empty_section())
+            note += std::string(note.empty() ? "" : ". ") + "The last section has no text yet, so its settings are not in the file";
     } else {
         if (file_format_ == FileFormat::Word && (!confirm || !confirm(
                 "Plain text loses formatting, sections, notes' links, bookmarks and summary. Save anyway?")))

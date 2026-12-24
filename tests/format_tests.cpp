@@ -10,6 +10,8 @@
 
 // Run the section margin cases from their own small translation unit.
 void format_margins_tests();
+// Run the section-specific history, storage and geometry checks.
+void format_section_tests();
 
 namespace {
 using namespace ep;
@@ -622,6 +624,7 @@ void random_borders() {
 int main() {
     try {
         format_margins_tests();
+        format_section_tests();
         measurements(); property_bytes(); every_field_history(); selection_and_history(); saved_properties();
         keep_pagination(); page_field_keeps(); visible_measurements(); random_operations(); random_documents(); styled_paragraphs(); sample_evidence();
         tabs_operations(); tabs_layout(); random_tabs(); borders_operations(); random_borders();

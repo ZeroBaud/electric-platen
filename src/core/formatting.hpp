@@ -15,6 +15,18 @@ int margin_value(const SectionProperties& properties, MarginField field);
 // Validate geometry and update only requested margins, retaining other section values.
 SectionProperties margins_change(const SectionProperties& properties, const MarginPatch& patch);
 
+// Documented SEP settings, separate from page size and margins.
+enum class SectionField { Start, Columns, Gap, PageStart, PageFormat, LineNumbers,
+                          LineRestart, LineInterval, LineDistance, EndFootnotes, Count };
+// Omitted entries preserve each selected section's own value.
+using SectionPatch = std::array<std::optional<int>, static_cast<size_t>(SectionField::Count)>;
+// Decode a section setting for mixed-field comparison.
+int section_value(const SectionProperties& properties, SectionField field);
+// Validate and change named settings while retaining unrelated section properties.
+SectionProperties section_change(const SectionProperties& properties, const SectionPatch& patch);
+// Parse bounded whole numbers for page and line numbering; blank means no request.
+std::optional<int> section_number(std::string_view text, int maximum);
+
 // Only properties whose byte meanings are established by MS 1989 Appendix PAP.
 enum class ParagraphField { Alignment, Left, Right, First, Spacing, Before, After,
                             KeepTogether, KeepNext, Count };

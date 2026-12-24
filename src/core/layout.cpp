@@ -349,6 +349,8 @@ bool Layout::update(const Document& doc, const PageSetup& page) {
         list.replace(before, replaced, replacing, value);
     };
     if (old_end != new_end) {
+        const auto start = section_starts_[old_end < old_size ? old_end : old_end - 1];
+        section_starts_.replace(before, replaced, replacing, start);
         resize_section(paragraph_columns_);
         resize_section(paragraph_heights_);
         if (page.layout_width && !sections_.empty()) {
@@ -614,11 +616,13 @@ void Layout::settle_lines(size_t wanted) const {
         used_lines = line.page_used;
         rules = line.page_rules;
         if (line.footnotes) return;
-        // Sections start a new page for now; same-page sections await page formatting.
-        if (line.break_rule) {
+        // Draft has one column: a new-column start uses its next page.
+        if (line.break_rule && line.following_start) {
             ++page_number;
+            if ((line.following_start == 3 && page_number % 2 == 0) ||
+                (line.following_start == 4 && page_number % 2 != 0)) ++page_number;
             used_lines = 0;
-        } else ++used_lines;
+        } else if (!line.break_rule) ++used_lines;
     };
     if (numbered_ && numbered_ < wanted) pass(lines_[numbered_ - 1]);
     for (; numbered_ < wanted; ++numbered_) {

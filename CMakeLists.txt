@@ -66,6 +66,7 @@ add_library(ep_ui STATIC
   src/ui/format_tabs.cpp
   src/ui/format_borders.cpp
   src/ui/format_margins.cpp
+  src/ui/format_section.cpp
   # Menus, boxes and drawing, which know nothing of the document
   src/ui/tui.cpp
   src/ui/colors.cpp
@@ -133,7 +134,7 @@ add_test(NAME core COMMAND ep_tests)
 add_executable(page_view_tests tests/page_view_tests.cpp)
 target_link_libraries(page_view_tests PRIVATE ep_core)
 add_test(NAME page_view COMMAND page_view_tests)
-add_executable(format_tests tests/format_tests.cpp tests/format_margins_tests.cpp)
+add_executable(format_tests tests/format_tests.cpp tests/format_margins_tests.cpp tests/format_section_tests.cpp)
 target_link_libraries(format_tests PRIVATE ep_core)
 if(EP_DOS)
   target_compile_definitions(format_tests PRIVATE EP_FORMAT_SAMPLES="samples")

@@ -91,6 +91,7 @@ struct Line {
     size_t page_used = 0; // Lines used on the page before this one; lets page counting resume here.
     size_t page_rules = 0; // Automatic page boundaries up to and including the one above this line.
     bool break_rule = false; // A page or section break drawn as a rule: what follows starts a new page.
+    unsigned char following_start = 2; // Cached start after a section rule; Draft needs no document scan.
     unsigned char keep = 0; // First/last paragraph row carries the applicable Keep flags.
 };
 
@@ -108,6 +109,8 @@ public:
     // Building again after an edit redoes only the paragraphs whose stamps or
     // widths changed; the result is always the same as building from nothing.
     void build(const Document& doc, const PageSetup& page, const std::tm& clock = {}, int default_tab_twips = 720);
+    // Force geometry to be measured after a property-only edit, preserving cache revision identity.
+    void invalidate() { page_columns_ = -1; }
     // Get ready, a little at a time, for lines being added near this one. True when done.
     bool prepare(size_t line, size_t paragraph, size_t most_moves) {
         const bool lines = lines_.prepare(line, most_moves);
@@ -242,6 +245,7 @@ private:
     mutable size_t changed_until_ = 0; // No line from here on was changed since pages were last counted.
     int body_lines_ = 54;
     int widest_columns_ = 65; // Widest section, independent of cursor position.
+    GapList<unsigned char> section_starts_; // Start policy measured alongside the existing section widths.
     GapList<int> paragraph_columns_; // Constant-time section width for screen drawing.
     GapList<int> paragraph_heights_; // Section text height for long-column page counting.
     GapList<uint32_t> stamps_; // The paragraph stamps this layout was built from.

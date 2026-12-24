@@ -160,7 +160,7 @@ and tails. Their storage evidence and prefix expansion rules are recorded in
 [the format coverage](reference/word-doc-format/COVERAGE.md#paragraph-editing).
 Styled paragraphs are refused atomically until external styles can be resolved.
 The side-by-side flag is preserved but its editing and display are unfinished;
-the dialog says it is unavailable. Section, Header/Footer and Position remain grey.
+the dialog says it is unavailable. Header/Footer and Position remain grey.
 
 Both views use their existing fixed-cell approximation for indents, alignment
 and spacing. Keep flags mark paragraph boundaries in cached wrapped lines.
@@ -214,6 +214,22 @@ typing adds no section scan. The existing Layout canvas represents the text area
 with a fixed decorative edge, rather than physically sized paper margins; mirror
 margins are stored but that canvas does not show their alternating paper edges.
 No demo was changed; NEWSLET would suit a margin/page-size example.
+
+Format Section edits the documented SEP start, column count/gap, page start/style,
+line-number enable/restart/interval/distance and footnote placement fields. A missing
+field preserves each target section's own value; the operation is one atomic history
+step using ending breaks and LastSection. Column changes repartition the previous
+whole text width, retaining margins and giving leftover twips to the right margin.
+No column separator field is established by the references, so none is offered.
+Numbering and footnote placement are saved but not shown. Draft remains one column:
+new-column starts use its next page; same-page and odd/even starts use cached policy.
+The policy is measured with widths, without a new document scan during typing or
+scrolling. Layout retains the reviewed window scaling and its column/start placement.
+An imported terminal section's implicit empty mark is not an extra section target.
+An empty last section can be formatted before anything is typed in it, but a Word file
+can't hold two sections that end at the same place, so saving then tells that its settings
+are not in the file.
+NEWSLET suits a column/start demo; REPORT suits numbering. Demos were not changed.
 
 **Word for DOS (`.DOC`).** Word 1.0 to 5.5 share one layout with Microsoft
 Write: a header, the text, then 128-byte pages of character and paragraph
@@ -483,7 +499,7 @@ To do (not yet placed in the order above):
 - The rest of the Format menu comes before printing. Paragraph's direct controls
   are built as described above; side by side remains unfinished. Tabs and Borders
   are built. Margins editing is built, with the paper-edge preview limit above.
-  Section, Header/Footer and Position are still greyed out. Styles are
+  Header/Footer and Position are still greyed out. Styles are
   outside this work.
 - Pictures, after printing, sharing the work done for print preview. Word 5.5
   keeps only a link in the text (`.G.`, then the file name, width, height and
