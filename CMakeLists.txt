@@ -19,6 +19,7 @@ add_library(ep_core STATIC
   src/core/settings.cpp
   src/core/character.cpp
   src/core/formatting.cpp
+  src/core/section_formatting.cpp
   src/core/paragraph_flow.cpp
   src/core/printer.cpp
   src/core/utf8.cpp

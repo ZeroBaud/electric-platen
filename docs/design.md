@@ -196,6 +196,9 @@ pattern blank cells with the appearance table's CP437 shades. The screen's
 colour/pattern approximation changes no file data and adds no work to ordinary
 unshaded typing. Actual printer output and Word rendering remain untested.
 
+Section geometry operations live in `src/core/section_formatting.cpp`, separate
+from paragraph formatting. This file move preserves the reviewed Margins behavior.
+
 Format Margins uses the shared form for top/bottom/left/right margins, gutter,
 mirror margins and Letter/Legal/A4/custom dimensions. Mixed fields remain blank;
 only edited fields apply. Section targets are their ending breaks, with the final
