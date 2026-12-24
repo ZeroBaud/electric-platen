@@ -12,7 +12,9 @@ static uint32_t next_stamp() {
     return ++last_stamp;
 }
 static uint32_t count_section_breaks(std::u32string_view text) {
-    return static_cast<uint32_t>(std::count_if(text.begin(), text.end(), is_section_break));
+    uint32_t count = 0; // A plain loop: passing the function by name would call it for every letter.
+    for (const char32_t character : text) if (is_section_break(character)) ++count;
+    return count;
 }
 void Document::touch(size_t paragraph) {
     stamps_[paragraph] = next_stamp();
@@ -73,6 +75,19 @@ Document::Document(std::vector<ParagraphData> paragraphs) {
         char_format_ids_.push_back(std::move(format_ids));
         mark_format_ids_.push_back(find_or_add(char_formats_, paragraph.mark_format));
         para_format_ids_.push_back(find_or_add(para_formats_, paragraph.para_format));
+        anchors_.push_back(std::move(paragraph.anchors));
+        paragraphs_.push_back(std::move(paragraph.text));
+    }
+    renew_records();
+}
+
+Document::Document(std::vector<StoredParagraph> paragraphs, std::vector<FormatBytes> char_formats, std::vector<FormatBytes> para_formats)
+    : char_formats_(std::move(char_formats)), para_formats_(std::move(para_formats)) {
+    if (paragraphs.empty()) paragraphs.emplace_back();
+    for (auto& paragraph : paragraphs) {
+        char_format_ids_.push_back(std::move(paragraph.char_format_ids));
+        mark_format_ids_.push_back(paragraph.mark_format_id);
+        para_format_ids_.push_back(paragraph.para_format_id);
         anchors_.push_back(std::move(paragraph.anchors));
         paragraphs_.push_back(std::move(paragraph.text));
     }

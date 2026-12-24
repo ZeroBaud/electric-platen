@@ -1,6 +1,7 @@
 #include "core/worddoc.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <stdexcept>
 #include <vector>
@@ -306,14 +307,6 @@ std::vector<Section> read_sections(std::string_view bytes, WordInfo& info) {
     return sections;
 }
 
-// The formatting that covers a position in the file.
-const FormatBytes& format_at(const std::vector<Run>& runs, uint32_t file_position) {
-    static const FormatBytes default_format;
-    auto found = std::upper_bound(runs.begin(), runs.end(), file_position,
-                                  [](uint32_t wanted, const Run& run) { return wanted < run.run_end; });
-    return found == runs.end() ? default_format : found->format;
-}
-
 // MS 1989 "PHE", after the runs on a page of paragraph formats: lines, column width and line height.
 // Word writes all zeros for a height it hasn't worked out, and so do we.
 constexpr size_t kParagraphHeightSize = 6;
@@ -473,19 +466,49 @@ void check_format_properties(const std::vector<Run>& char_runs,
     }
 }
 
+// Turns Word's character positions ("CP", counted from the start of the text) into places in the
+// paragraphs. Only the start of each paragraph is kept: a place for every letter would take more
+// memory than the text itself.
+class TextPlaces {
+public:
+    TextPlaces(const std::vector<StoredParagraph>& paragraphs, const std::vector<uint32_t>& starts, uint32_t text_length)
+        : paragraphs_(paragraphs), starts_(starts), text_length_(text_length) {}
+    // Nothing for a place outside the text or between the two characters that end a paragraph.
+    std::optional<Position> at(uint32_t cp) const {
+        if (cp > text_length_ + 1) return {};
+        cp = std::min(cp, text_length_); // The implicit last paragraph mark comes after the text.
+        const auto after = std::upper_bound(starts_.begin(), starts_.end(), cp);
+        const size_t paragraph = static_cast<size_t>(after - starts_.begin()) - 1;
+        const size_t offset = cp - starts_[paragraph];
+        if (offset > paragraphs_[paragraph].text.size()) return {};
+        return Position{paragraph, offset};
+    }
+    // Tables close with the end of the text, before or after that last mark.
+    bool closes(uint32_t cp) const { return cp == text_length_ || cp == text_length_ + 1; }
+    uint32_t text_length() const { return text_length_; }
+
+private:
+    const std::vector<StoredParagraph>& paragraphs_;
+    const std::vector<uint32_t>& starts_; // CP of each paragraph's first character, ascending from 0.
+    uint32_t text_length_;
+};
+
 // Decode text-linked tables only after validating their complete structure.
-void read_anchors(std::string_view bytes, std::vector<ParagraphData>& paragraphs,
-                  const std::vector<Position>& positions, WordInfo& info) {
+void read_anchors(std::string_view bytes, std::vector<StoredParagraph>& paragraphs,
+                  const TextPlaces& places, WordInfo& info) {
     // Stage all anchors so a damaged table cannot leave half a link behind.
-    auto staged = paragraphs;
+    std::vector<std::pair<size_t, Anchor>> staged;
+    const auto accept = [&] {
+        for (auto& [paragraph, anchor] : staged) paragraphs[paragraph].anchors.push_back(std::move(anchor));
+        staged.clear();
+    };
     const auto place = [&](uint32_t cp, Anchor anchor) {
-        if (cp >= positions.size() || positions[cp].paragraph >= paragraphs.size())
-            throw std::runtime_error("A text table points outside text or into a paragraph mark.");
-        const auto position = positions[cp];
-        anchor.offset = position.offset;
-        if (anchor.kind == Anchor::NoteText && position.offset != 0)
+        const auto position = places.at(cp);
+        if (!position) throw std::runtime_error("A text table points outside text or into a paragraph mark.");
+        anchor.offset = position->offset;
+        if (anchor.kind == Anchor::NoteText && position->offset != 0)
             throw std::runtime_error("A note does not begin at a paragraph boundary.");
-        staged[position.paragraph].anchors.push_back(std::move(anchor));
+        staged.emplace_back(position->paragraph, std::move(anchor));
     };
     try {
         const size_t first = read_u16(bytes, kFootnotePageField) * kPageSize;
@@ -509,8 +532,7 @@ void read_anchors(std::string_view bytes, std::vector<ParagraphData>& paragraphs
                 previous_ref = reference;
                 previous_text = text;
                 if (index + 1 == count) {
-                    if ((reference != positions.size() - 2 && reference != positions.size() - 1) ||
-                        text != positions.size() - 2)
+                    if (!places.closes(reference) || text != places.text_length())
                         throw std::runtime_error("The footnote table has an invalid closing entry.");
                     break;
                 }
@@ -523,9 +545,9 @@ void read_anchors(std::string_view bytes, std::vector<ParagraphData>& paragraphs
                 place(text, anchor);
             }
         }
-        paragraphs = staged;
+        accept();
     } catch (const std::runtime_error& error) { info.not_understood.push_back(error.what()); }
-    staged = paragraphs;
+    staged.clear();
     try {
         size_t cursor = read_u16(bytes, kBookmarkPageField) * kPageSize;
         const size_t limit = read_u16(bytes, 120) * kPageSize;
@@ -560,7 +582,7 @@ void read_anchors(std::string_view bytes, std::vector<ParagraphData>& paragraphs
                 }
             }
             const uint32_t closing = read_u32(bytes, cursor + 4 + count * 4);
-            if (closing != positions.size() - 2 && closing != positions.size() - 1)
+            if (!places.closes(closing))
                 throw std::runtime_error("A bookmark or sequence table has an invalid closing position.");
             cursor += 8 + count * (4 + width);
             return result;
@@ -617,7 +639,7 @@ void read_anchors(std::string_view bytes, std::vector<ParagraphData>& paragraphs
         // The remaining bytes of the last bookmark page are only padding.
         if ((cursor + kPageSize - 1) / kPageSize * kPageSize != limit)
             throw std::runtime_error("The bookmark block occupies an unexpected number of pages.");
-        paragraphs = std::move(staged);
+        accept();
     } catch (const std::runtime_error& error) { info.not_understood.push_back(error.what()); }
 }
 
@@ -723,7 +745,7 @@ void write_anchors(std::string& output, const Document& document, size_t text_le
 // Word ends its last section with a break too, and an empty paragraph after it. Taking that break
 // out of the text lets the user go on typing at the end in the same section. Saving puts it back.
 // Returns the empty paragraph taken out, or nothing when the text doesn't end that way.
-std::optional<ParagraphData> take_closing_break(std::vector<ParagraphData>& paragraphs) {
+std::optional<StoredParagraph> take_closing_break(std::vector<StoredParagraph>& paragraphs) {
     const size_t main_end = end_of_main_text(paragraphs.size(), [&](size_t paragraph) { return holds_note_text(paragraphs[paragraph].anchors); });
     if (main_end < 2) return {};
     const auto& after = paragraphs[main_end - 1];
@@ -731,13 +753,51 @@ std::optional<ParagraphData> take_closing_break(std::vector<ParagraphData>& para
     if (!after.text.empty() || !after.anchors.empty() || last.text.empty() || !is_section_break(last.text.back())) return {};
     for (const auto& anchor : last.anchors)
         if (anchor.offset >= last.text.size()) return {}; // Something marks the place behind the break: keep it.
-    ParagraphData taken = after;
-    last.mark_format = last.char_formats.back(); // Kept as the format of the paragraph's mark, which it was.
-    last.char_formats.pop_back();
+    StoredParagraph taken = after;
+    last.mark_format_id = last.char_format_ids.back(); // Kept as the format of the paragraph's mark, which it was.
+    last.char_format_ids.pop_back();
     last.text.pop_back();
     paragraphs.erase(paragraphs.begin() + static_cast<std::ptrdiff_t>(main_end - 1));
     return taken;
 }
+
+// The different formats of a file, each kept once, and which of them every run has. Runs come in
+// the order of the text, so asking for places in that order finds each run at once.
+class FormatNumbers {
+public:
+    explicit FormatNumbers(const std::vector<Run>& runs) : runs_(runs) {}
+    // The number of the format at a file position no earlier than the one asked for before.
+    uint32_t at(uint32_t file_position) {
+        while (next_ < runs_.size() && runs_[next_].run_end <= file_position) { ++next_; known_ = false; }
+        if (next_ == runs_.size()) return 0; // Past the last run: default formatting.
+        if (!known_) {
+            const auto found = std::find(formats_.begin(), formats_.end(), runs_[next_].format);
+            number_ = static_cast<uint32_t>(found - formats_.begin());
+            if (found == formats_.end()) formats_.push_back(runs_[next_].format);
+            known_ = true;
+        }
+        return number_;
+    }
+    // The numbers of `count` places from file_position on, a whole run at a time.
+    std::vector<uint32_t> stretch(uint32_t file_position, uint32_t count) {
+        const uint32_t end = file_position + count;
+        std::vector<uint32_t> numbers(count, at(file_position));
+        const uint32_t first = file_position;
+        while (next_ < runs_.size() && runs_[next_].run_end < end) {
+            file_position = runs_[next_].run_end;
+            std::fill(numbers.begin() + static_cast<std::ptrdiff_t>(file_position - first), numbers.end(), at(file_position));
+        }
+        return numbers;
+    }
+    std::vector<FormatBytes>& formats() { return formats_; }
+
+private:
+    const std::vector<Run>& runs_;
+    std::vector<FormatBytes> formats_{FormatBytes()}; // Number 0 is the default, as in Document.
+    size_t next_ = 0;
+    uint32_t number_ = 0;
+    bool known_ = false; // Whether number_ belongs to run next_.
+};
 
 // Decode text and attach its character, paragraph and section properties.
 Document read_document_text(std::string_view bytes, uint32_t text_end, const std::vector<Run>& char_runs,
@@ -748,43 +808,48 @@ Document read_document_text(std::string_view bytes, uint32_t text_end, const std
     // Paragraphs end after CR LF or after a page/section break (FF). The
     // last paragraph's mark isn't stored: in Word's own files its run ends at
     // text_end + 1, one past the text.
-    std::vector<ParagraphData> paragraphs;
-    ParagraphData current;
-    // CPs inside CR LF remain invalid; the place after text is valid.
-    std::vector<Position> positions(text_end - kPageSize + 2, {static_cast<size_t>(-1), 0});
-    auto finish_paragraph = [&](uint32_t mark_position, FormatBytes mark_format) {
-        current.para_format = format_at(para_runs, mark_position);
-        current.mark_format = std::move(mark_format);
-        paragraphs.push_back(std::move(current));
-        current = ParagraphData();
-    };
-    for (uint32_t file_position = kPageSize; file_position < text_end; ++file_position) {
-        positions[file_position - kPageSize] = {paragraphs.size(), current.text.size()};
-        unsigned char byte = static_cast<unsigned char>(bytes[file_position]);
-        if (byte == 13 && file_position + 1 < text_end && bytes[file_position + 1] == '\n') {
-            finish_paragraph(file_position + 1, format_at(char_runs, file_position));
-            ++file_position;
-            continue;
+    std::vector<StoredParagraph> paragraphs;
+    std::vector<uint32_t> starts{0}; // Where each paragraph begins, see TextPlaces.
+    FormatNumbers char_numbers(char_runs), para_numbers(para_runs);
+    std::array<char32_t, 256> characters; // Of every byte, in this file's code page.
+    for (size_t byte = 0; byte < characters.size(); ++byte) characters[byte] = decode_byte(static_cast<unsigned char>(byte), info.code_page);
+
+    // A paragraph at a time: a 386 reads a long file several times faster than letter by letter.
+    for (uint32_t first = kPageSize;;) {
+        uint32_t last = first; // Where the paragraph's text ends.
+        const char* const text = bytes.data();
+        while (true) {
+            // Page break and CR are neighbours, 12 and 13: one comparison passes over all other letters.
+            while (last < text_end && static_cast<unsigned char>(text[last] - 12) > 1) ++last;
+            if (last == text_end || text[last] != '\r' || (last + 1 < text_end && text[last + 1] == '\n')) break;
+            ++last; // A CR on its own is a letter like any other.
         }
-        char32_t character = decode_byte(byte, info.code_page);
-        if (byte == kPageBreak) {
+        const bool page_break = last < text_end && bytes[last] == static_cast<char>(kPageBreak);
+        const bool closing_mark = last == text_end; // The last paragraph has no stored mark.
+        if (page_break) ++last; // The break is the last character of its paragraph.
+        StoredParagraph paragraph;
+        paragraph.text.resize(last - first);
+        const char* source = text + first;
+        for (char32_t& character : paragraph.text) character = characters[static_cast<unsigned char>(*source++)];
+        if (last > first) paragraph.char_format_ids = char_numbers.stretch(first, last - first);
+        if (page_break) {
             // It is a section break if a section ends right after it.
-            auto section = std::find_if(sections.begin(), sections.end(), [&](const Section& candidate) {
-                return candidate.section_end == file_position + 1;
-            });
+            const auto section = std::find_if(sections.begin(), sections.end(), [&](const Section& candidate) { return candidate.section_end == last; });
             if (section != sections.end()) {
-                character = kFirstSectionBreak + static_cast<char32_t>(section_formats.size());
+                paragraph.text.back() = kFirstSectionBreak + static_cast<char32_t>(section_formats.size());
                 section_formats.push_back(section->format);
             }
         }
-        current.text.push_back(character);
-        current.char_formats.push_back(format_at(char_runs, file_position));
-        if (byte == kPageBreak) finish_paragraph(file_position, FormatBytes());
+        // The formatting of a paragraph is that of its mark: the LF, the break, or what follows the text.
+        const bool stored_mark = !page_break && !closing_mark;
+        if (stored_mark) paragraph.mark_format_id = char_numbers.at(last);
+        paragraph.para_format_id = para_numbers.at(page_break ? last - 1 : stored_mark ? last + 1 : text_end);
+        paragraphs.push_back(std::move(paragraph));
+        if (closing_mark) break;
+        first = stored_mark ? last + 2 : last;
+        starts.push_back(first - static_cast<uint32_t>(kPageSize));
     }
-    finish_paragraph(text_end, FormatBytes());
-    positions[text_end - kPageSize] = {paragraphs.size() - 1, paragraphs.back().text.size()};
-    positions.back() = positions[text_end - kPageSize];
-    read_anchors(bytes, paragraphs, positions, info);
+    read_anchors(bytes, paragraphs, TextPlaces(paragraphs, starts, text_end - static_cast<uint32_t>(kPageSize)), info);
     // A note's final CR LF closes its last paragraph; it does not start another one.
     bool has_notes = read_u16(bytes, kFootnotePageField) != read_u16(bytes, kBookmarkPageField);
     for (const auto& paragraph : paragraphs)
@@ -793,7 +858,12 @@ Document read_document_text(std::string_view bytes, uint32_t text_end, const std
         paragraphs.back().anchors.empty() && text_end >= kPageSize + 2 && bytes[text_end - 2] == '\r' &&
         bytes[text_end - 1] == '\n') paragraphs.pop_back();
     const auto closing = take_closing_break(paragraphs);
-    Document document(std::move(paragraphs));
+    FormatBytes closing_mark, closing_format;
+    if (closing) {
+        closing_mark = char_numbers.formats()[closing->mark_format_id];
+        closing_format = para_numbers.formats()[closing->para_format_id];
+    }
+    Document document(std::move(paragraphs), std::move(char_numbers.formats()), std::move(para_numbers.formats()));
     document.has_section_table = read_u16(bytes, kSectionTablePageField) != read_u16(bytes, kBufferTablePageField);
     if (!sections.empty() && sections.back().section_end == text_end &&
         (text_end == kPageSize || bytes[text_end - 1] != kPageBreak))
@@ -806,10 +876,10 @@ Document read_document_text(std::string_view bytes, uint32_t text_end, const std
         document.final_section = section_formats.back();
         section_formats.pop_back();
         document.has_final_section = true;
-        document.closing_mark_format = closing->mark_format;
-        document.closing_para_format = closing->para_format;
+        document.closing_mark_format = std::move(closing_mark);
+        document.closing_para_format = std::move(closing_format);
     }
-    document.set_section_formats(std::move(section_formats));
+    if (!section_formats.empty()) document.set_section_formats(std::move(section_formats)); // Goes through all of the text again.
     return document;
 }
 
