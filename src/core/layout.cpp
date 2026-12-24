@@ -162,7 +162,7 @@ unsigned char Layout::fields_in(const Document& doc, size_t paragraph) {
     const auto& text = doc[paragraph];
     for (size_t offset = 0; offset < text.size(); ++offset)
         if (is_shown_field(text[offset]) && is_field(doc.char_format(paragraph, offset)))
-            fields |= text[offset] == 1 ? PageField : text[offset] == kNoteNumber ? NoteField : ClockField;
+            fields |= text[offset] == 1 ? PageField : is_note_number(text[offset]) ? NoteField : ClockField;
     return fields;
 }
 
@@ -190,7 +190,7 @@ void Layout::number_notes(const Document& doc) {
         size_t seen = 0; // How far section breaks have been looked for.
         for (const size_t offset : references) {
             for (; seen < offset; ++seen) if (is_section_break(text[seen])) number = 0;
-            const bool automatic = offset < text.size() && text[offset] == kNoteNumber;
+            const bool automatic = offset < text.size() && is_note_number(text[offset]);
             numbers.push_back(automatic ? static_cast<uint16_t>(++number) : uint16_t(0));
             highest_note_ = std::max(highest_note_, number);
             ++marks.count;
@@ -206,7 +206,7 @@ size_t Layout::note_number(const Document& doc, Position position) const {
     const auto& text = doc[position.paragraph];
     for (size_t offset = 0; offset < position.offset; ++offset) {
         if (is_section_break(text[offset])) number = 1;
-        else if (text[offset] == kNoteNumber && is_field(doc.char_format(position.paragraph, offset))) ++number;
+        else if (is_note_number(text[offset]) && is_field(doc.char_format(position.paragraph, offset))) ++number;
     }
     return number;
 }
@@ -523,7 +523,7 @@ void Layout::append_paragraph_body(const Document& doc, size_t paragraph_index, 
     bool wide = false;
     for (size_t offset = 0; !ordinary && offset < stored.size(); ++offset)
         if (stored[offset] == U'\t' || (is_shown_field(stored[offset]) && is_field(doc.char_format(paragraph_index, offset)) &&
-            (stored[offset] != kNoteNumber || note_number(doc, {paragraph_index, offset}) > 9))) wide = true;
+            (!is_note_number(stored[offset]) || note_number(doc, {paragraph_index, offset}) > 9))) wide = true;
     if (wide) paragraph_lines = expanded_lines(doc, paragraph_index, properties, left, right, first_left);
     if (picture)
         paragraph_lines = picture_lines(doc, paragraph_index, *picture, left, right);

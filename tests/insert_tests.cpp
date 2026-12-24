@@ -115,9 +115,65 @@ void check_notes(const Document& document, size_t count) {
             if (anchor.kind == Anchor::NoteText) { ++texts; in_notes = true; require(anchor.offset == 0, "a note begins its paragraph"); }
             if (anchor.kind != Anchor::NoteReference) continue;
             ++numbers;
-            require(!in_notes && document[paragraph].at(anchor.offset) == kNoteNumber, "note numbers stand in the text");
+            require(!in_notes && is_note_number(document[paragraph].at(anchor.offset)), "note numbers stand in the text");
         }
     require(numbers == count && texts == count, "each number has one note");
+}
+
+// Annotations share the footnotes' numbers and carry their writer's mark.
+void annotations() {
+    Editor editor;
+    editor.type(U"alpha beta gamma");
+    editor.place_cursor({0, 5});
+    editor.insert_note();
+    editor.type(U"foot");
+    editor.other_end_of_note();
+    editor.place_cursor({0, 11});
+    editor.insert_annotation(U"LC", false, false);
+    require(editor.in_annotation() && editor.document()[2] == U"\x04LC ", "the note repeats the mark");
+    require(character_value(editor.current_format(), CharacterField::Baseline) == 0, "the remark is not raised");
+    editor.type(U"why?");
+    check_notes(editor.document(), 2);
+    require(editor.document()[0] == U"alpha\x05 beta\x04LC gamma", "the mark follows the number");
+    require(editor.layout().note_number(editor.document(), {0, 11}) == 2, "both kinds are counted together");
+    for (const size_t offset : {11u, 12u, 13u})
+        require(character_value(editor.document().char_format(0, offset), CharacterField::Baseline) > 0, "number and mark are raised");
+
+    // Leaving goes behind the mark, and text typed there is ordinary.
+    require(editor.other_end_of_note() && editor.cursor() == Position{0, 14}, "leaving returns behind the mark");
+    require(!editor.in_annotation() && character_value(editor.current_format(), CharacterField::Baseline) == 0, "text goes on unraised");
+    for (const size_t offset : {11u, 12u, 14u}) {
+        editor.place_cursor({0, offset});
+        require(editor.other_end_of_note() && editor.cursor() == Position{2, 4}, "number and mark lead to the remark");
+    }
+    const auto reopened = saved_and_reopened(editor.document());
+    check_notes(reopened, 2);
+    require(reopened[0] == editor.document()[0] && reopened[2] == editor.document()[2], "Word files keep annotations");
+
+    // One Undo takes the annotation away, and Redo brings it back.
+    Editor fresh;
+    fresh.type(U"one");
+    fresh.insert_annotation(U"", true, true);
+    const std::u32string words = fresh.document()[1];
+    require(words.size() > 16 && words[1] == U' ' && words.back() == U' ' && words.find(U"/20") != words.npos && words.find(U':') != words.npos, "date and time are written out");
+    fresh.undo();
+    require(fresh.document().size() == 1 && fresh.document()[0] == U"one", "Undo takes the annotation away");
+    fresh.redo();
+    check_notes(fresh.document(), 1);
+    require(fresh.document()[1] == words, "Redo brings the same words back");
+    // Not inside another note, and not with a mark that Word's box could not show.
+    fresh.place_cursor({1, 2});
+    fresh.insert_annotation(U"X", false, false);
+    check_notes(fresh.document(), 1);
+    bool refused = false;
+    try { Editor().insert_annotation(std::u32string(21, U'x'), false, false); } catch (const std::invalid_argument&) { refused = true; }
+    require(refused, "a mark that is too long is refused");
+    // A mark of the longest size still counts as one.
+    Editor longest;
+    longest.type(U"a");
+    longest.insert_annotation(std::u32string(20, U'x'), false, false);
+    require(longest.other_end_of_note() && longest.cursor() == Position{0, 22} &&
+            character_value(longest.current_format(), CharacterField::Baseline) == 0, "the longest mark is passed over");
 }
 
 void footnotes() {
@@ -554,7 +610,7 @@ void page_numbers() {
 
 int main() {
     try {
-        sections(); numbering_goes_on(); columns_and_pages(); footnotes(); note_numbers(); inserted_files(); pasted_sections(); bookmarks(); pictures(); page_numbers(); random_breaks();
+        sections(); numbering_goes_on(); columns_and_pages(); footnotes(); annotations(); note_numbers(); inserted_files(); pasted_sections(); bookmarks(); pictures(); page_numbers(); random_breaks();
         std::cout << "Insert menu passed, " << checks << " checks\n";
         return 0;
     } catch (const std::exception& error) { std::cerr << "Insert menu: " << error.what() << "\n"; return 1; }

@@ -147,14 +147,57 @@ Position Editor::note_place(Anchor::Kind kind, size_t number) const {
     return document_.end();
 }
 
-void Editor::insert_note() {
+void Editor::insert_note() { insert_numbered_note(kNoteNumber, U"", U" "); }
+
+void Editor::insert_annotation(std::u32string_view mark, bool with_date, bool with_time) {
+    if (mark.size() > kLongestAnnotationMark) throw std::invalid_argument("The mark is too long.");
+    const auto now = std::time(nullptr);
+    const std::tm clock = *std::localtime(&now);
+    // Word 5.5 writes the same, but shows the year 2026 as 126.
+    std::string stamp;
+    if (with_date) stamp = std::to_string(clock.tm_mon + 1) + "/" + std::to_string(clock.tm_mday) + "/" + std::to_string(clock.tm_year + 1900);
+    if (with_time) {
+        const int hour = clock.tm_hour % 12 ? clock.tm_hour % 12 : 12;
+        stamp += (with_date ? ", " : "") + std::to_string(hour) + (clock.tm_min < 10 ? ":0" : ":") +
+                 std::to_string(clock.tm_min) + (clock.tm_hour < 12 ? " AM" : " PM");
+    }
+    if (!stamp.empty()) stamp = (mark.empty() ? " " : ", ") + stamp;
+    insert_numbered_note(kAnnotationNumber, mark, from_utf8(stamp + " "));
+}
+
+size_t Editor::behind_mark(size_t paragraph, size_t number_offset) const {
+    const auto& text = document_[paragraph];
+    size_t end = number_offset + 1;
+    if (number_offset >= text.size() || text[number_offset] != kAnnotationNumber) return end;
+    // Word gives number and mark one named style, "annotation reference"; we raise them both.
+    constexpr int word_style = 0x35;
+    const auto belongs = [&](size_t offset) {
+        const auto& format = document_.char_format(paragraph, offset);
+        return format_byte(format, 0) == word_style || character_value(format, CharacterField::Baseline) > 0;
+    };
+    while (end < text.size() && end <= number_offset + kLongestAnnotationMark && !is_note_number(text[end]) && belongs(end)) ++end;
+    return end;
+}
+
+bool Editor::in_annotation() const {
+    if (!in_note()) return false;
+    // A note can have several paragraphs; its number begins the first.
+    for (size_t paragraph = cursor_.paragraph;; --paragraph) {
+        for (const auto& anchor : document_.anchors(paragraph))
+            if (anchor.kind == Anchor::NoteText)
+                return anchor.offset < document_[paragraph].size() && document_[paragraph][anchor.offset] == kAnnotationNumber;
+        if (!paragraph) return false;
+    }
+}
+
+void Editor::insert_numbered_note(char32_t number_character, std::u32string_view mark, std::u32string_view opening) {
     // A selection stays: the number belongs behind the words it explains.
     const Position place = selection() ? selection()->second : cursor_;
     if (in_note(place.paragraph)) return;
     break_group();
     cursor_ = place;
     selection_start_.reset();
-    change("footnote", [&] {
+    change(number_character == kNoteNumber ? "footnote" : "annotation", [&] {
         const FormatBytes around = without_field_mark(current_format());
         const FormatBytes number_format = with_field_mark(character_change(around, CharacterField::Baseline, 6));
         const size_t number = notes_before(cursor_);
@@ -162,7 +205,9 @@ void Editor::insert_note() {
         const Position new_note = note_place(Anchor::NoteText, number);
 
         const Position reference = cursor_;
-        document_.insert_formatted(reference, std::u32string(1, kNoteNumber), number_format);
+        const FormatBytes mark_format = without_field_mark(number_format);
+        if (!mark.empty()) document_.insert_formatted(reference, std::u32string(mark), mark_format);
+        document_.insert_formatted(reference, std::u32string(1, number_character), number_format);
         auto body = document_.paragraph_data(reference.paragraph);
         Anchor anchor;
         anchor.kind = Anchor::NoteReference;
@@ -175,8 +220,11 @@ void Editor::insert_note() {
         for (const auto field : {CharacterField::Font, CharacterField::Size})
             plain = character_change(plain, field, character_value(around, field));
         ParagraphData note;
-        note.text = {kNoteNumber, U' '};
-        note.char_formats = {with_field_mark(character_change(plain, CharacterField::Baseline, 6)), plain};
+        const FormatBytes raised = character_change(plain, CharacterField::Baseline, 6);
+        note.text = number_character + std::u32string(mark) + std::u32string(opening);
+        note.char_formats.assign(note.text.size(), plain);
+        std::fill_n(note.char_formats.begin(), mark.size() + 1, raised);
+        note.char_formats.front() = with_field_mark(raised);
         note.mark_format = plain;
         anchor.kind = Anchor::NoteText;
         anchor.offset = 0;
@@ -198,17 +246,19 @@ bool Editor::other_end_of_note() {
         for (size_t paragraph = 0; paragraph <= cursor_.paragraph; ++paragraph)
             for (const auto& anchor : document_.anchors(paragraph)) number += anchor.kind == Anchor::NoteText;
         Position reference = note_place(Anchor::NoteReference, number - 1);
-        ++reference.offset;
+        reference.offset = behind_mark(reference.paragraph, reference.offset);
         place_cursor(reference);
         return true;
     }
     for (const auto& anchor : document_.anchors(cursor_.paragraph)) {
         if (anchor.kind != Anchor::NoteReference) continue;
         // The number counts as reached from both of its sides.
-        if (cursor_.offset != anchor.offset && cursor_.offset != anchor.offset + 1) continue;
+        if (cursor_.offset != anchor.offset && cursor_.offset != anchor.offset + 1 &&
+            cursor_.offset != behind_mark(cursor_.paragraph, anchor.offset)) continue;
         Position text = note_place(Anchor::NoteText, notes_before({cursor_.paragraph, anchor.offset}));
         const auto& note = document_[text.paragraph];
-        text.offset = std::min<size_t>(note.size(), note.size() > 1 && note[0] == kNoteNumber && note[1] == U' ' ? 2 : 1);
+        text.offset = std::min(note.size(), behind_mark(text.paragraph, text.offset));
+        if (text.offset < note.size() && note[text.offset] == U' ') ++text.offset;
         place_cursor(text);
         return true;
     }

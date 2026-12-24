@@ -78,6 +78,7 @@ add_library(ep_ui STATIC
   src/ui/bookmark_dialog.cpp
   src/ui/picture_dialog.cpp
   src/ui/page_numbers_dialog.cpp
+  src/ui/annotation_dialog.cpp
   src/ui/break_dialog.cpp
   src/ui/color_dialog.cpp
   src/ui/file_dialog.cpp

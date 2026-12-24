@@ -82,7 +82,7 @@ void Screen::handle_mouse(const ui::MouseEvent& event) {
             const auto& text = editor_.document()[place.paragraph];
             editor_.place_cursor(place);
             // A footnote's number leads to its text, and the number there leads back.
-            const bool number = place.offset < text.size() && text[place.offset] == kNoteNumber;
+            const bool number = place.offset < text.size() && is_note_number(text[place.offset]);
             if (!number || !editor_.other_end_of_note()) editor_.select_word(place);
             mouse_selecting_ = false;
         }

@@ -51,7 +51,7 @@ printer files (3) and autosaved documents (byte 0x75 bit 1).
 
 - CLAUDE.DOC has a bookmark whose end lies before its start. Unexplained; the
   three in BOOK.DOC are normal.
-- Annotations and sequences: described in MS 1989, no sample.
+- Sequences: described in MS 1989, no sample.
 - Byte 0x75 bit 0 is set in all files but CHARTEST. MS 1989: "was this a
   formatted file before autosave?"
 - Style sheets are described only by their look: 32-byte text records (style
@@ -192,6 +192,15 @@ number 720 from the top and 10440 from the left, line numbers 576 from the text,
 We used to read them as zero. We write 30 bytes, as Word mostly does, or 34 when the last four differ.
 Not known: which number Word prints when a section that restarts begins in the middle of a page.
 We go on counting there. After z we write aa, bb; Word was not asked.
+
+### Annotations
+
+Made in Word 5.5 on 2026-12-24. An annotation is a footnote whose number is special character 4
+instead of 5, in the text and at the start of the note. Word counts both kinds together: footnote,
+annotation, footnote show 1, 2, 3. The mark follows the number in both places as ordinary letters,
+at most 20. Date and time are plain text in the note, after a comma. Word shows the year 2026 as
+126; we write 2026. Word gives number and mark the style byte 0x35; we raise them instead.
+Deleting the number deletes the note but leaves the mark in the text, in Word and here.
 
 ### The last section
 

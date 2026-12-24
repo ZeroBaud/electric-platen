@@ -296,7 +296,7 @@ void Screen::draw_text_line(int screen_row, const Line& line, const RowPicture& 
             for (size_t cell = std::max(column, first_column_); cell < std::min(next_column, right_edge); ++cell)
                 add_cell(cell, cell - column < shown.size() ? shown[cell - column] : U' ', attributes);
             flush();
-            if (character == kNoteNumber) continue; // Its raised look already sets it apart.
+            if (is_note_number(character)) continue; // Its raised look already sets it apart.
             const size_t first = std::max(column, first_column_), last = std::min(next_column, right_edge);
             ui::paragraph_shade(screen_row, view.text_left + static_cast<int>(first - first_column_), static_cast<int>(last - first), 10);
             continue;

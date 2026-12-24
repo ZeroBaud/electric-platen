@@ -162,6 +162,9 @@ private:
     void do_insert_file();
     void picture_dialog();
     void page_numbers_dialog();
+    void annotation_dialog();
+    struct AnnotationChoices { std::string mark; bool date = false, time = false; };
+    AnnotationChoices annotation_; // As last used, until the program closes.
     bool do_save(bool ask_name); // true if saved
     void about();
     void character_dialog();     // Format > Character

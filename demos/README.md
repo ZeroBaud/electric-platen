@@ -10,7 +10,7 @@ for this project. The names are short so they work on MS-DOS too.
 | `PARAGRAF.DOC` | Alignment, indents, spacing, borders, shading and a page number |
 | `INVOICE.DOC` | Left, center, right and decimal tab stops, and dot leaders |
 | `NEWSLET.DOC` | Sections, three columns and a linked picture; press Ctrl+L for Layout |
-| `REPORT.DOC` | Footnotes, a bookmark, page breaks, a header and a footer |
+| `REPORT.DOC` | Footnotes, an annotation, a bookmark, page breaks, a header and a footer |
 
 `TYPEWRTR.SCR` is the newsletter's picture. For now a box marks its place.
 

@@ -119,7 +119,7 @@ void features() {
     require(pictures == 1 && sections == 2, "NEWSLET has a picture and three sections");
 
     const auto report = open("REPORT").document;
-    require(anchors_of(report, Anchor::NoteReference) == 3 && anchors_of(report, Anchor::NoteText) == 3, "REPORT has three footnotes");
+    require(anchors_of(report, Anchor::NoteReference) == 4 && anchors_of(report, Anchor::NoteText) == 4 && count_of(report, kAnnotationNumber) == 2, "REPORT has three footnotes and an annotation");
     require(anchors_of(report, Anchor::BookmarkStart) == 1 && anchors_of(report, Anchor::BookmarkEnd) == 1, "REPORT has a bookmark");
     require(count_of(report, kPageBreak) == 2, "REPORT has page breaks");
 }

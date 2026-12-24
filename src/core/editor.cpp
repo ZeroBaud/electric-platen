@@ -55,9 +55,16 @@ FormatBytes Editor::current_format() const {
     if (has_selection()) source = std::min(*selection_start_, cursor_);
     else if (source.offset > 0) --source.offset;
     // Text typed behind a footnote number continues the words before it, not the raised number.
-    while (!has_selection() && source.offset > 0 && source.offset < document_[source.paragraph].size() &&
-           document_[source.paragraph][source.offset] == kNoteNumber && is_field(document_.char_format(source.paragraph, source.offset)))
-        --source.offset;
+    // The same goes for an annotation's mark, which stands between its number and the cursor.
+    while (!has_selection() && source.offset > 0 && source.offset < document_[source.paragraph].size()) {
+        const auto& text = document_[source.paragraph];
+        size_t number = source.offset;
+        while (number > 0 && source.offset - number < kLongestAnnotationMark && !is_note_number(text[number])) --number;
+        if (!is_note_number(text[number]) || !is_field(document_.char_format(source.paragraph, number)) ||
+            behind_mark(source.paragraph, number) <= source.offset) break;
+        if (!number) { source.offset = 0; break; }
+        source.offset = number - 1;
+    }
     // A field's appearance can be copied, but new text must stay ordinary text.
     const FormatBytes& format = source.offset < document_[source.paragraph].size()
                                     ? document_.char_format(source.paragraph, source.offset)

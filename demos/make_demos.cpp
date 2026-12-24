@@ -96,6 +96,8 @@ public:
     }
     // A footnote's number in the text. Its words follow at the end of the document.
     Paragraph& note() { anchor(Anchor::NoteReference); return field(kNoteNumber, {kRaised}); }
+    // An annotation's number and its writer's mark.
+    Paragraph& annotation(const std::u32string& mark) { anchor(Anchor::NoteReference); return field(kAnnotationNumber, {kRaised}).add(mark, {kRaised}); }
     // The end of a section, and what to do next is up to that section's properties.
     Paragraph& end_section(size_t section) { data_.text += kFirstSectionBreak + static_cast<char32_t>(section); data_.char_formats.emplace_back(); return *this; }
     Paragraph& end_page() { return add(std::u32string(1, kPageBreak)); }
@@ -297,10 +299,12 @@ void report(const std::string& folder) {
         body(U"Printers kept the platen long after typewriters lost it. A dot matrix printer still pulls its paper around one.").note()
             .add(U"").end_page(),
         heading(U"3. Where It Is Now"),
-        body(U"This program is named after it. The words go on a screen first, but they are meant for paper in the end."),
+        body(U"This program is named after it. The words go on a screen first, but they are meant for paper in the end.").annotation(U"EP"),
         note(U"This is why typing with no paper in the machine is bad for it."),
         note(U"Fine sandpaper helps for a while. So does a new platen."),
         note(U"With tractor feed, the pins do the pulling and the platen only supports the paper."),
+        Paragraph().anchor(Anchor::NoteText).field(kAnnotationNumber, {kRaised}).add(U"EP", {kRaised})
+            .add(U", 12/24/2026 This is an annotation: a remark that shows who made it."),
     });
 }
 

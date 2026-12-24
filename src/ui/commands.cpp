@@ -109,13 +109,16 @@ std::vector<ui::Menu> menus(const ViewSettings& settings, const Editor& editor) 
         }},
         {"&Insert", {
             {"&Break...", PAGE_BREAK, "Ends a page, column or section at the cursor"},
-            editor.in_note() ? MenuItem{"Leave Foot&note", FOOTNOTE, "Goes back to the footnote's number in the text"}
-                             : MenuItem{"Foot&note", FOOTNOTE, "Adds a number here and lets you write the note"},
+            editor.in_note() && !editor.in_annotation()
+                ? MenuItem{"Leave Foot&note", FOOTNOTE, "Goes back to the footnote's number in the text"}
+                : MenuItem{"Foot&note", FOOTNOTE, "Adds a number here and lets you write the note", !editor.in_note()},
             {"&File...", INSERT_FILE, "Puts everything in another file here"},
             {"Book&mark...", BOOKMARK, "Names a place in the text, to go back to it"},
             {"Page N&umbers...", PAGE_NUMBERS, "Prints a number on every page"},
             {"", 0, ""},
-            {"&Annotation", ANNOTATION, "Adds a remark for others to read", false},
+            editor.in_annotation()
+                ? MenuItem{"Leave &Annotation", ANNOTATION, "Goes back to the annotation's number in the text"}
+                : MenuItem{"&Annotation...", ANNOTATION, "Adds a remark with your mark on it", !editor.in_note()},
             {"&Picture...", PICTURE, "Puts a link to a picture here"},
             {"&Index...", INDEX, "Collects marked words with their pages", false},
             {"Table of &Contents...", CONTENTS, "Collects the headings with their pages", false},
@@ -245,6 +248,10 @@ void Screen::command(int id) {
         case FOOTNOTE:
             if (editor_.in_note()) editor_.other_end_of_note();
             else editor_.insert_note();
+            break;
+        case ANNOTATION:
+            if (editor_.in_note()) editor_.other_end_of_note();
+            else annotation_dialog();
             break;
         case PAGE_BREAK:
             if (editor_.in_note()) {

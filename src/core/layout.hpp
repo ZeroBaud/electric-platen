@@ -150,7 +150,7 @@ public:
     // `value` is the page, or for a footnote number that number; field_value() finds the right one.
     std::u32string field_text(char32_t character, size_t value) const;
     size_t field_value(const Document& document, Position position, size_t page) const {
-        return document[position.paragraph][position.offset] == kNoteNumber ? note_number(document, position) : page;
+        return is_note_number(document[position.paragraph][position.offset]) ? note_number(document, position) : page;
     }
     // The number a footnote's special character stands for.
     size_t note_number(const Document& document, Position position) const;

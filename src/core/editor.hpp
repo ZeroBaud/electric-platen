@@ -96,10 +96,15 @@ public:
     // Insert a footnote number after the cursor or selection, and go to the note's own text,
     // which is kept at the end of the document. Notes are numbered in the order of the text.
     void insert_note();
+    // Insert an annotation: a numbered note that also shows its writer's mark, such as initials,
+    // behind the number. The note can begin with today's date and the time, as plain text.
+    void insert_annotation(std::u32string_view mark, bool with_date, bool with_time);
     // Go between a footnote's text and its number. False if the cursor is at neither.
     bool other_end_of_note();
     // Whether the cursor is in the text of a footnote, where breaks and other notes can't go.
     bool in_note() const { return in_note(cursor_.paragraph); }
+    // Whether that note is an annotation rather than a footnote.
+    bool in_annotation() const;
     void backspace();
     void delete_char();            // the Delete key: the character at the cursor
 
@@ -267,6 +272,10 @@ private:
     // Footnotes belong together by order: the third number in the text has the third note.
     size_t notes_before(Position position) const;
     bool in_note(size_t paragraph) const;
+    // Footnotes and annotations differ only in their number's character and what follows it.
+    void insert_numbered_note(char32_t number_character, std::u32string_view mark, std::u32string_view opening);
+    // The place behind an annotation's number and the mark that belongs to it.
+    size_t behind_mark(size_t paragraph, size_t number_offset) const;
     Position note_place(Anchor::Kind kind, size_t number) const;
     // One entry point records every document mutation, including compound edits.
     // `others` are changed paragraphs away from the cursor, first and last.
