@@ -212,8 +212,11 @@ public:
     // Give the section that ends at this break other properties.
     void replace_section_break(Position position, const SectionProperties& properties);
     bool has_section_table = false; // Whether SETB existed, even without explicit breaks.
-    bool has_final_section = false; // An imported last section had its own properties.
+    // The last section has no break here: its properties are kept beside the text. A Word file
+    // does end it with a break, followed by an empty paragraph whose formats are kept too.
+    bool has_final_section = false; // The last section has its own properties.
     SectionProperties final_section; // SEP for text after the last explicit section break.
+    FormatBytes closing_mark_format, closing_para_format; // Of the paragraph behind the closing break.
     // What starts after the section break at `position`.
     SectionStart section_after(Position position) const;
 

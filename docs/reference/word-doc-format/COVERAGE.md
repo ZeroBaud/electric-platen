@@ -167,9 +167,16 @@ placement are documented rather than individually sample-proven. No separator
 line field is documented in the permitted sources; no such bit is invented.
 Unrelated section values, PAP/CHP bytes and anchors are retained. Numbering and
 note placement are saved but not shown. A terminal form feed's implicit empty
-paragraph is not an additional imported section; the settings of a newly inserted
-empty trailing section are not saved, and saving says so. No unproven
+paragraph is not an additional imported section; see "The last section" below. No unproven
 SETB encoding for equal endpoints is written. Word reopening is untested.
+
+### The last section
+
+Word 5.5 forgets the properties of a last section that has no form feed at its end, although
+the section table lists them. Seen on 2026-12-24 by opening and saving our own file in Word:
+with the closing form feed, and an empty paragraph between it and the notes, everything came
+back equal. All 13 samples with sections have that form feed. Our reader keeps it, its formats
+and those of the empty paragraph beside the text; the writer always puts it back.
 
 ### Remaining implementation
 

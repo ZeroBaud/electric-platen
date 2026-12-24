@@ -154,8 +154,6 @@ public:
 
     // Common section settings, with differing values left empty for the dialog.
     SectionPatch section_values() const;
-    // Whether the document ends with a section that has no text, whose settings a Word file loses.
-    bool loses_empty_section() const;
     // Apply the complete Section form atomically as one history step.
     void format_section(const SectionPatch& patch);
 

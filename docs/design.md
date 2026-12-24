@@ -226,9 +226,8 @@ new-column starts use its next page; same-page and odd/even starts use cached po
 The policy is measured with widths, without a new document scan during typing or
 scrolling. Layout retains the reviewed window scaling and its column/start placement.
 An imported terminal section's implicit empty mark is not an extra section target.
-An empty last section can be formatted before anything is typed in it, but a Word file
-can't hold two sections that end at the same place, so saving then tells that its settings
-are not in the file.
+In a Word file the last section ends with a break too. Opening takes that break out of the
+text, so typing at the end stays in the same section, and saving always writes it.
 NEWSLET suits a column/start demo; REPORT suits numbering. Demos were not changed.
 
 **Word for DOS (`.DOC`).** Word 1.0 to 5.5 share one layout with Microsoft

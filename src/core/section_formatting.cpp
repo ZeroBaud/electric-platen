@@ -208,13 +208,6 @@ std::optional<int> section_number(std::string_view text, int maximum) {
     return value;
 }
 
-// A Word file can't hold two sections that end at the same place, so an empty last one is not saved.
-bool Editor::loses_empty_section() const {
-    if (!document_.has_final_section || document_.size() < 2 || !document_[document_.size() - 1].empty()) return false;
-    const auto& previous = document_[document_.size() - 2];
-    return !previous.empty() && is_section_break(previous.back());
-}
-
 // Repartition the existing text area; leftover twips become part of the right margin.
 SectionProperties section_change(const SectionProperties& properties, const SectionPatch& patch) {
     if (std::none_of(patch.begin(), patch.end(), [](const auto& value) { return value.has_value(); })) return properties;

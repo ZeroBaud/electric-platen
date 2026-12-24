@@ -71,7 +71,7 @@ void every_field() {
         require(!editor.document().has_final_section, "section no-op history");
     }
 }
-// A section made just now can be formatted at once; a file can't hold it while it is empty.
+// A section made just now can be formatted and saved at once, even while it is empty.
 void empty_last_section() {
     Editor editor;
     editor.type(U"text");
@@ -79,7 +79,10 @@ void empty_last_section() {
     editor.format_section(patch(SectionField::Columns, 2));
     require(editor.document().final_section.columns == 2 && editor.section_values()[1] == 2, "an empty section takes columns");
     const std::string path = "format-section-empty.doc";
-    require(!editor.save(path, Editor::FileFormat::Word).empty(), "saving tells that the empty section is lost");
+    editor.save(path, Editor::FileFormat::Word);
+    Editor empty;
+    empty.load(path);
+    require(sections(empty.document()) == sections(editor.document()), "an empty last section is saved");
     editor.type(U"more");
     require(editor.save(path, Editor::FileFormat::Word).empty(), "with text nothing is lost");
     Editor loaded;
