@@ -91,6 +91,14 @@ bool Editor::erase_selection() {
     return true;
 }
 
+std::string Editor::style_notice() const {
+    if (word_info_.style_sheet_name.empty()) return {};
+    for (size_t paragraph = 0; paragraph < document_.size(); ++paragraph)
+        if (paragraph_layout(document_.para_format(paragraph)).styled)
+            return "Styles from " + word_info_.style_sheet_name + " are not shown yet.";
+    return {};
+}
+
 void Editor::relayout() {
     layout_.build(document_, page_);
     cursor_ = document_.clamp(cursor_);
@@ -199,8 +207,11 @@ void Editor::vertical(long delta) {
     long target_line = static_cast<long>(line()) + delta;
     long last_line = static_cast<long>(layout_.lines().size()) - 1;
     target_line = std::clamp(target_line, 0L, last_line);
-    if (layout_.lines()[static_cast<size_t>(target_line)].footnotes)
+    while (target_line >= 0 && target_line <= last_line &&
+           (layout_.lines()[static_cast<size_t>(target_line)].footnotes ||
+            layout_.lines()[static_cast<size_t>(target_line)].blank))
         target_line += delta < 0 ? -1 : 1;
+    if (target_line < 0 || target_line > last_line) return;
     cursor_ = layout_.position_at(static_cast<size_t>(target_line), goal_column_);
 }
 
@@ -228,7 +239,7 @@ void Editor::line_end() {
     if (text_end < paragraph.size() && is_break(paragraph[text_end]))
         cursor_ = {current_line.paragraph, text_end};
     else
-        cursor_ = layout_.position_at(line(), current_line.length);
+        cursor_ = layout_.position_at(line(), layout_.screen_column(line(), text_end));
     moved();
 }
 

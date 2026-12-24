@@ -2993,3 +2993,120 @@ TEST(word_damaged_tables_keep_text) {
         CHECK(!info.not_understood.empty());
     }
 }
+
+// Build invented PAP prefixes with explicit geometry, independently of the decoder.
+static ParagraphData screen_paragraph(std::u32string text, unsigned alignment = 0,
+                                      int left = 0, int right = 0, int first = 0,
+                                      int spacing = 240, int before = 0, int after = 0) {
+    ParagraphData paragraph;
+    paragraph.text = std::move(text);
+    paragraph.para_format.assign(16, '\0');
+    paragraph.para_format[1] = static_cast<char>(alignment);
+    // PAP words from the 1989 Appendix: right/left/first/line/before/after.
+    const std::vector<int> words{right, left, first, spacing, before, after};
+    for (size_t word = 0; word < words.size(); ++word) {
+        paragraph.para_format[4 + word * 2] = static_cast<char>(words[word] & 255);
+        paragraph.para_format[5 + word * 2] = static_cast<char>((static_cast<unsigned>(words[word]) >> 8) & 255);
+    }
+    return paragraph;
+}
+
+TEST(paragraph_screen_alignment_and_prefix) {
+    PageSetup page;
+    page.columns = 12;
+    Layout layout;
+    for (unsigned alignment = 0; alignment < 4; ++alignment) {
+        Document document({screen_paragraph(U"cat dog  ", alignment, 144, 144)});
+        layout.build(document, page);
+        const size_t expected = alignment == 1 ? 2 : alignment == 2 ? 4 : 1;
+        CHECK(layout.column_of({0, 0}) == expected);
+        CHECK(layout.column_of({0, 7}) == expected + 7);
+        CHECK(layout.position_at(0, expected) == Position(0, 0));
+    }
+    auto paragraph = screen_paragraph(U"abc", 2, 288, 144, -144, -80, 240, 480);
+    auto decoded = paragraph_layout(paragraph.para_format);
+    CHECK(decoded.left == 288 && decoded.right == 144 && decoded.first == -144);
+    CHECK(decoded.spacing == -80 && decoded.before == 240 && decoded.after == 480);
+    CHECK(!paragraph_layout({}).styled);
+    CHECK(paragraph_layout({}).alignment == ParagraphLayout::Left);
+    CHECK(paragraph_layout(FormatBytes(7, '\0')).left == 0);
+    paragraph.para_format[0] = 63; // fStyled plus paragraph-standard style 31.
+    decoded = paragraph_layout(paragraph.para_format);
+    CHECK(decoded.styled && decoded.style == 31);
+    layout.build(Document({paragraph}), page);
+    CHECK(layout.column_of({0, 0}) == 0);
+    CHECK(layout.lines().size() == 1);
+}
+
+TEST(paragraph_screen_indent_and_justified_mapping) {
+    PageSetup page;
+    page.columns = 12;
+    Layout layout;
+    layout.build(Document({screen_paragraph(U"one two three four five", 0, 288, 144, -144)}), page);
+    CHECK(layout.lines()[0].origin == 1);
+    CHECK(layout.lines()[1].origin == 2);
+    layout.build(Document({screen_paragraph(U"one two three four five", 0, 144, 0, 288)}), page);
+    CHECK(layout.lines()[0].origin == 3);
+    CHECK(layout.lines()[1].origin == 1);
+    page.columns = 10;
+    Document justified({screen_paragraph(U"cat dog bird fox", 3)});
+    layout.build(justified, page);
+    CHECK(!layout.lines()[0].columns.empty());
+    CHECK(layout.column_of({0, 4}) == 7);
+    for (size_t offset = 0; offset < layout.lines()[0].length; ++offset)
+        CHECK(layout.position_at(0, layout.column_of({0, offset})) == Position(0, offset));
+    CHECK(layout.lines().back().columns.empty());
+    layout.build(Document({screen_paragraph(U"cat dog\vbird fox", 3)}), page);
+    CHECK(layout.lines()[0].columns.empty());
+    for (int indent : {-32768, 32767, 65535}) {
+        layout.build(Document({screen_paragraph(U"abc def", 3, indent, indent, indent)}), page);
+        CHECK(!layout.lines().empty());
+        CHECK(layout.lines()[0].length >= 1);
+        CHECK(layout.lines()[0].origin < 12);
+    }
+}
+
+TEST(paragraph_screen_spacing_pages_and_movement) {
+    PageSetup page;
+    page.form_lines = 3; page.top_margin = page.bottom_margin = 0;
+    page.columns = 8;
+    Document document({screen_paragraph(U"abcd efgh ijkl", 1, 0, 0, 0, 480, 240, 240),
+                       screen_paragraph(U"end", 2)});
+    Layout layout;
+    layout.build(document, page);
+    CHECK(layout.lines()[0].blank);
+    CHECK(layout.lines()[2].blank);
+    CHECK(layout.lines()[3].automatic_page);
+    CHECK(layout.page_of(3) == 2 && layout.line_on_page(3) == 1);
+    CHECK(!layout.lines()[layout.line_of({0, document[0].size()})].blank);
+    Editor editor;
+    load_editor_document(editor, {screen_paragraph(U"abcd efgh ijkl", 1, 0, 57 * 144, 0, 480, 240, 240),
+                                  screen_paragraph(U"end", 2)});
+    CHECK(editor.line() == 1);
+    editor.down(); CHECK(editor.line() == 3);
+    editor.up(); CHECK(editor.line() == 1);
+    editor.line_end(); CHECK(editor.cursor().offset == 4);
+    editor.line_start(); CHECK(editor.cursor().offset == 0);
+    editor.page_down(2); CHECK(!editor.layout().lines()[editor.line()].blank);
+    editor.doc_end(); editor.up(); CHECK(!editor.layout().lines()[editor.line()].blank);
+    editor.select_all();
+    CHECK(editor.selected({0, 0}));
+    CHECK(editor.selected({1, 1}));
+}
+
+// A style warning belongs to presentation, never to the save-blocking limitations.
+TEST(paragraph_external_style_notice) {
+    const auto path = std::filesystem::temp_directory_path() / "ep-paragraph-styles.doc";
+    auto paragraph = screen_paragraph(U"Invented styled text", 2, 1440);
+    paragraph.para_format[0] = 61; // Low fStyled bit plus paragraph-standard style code 30.
+    WordInfo info;
+    info.style_sheet_name = "MONTHLY.STY";
+    size_t lost = 0;
+    write_file(path.string(), format_word(Document({paragraph}), info, lost));
+    Editor editor;
+    editor.load(path.string());
+    CHECK(editor.style_notice() == "Styles from MONTHLY.STY are not shown yet.");
+    CHECK(!editor.word_save_blocked());
+    CHECK(editor.column() == 1);
+    std::filesystem::remove(path);
+}

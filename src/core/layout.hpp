@@ -17,6 +17,22 @@ struct PageSetup {
     int body_lines() const { return form_lines - top_margin - bottom_margin; }
 };
 
+// Screen geometry decoded independently of file reading and writing.
+struct ParagraphLayout {
+    enum Alignment { Left, Centre, Right, Justified };
+    Alignment alignment = Left; // Placement inside the paragraph boundaries.
+    int left = 0; // Left boundary distance in twips.
+    int right = 0; // Right boundary distance in twips.
+    int first = 0; // Signed displacement of the first line from the left boundary.
+    int spacing = 0; // Signed line distance; zero uses the single-line screen base.
+    int before = 0; // Blank distance before the paragraph in twips.
+    int after = 0; // Blank distance after the paragraph in twips.
+    bool styled = false; // External styles cannot yet supply screen geometry.
+    unsigned style = 0; // Style identity retained even when geometry is unavailable.
+};
+// Expand the stored prefix for display without modifying the stored bytes.
+ParagraphLayout paragraph_layout(const FormatBytes& bytes);
+
 struct Line {
     size_t paragraph;       // paragraph it comes from
     size_t start;      // first character
@@ -25,6 +41,9 @@ struct Line {
     size_t page_number = 1; // cached page for frequent screen queries
     size_t page_line = 1;   // cached body line; rules do not consume one
     bool footnotes = false; // Display-only divider before the first note; never a cursor position.
+    bool blank = false; // Spacing consumes a body line but cannot hold the cursor.
+    size_t origin = 0; // Screen column of the first character, including alignment.
+    std::vector<size_t> columns{}; // Justified character boundaries; empty means consecutive cells.
     bool automatic_page = false; // draw a boundary only when text fills a page
 };
 
@@ -36,6 +55,8 @@ public:
     int body_lines() const { return body_lines_; }
 
     size_t line_of(Position position) const;           // line holding a position
+    // Shared forward mapping, also usable for a wrapped line's end boundary.
+    size_t screen_column(size_t line, size_t offset) const;
     size_t column_of(Position position) const;         // column on that line
     Position position_at(size_t line, size_t column) const;  // nearest position
     size_t page_of(size_t line) const { return lines_[line].page_number; }

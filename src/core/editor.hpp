@@ -107,6 +107,8 @@ public:
     // A missing confirmation callback refuses any potentially lossy write.
     std::string save(const std::string& path, FileFormat file_format,
                      const std::function<bool(const std::string&)>& confirm = {});   // throws std::runtime_error
+    // Opening notice for external paragraph styles; never affects save eligibility.
+    std::string style_notice() const;
     // Imported limitations remain attached even after exporting plain text.
     bool word_save_blocked() const { return !word_info_.not_understood.empty(); }
     FileFormat file_format() const { return file_format_; }

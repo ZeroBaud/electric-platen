@@ -282,6 +282,7 @@ Screen::Screen(std::string start_file, std::string printer_folder, const std::st
     if (std::filesystem::exists(start_file)) {
         try {
             startup_warning_ = editor_.load(start_file);
+            if (!editor_.style_notice().empty()) message(editor_.style_notice());
             last_folder_ = std::filesystem::absolute(start_file).parent_path().string();
         } catch (const std::exception& error) {
             startup_warning_ = error.what();
@@ -406,6 +407,7 @@ void Screen::draw_base() {
             continue;
         }
         const Line& line = layout.lines()[row.index];
+        if (line.blank) continue;
         if (line.footnotes) {
             draw_rule(window_row,
                       rule_with_label(kSingleLine, "Footnotes", page_width,
@@ -429,8 +431,10 @@ void Screen::draw_base() {
             continue;
         }
         // Drawn one character at a time, as each can have its own formatting.
-        for (size_t char_index = first_column_;
-             char_index < line_text.size() && char_index - first_column_ < static_cast<size_t>(width); ++char_index) {
+        for (size_t char_index = 0; char_index < line_text.size(); ++char_index) {
+            const size_t screen_column = layout.screen_column(row.index, line.start + char_index);
+            const size_t next_column = layout.screen_column(row.index, line.start + char_index + 1);
+            if (next_column <= first_column_ || screen_column >= first_column_ + static_cast<size_t>(width)) continue;
             const Position position{line.paragraph, line.start + char_index};
             const FormatBytes& char_format = document.char_format(position.paragraph, position.offset);
             int attributes = screen_attributes(char_format);
@@ -438,17 +442,25 @@ void Screen::draw_base() {
             attrset(attributes);
             const char32_t symbol = display_char(line_text[char_index], is_field(char_format), settings);
             const char32_t shown_char = with_capitals(symbol, char_format);
-            ui::text(view.text_top + window_row, view.text_left + static_cast<int>(char_index - first_column_),
-                     to_utf8(std::u32string(1, shown_char)), 1);
+            if (screen_column >= first_column_)
+                ui::text(view.text_top + window_row, view.text_left + static_cast<int>(screen_column - first_column_),
+                         to_utf8(std::u32string(1, shown_char)), 1);
+            // Expanded word spaces belong to the text, including its selection colour.
+            if (line_text[char_index] == U' ' && !line.columns.empty()) {
+                for (size_t fill_column = std::max(screen_column + 1, first_column_);
+                     fill_column < next_column && fill_column - first_column_ < static_cast<size_t>(width); ++fill_column)
+                    ui::text(view.text_top + window_row, view.text_left + static_cast<int>(fill_column - first_column_), " ", 1);
+            }
         }
         // Paragraph marks occupy the existing end position, never a new layout cell.
         // The pilcrow is CP437 screen glyph 20; it is never inserted into the document.
         const bool paragraph_selected = editor_.selected({line.paragraph, document[line.paragraph].size()});
+        const size_t mark_column = layout.screen_column(row.index, line.start + line.length);
         if (line.last && (settings.paragraph_marks || paragraph_selected) &&
-            line_text.size() >= first_column_ && line_text.size() - first_column_ < static_cast<size_t>(width)) {
+            mark_column >= first_column_ && mark_column - first_column_ < static_cast<size_t>(width)) {
             attrset(ui::attribute(ui::TEXT) | (paragraph_selected ? A_REVERSE : A_NORMAL));
             ui::text(view.text_top + window_row,
-                     view.text_left + static_cast<int>(line_text.size() - first_column_),
+                     view.text_left + static_cast<int>(mark_column - first_column_),
                      settings.paragraph_marks ? "¶" : " ", 1);
         }
     }
@@ -675,7 +687,7 @@ void Screen::do_open() {
         std::string note = editor_.load(*path);
         first_row_ = first_column_ = 0;
         if (!note.empty()) ui::ask(redraw(), "Word file limitations", message_lines(note), {"OK"});
-        message("Opened " + base_name(*path));
+        message(editor_.style_notice().empty() ? "Opened " + base_name(*path) : editor_.style_notice());
     } catch (const std::exception& error) {
         ui::ask(redraw(), "Open", message_lines(error.what()), {"OK"});
     }

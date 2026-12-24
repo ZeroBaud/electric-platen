@@ -342,8 +342,7 @@ Next:
 7. Markdown.
 8. Save as PDF.
 9. Comfort: word count and spelling.
-10. Later: headers, footers and page numbers; paragraph formatting on screen
-    (indents, centring); page setup and summary information in Word files;
+10. Later: headers, footers and page numbers; page setup and summary information in Word files;
     Windows and DOS builds.
 
 **Done: open and save Word 5.5 files without losing anything**, checked in
