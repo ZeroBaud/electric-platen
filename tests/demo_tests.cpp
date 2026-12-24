@@ -145,6 +145,20 @@ void newsletter_fits_one_page() {
                 "nothing of a paragraph follows the break that ends it");
 }
 
+// REPORT already contains both kinds; they repeat outside its body in Layout.
+void report_running_text() {
+    Editor editor;
+    editor.load(path_of("REPORT"));
+    editor.view_width(76);
+    auto& pages = editor.page_view();
+    const auto first = pages.at_row(0, editor.document(), editor.layout());
+    require(first.running.size() == 1 && editor.layout().line(first.running.front().line).paragraph == 1,
+            "REPORT first page has only its footer");
+    const auto second = pages.at_row(first.top + static_cast<size_t>(first.height + 4), editor.document(), editor.layout());
+    require(second.running.size() > 1, "REPORT later page repeats its header and footer");
+    require(second.running.front().row < second.top + static_cast<size_t>(second.body_top), "REPORT header is above body");
+}
+
 // Rough handling: random edits in both views, a save and reopen along the way, then all undone.
 void random_editing() {
     std::mt19937 random(1955);   // the same edits every time
@@ -183,7 +197,7 @@ void random_editing() {
 
 int main() {
     try {
-        open_and_save(); features(); newsletter_fits_one_page(); random_editing();
+        open_and_save(); features(); newsletter_fits_one_page(); report_running_text(); random_editing();
         std::cout << "Demo documents passed, " << checks << " checks\n";
         return 0;
     } catch (const std::exception& error) { std::cerr << "Demo documents: " << error.what() << "\n"; return 1; }

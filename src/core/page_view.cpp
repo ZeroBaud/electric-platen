@@ -130,8 +130,17 @@ void Layout::measure_sections(const Document& document, const PageSetup& page,
     const auto measure = [&](const SectionProperties& properties) {
         width = std::max(1, (properties.column_width + 72) / 144);
         height = std::max(1, (properties.text_height + 120) / 240);
-        geometry = {std::clamp(static_cast<int>(properties.columns), 1, 16),
-                    (properties.column_spacing + 72) / 144, std::clamp(height, 1, 600), properties.break_kind, {}};
+        geometry = SectionGeometry{};
+        geometry.count = std::clamp(static_cast<int>(properties.columns), 1, 16);
+        geometry.gap = (properties.column_spacing + 72) / 144;
+        geometry.height = std::clamp(height, 1, 600);
+        geometry.start = properties.break_kind;
+        geometry.width = width;
+        geometry.top_margin = (properties.top_margin + 120) / 240;
+        geometry.paper_height = (properties.page_height + 120) / 240;
+        geometry.left_margin = (properties.left_margin + 72) / 144;
+        geometry.header_row = (properties.header_top + 120) / 240;
+        geometry.footer_row = (properties.footer_top + 120) / 240;
         if (!page.layout_width) return;
         const int text_width = geometry.count * properties.column_width + (geometry.count - 1) * properties.column_spacing;
         geometry.numbers = {static_cast<unsigned char>(page_number_value(properties, PageNumberField::Place)),
@@ -150,9 +159,11 @@ void Layout::measure_sections(const Document& document, const PageSetup& page,
         const int available = page.layout_width * whole / std::max(usual, 1);
         if (available > whole)
             width = std::max(1, (available - geometry.gap * (geometry.count - 1)) / geometry.count);
+        geometry.width = width;
     };
     if (document.has_section_table || document.has_final_section) measure(document.final_section);
     else if (page.layout_width > width) width = page.layout_width;
+    geometry.width = width;
     section_starts_.assign(document.size(), 0);
     widths.assign(document.size(), 0);
     heights.assign(document.size(), 0);
@@ -160,12 +171,18 @@ void Layout::measure_sections(const Document& document, const PageSetup& page,
         sections_.assign(std::vector<SectionGeometry>(document.size()));
         view_field_pages_.assign(std::vector<std::vector<size_t>>(document.size()));
     }
+    size_t section_identity = 0;
     // Section properties belong to their ending marker (Word SEP, MS 1989 pp. 27–29).
     for (size_t paragraph = document.size(); paragraph-- > 0;) {
-        if (document.section_breaks(paragraph))
+        if (document.section_breaks(paragraph)) {
             measure(document.section_format(*std::find_if(document[paragraph].begin(), document[paragraph].end(), is_section_break)));
+            ++section_identity;
+        }
+        geometry.identity = section_identity;
         section_starts_[paragraph] = static_cast<unsigned char>(geometry.start);
-        widths[paragraph] = width;
+        const auto& format = document.para_format(paragraph);
+        const bool running = format.size() > 16 && (static_cast<unsigned char>(format[16]) & 15);
+        widths[paragraph] = running && page.layout_width ? width * geometry.count + geometry.gap * (geometry.count - 1) : width;
         heights[paragraph] = height;
         if (page.layout_width) sections_[paragraph] = geometry;
     }
@@ -271,14 +288,21 @@ ViewPage PageView::compose(const Document& document, const Layout& layout) const
             return page;
         }
     }
+    // Running text uses actual rounded paper margins; plain pages retain their compact view.
+    const bool running = std::any_of(layout.running_paragraphs().begin(), layout.running_paragraphs().end(),
+        [&](size_t paragraph) { return layout.section_for(paragraph).identity == section.identity; });
+    page.body_top = running ? std::max(1, section.top_margin) : 1;
+    if (running) page.height = std::max(section.paper_height, section.height + page.body_top);
+    page.body_height = section.height;
+    add_running(page, document, layout, starts_section);
     int section_top = 0;
     int first_column = 0;
-    while (page.next < layout.line_count() && section_top < page.height) {
+    while (page.next < layout.line_count() && section_top < page.body_height) {
         const auto geometry = layout.section_for(layout.line(page.next).paragraph);
-        const int width = layout.columns_for(layout.line(page.next).paragraph);
+        const int width = geometry.width;
         if (first_column >= geometry.count) break;
         if (section_top >= geometry.height) break;
-        const int room = std::max(1, std::min(page.height, geometry.height) - section_top);
+        const int room = std::max(1, std::min(page.body_height, geometry.height) - section_top);
         const size_t begin = page.next;
         const size_t capacity = static_cast<size_t>(room * (geometry.count - first_column));
         unsigned break_kind = 0;
@@ -290,6 +314,7 @@ ViewPage PageView::compose(const Document& document, const Layout& layout) const
             const auto& line = layout.line(page.next);
             const auto& text = document[line.paragraph];
             const bool rule = line.length && is_break(text[line.start]);
+            if (line.running && !rule) { ++page.next; continue; }
             // A hard break after a full column still belongs to the page it ends.
             if (occupied >= capacity && !rule) break;
             if (!rule) {
@@ -331,6 +356,7 @@ ViewPage PageView::compose(const Document& document, const Layout& layout) const
             first_column = 0;
         }
     }
+    map_running_sources(page, layout);
     return page;
 }
 
@@ -339,9 +365,9 @@ ViewPage PageView::compose(const Document& document, const Layout& layout) const
 void PageView::arrange(ViewPage& page, size_t begin, int top, int first_column, int height,
                        const SectionGeometry& geometry, const Document& document, const Layout& layout) const {
     const auto& first = layout.line(begin);
-    const int width = layout.columns_for(first.paragraph);
+    const int width = geometry.width;
     size_t figure_end = begin;
-    if (geometry.count > 1 && first_column == 0 && picture_place(document, first.paragraph)) {
+    if (!first.running && geometry.count > 1 && first_column == 0 && picture_place(document, first.paragraph)) {
         while (figure_end < page.next && layout.line(figure_end).paragraph == first.paragraph) ++figure_end;
         // Keep figures taller than a column in the ordinary flow, including continuation pages.
         if (figure_end - begin >= static_cast<size_t>(height) || first.start != 0) figure_end = begin;
@@ -350,6 +376,10 @@ void PageView::arrange(ViewPage& page, size_t begin, int top, int first_column, 
     int column = first_column, row = 0;
     for (size_t index = begin; index < page.next; ++index) {
         int placed_column = column, placed_row = row;
+        if (layout.line(index).running && !layout.line(index).break_rule) {
+            page.lines.push_back({index, page.top, 2, width, valid_ + 1, top});
+            continue;
+        }
         if (index < figure_end) {
             placed_column = geometry.count - 1;
             placed_row = height - reserved + static_cast<int>(index - begin);
@@ -368,7 +398,7 @@ void PageView::arrange(ViewPage& page, size_t begin, int top, int first_column, 
             // MS 1989 p. 11: character 14 starts the next snaking column.
             if (line.length && text[line.start + line.length - 1] == 14) row = height;
         }
-        page.lines.push_back({index, page.top + 1 + static_cast<size_t>(top + placed_row),
+        page.lines.push_back({index, page.top + static_cast<size_t>(page.body_top + top + placed_row),
                               2 + placed_column * (width + geometry.gap), width, valid_ + 1, top});
     }
 }

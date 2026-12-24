@@ -518,7 +518,7 @@ To do (not yet placed in the order above):
 - The rest of the Format menu comes before printing. Paragraph's direct controls
   are built as described above; side by side remains unfinished. Tabs and Borders
   are built. Margins editing is built, with the paper-edge preview limit above.
-  Header/Footer and Position are still greyed out. Styles are
+  Header/Footer is built. Position is still greyed out. Styles are
   outside this work.
 - Pictures, after printing, sharing the work done for print preview. Word 5.5
   keeps only a link in the text (`.G.`, then the file name, width, height and
@@ -550,3 +550,28 @@ To do (not yet placed in the order above):
   multiple windows, glossary, footnotes.
 - The default for a new document: a 10-pitch font with 1-inch margins,
   mapped to each printer's nearest font.
+
+### Running paragraphs
+
+Format > Header/Footer edits PAP running-head flags and SEP header/footer positions together,
+as one Undo/Redo step. First page is independent of parity; subsequent pages use their printed
+odd/even number. A section uses its own running paragraphs; continuous sections use the running
+text of the section at the page's top. Draft preserves source order and marks H/F in the gutter.
+Layout removes source rows from body capacity and repeats their original wrapped rectangles,
+including formatting, borders, picture boxes and fields. Headers span the full text width across
+columns. The first source occurrence remains mapped for navigation; mouse clicks on repetitions
+return to that source. A source suppressed on its current page is edited in Draft.
+
+A header lines up with the left margin, as Word's do, or with the edge of the paper. Layout has no
+room for the whole left margin, so text from the edge moves out only as far as its own indent.
+
+Sections with running sources expand the compact margins into rounded 240-twip screen rows.
+Distances outside the paper are refused. Multiple matching paragraphs stack in document order;
+the body reserves room when running text reaches into its margins. Very long running text
+is clipped to the page and can leave room for only one body row. Hard-margin overlap policies, mirror alignment, inheritance from a preceding section and physical printer layout
+are not implemented. These are display limits, not invented Word fields. A sparse source list is
+updated over edited paragraphs; ordinary typing adds no document-wide scan. Pages are still
+composed lazily. Actual 386 timing remains to be measured.
+
+New running paragraphs default to all pages when only their kind is changed; existing
+running paragraphs retain their own page choices in mixed selections. This is an editor default.

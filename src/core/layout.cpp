@@ -147,8 +147,15 @@ void Layout::build(const Document& doc, const PageSetup& page, const std::tm& cl
 // Compare stored decoration and geometry only; joining equal neighbours is
 // a screen convention because Appendix PAP does not specify joining rules.
 bool Layout::joined(const Document& doc, size_t first, size_t second) const {
-    const auto before = paragraph_layout(doc.para_format(first));
-    const auto after = paragraph_layout(doc.para_format(second));
+    const auto& first_format = doc.para_format(first);
+    const auto& second_format = doc.para_format(second);
+    // Borders cannot join across running areas or from a running area into the body.
+    const auto running_code = [](const FormatBytes& properties) {
+        return properties.size() > 16 ? static_cast<unsigned char>(properties[16]) & 15 : 0;
+    };
+    if (running_code(first_format) != running_code(second_format)) return false;
+    const auto before = paragraph_layout(first_format);
+    const auto after = paragraph_layout(second_format);
     return before.border_type == ParagraphLayout::BoxBorder && after.border_type == ParagraphLayout::BoxBorder &&
         before.border_style == after.border_style && before.border_color == after.border_color &&
         before.left == after.left && before.right == after.right &&
@@ -231,9 +238,11 @@ void Layout::build_pass(const Document& doc, const PageSetup& page) {
     for (const int columns : paragraph_columns_) widest_columns_ = std::max(widest_columns_, columns);
     if (page.layout_width) {
         for (size_t paragraph = 0; paragraph < doc.size(); ++paragraph)
-            widest_columns_ = std::max(widest_columns_, paragraph_columns_[paragraph] * sections_[paragraph].count +
+            widest_columns_ = std::max(widest_columns_, sections_[paragraph].width * sections_[paragraph].count +
                 sections_[paragraph].gap * (sections_[paragraph].count - 1));
     }
+    running_paragraphs_.clear();
+    update_running(doc, 0, 0, doc.size());
     first_note_ = first_note(doc);
     number_notes(doc);
     stamps_.assign(doc.size(), 0);
@@ -358,6 +367,7 @@ bool Layout::update(const Document& doc, const PageSetup& page) {
             sections_.replace(before, old_end - before, std::vector<SectionGeometry>(new_end - before, section));
         }
     }
+    update_running(doc, before, old_end, new_end);
     std::vector<Line> rebuilt;
     for (size_t paragraph = before; paragraph < new_end; ++paragraph) {
         stamps_[paragraph] = doc.stamp(paragraph);
@@ -396,6 +406,9 @@ bool Layout::update(const Document& doc, const PageSetup& page) {
     changed_until_ = std::max(still_uneven(changed_until_), numbered_ < old_count ? still_uneven(numbered_) : end_line);
     ++revision_;
     changed_from_ = keep_restart(first_line);
+    if (old_end != new_end && !running_paragraphs_.empty()) changed_from_ = 0;
+    const auto running = std::lower_bound(running_paragraphs_.begin(), running_paragraphs_.end(), before);
+    if (running != running_paragraphs_.end() && *running < new_end) changed_from_ = 0;
     numbered_ = changed_from_;
     body_lines_ = paragraph_heights_.back();
     return true;

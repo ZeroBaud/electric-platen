@@ -160,6 +160,12 @@ public:
     void format_paragraph(const ParagraphPatch& patch);
     // Apply a whole Tabs draft to the touched paragraphs in one history step.
     void format_tabs(const std::vector<TabEdit>& edits);
+    // Summarize running paragraph flags and distance, leaving mixed fields empty.
+    HeaderPatch header_footer_values() const;
+    // The distance from the edge a new header or footer would get here.
+    int header_distance(bool footer) const;
+    // Change paragraph flags and section distances together as one Undo step.
+    void format_header_footer(const HeaderPatch& patch);
     // Common border values for the touched paragraphs, with mixed fields empty.
     BorderPatch border_values() const;
     // Apply a complete Borders draft in one Undo step.

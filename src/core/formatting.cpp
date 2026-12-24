@@ -41,6 +41,13 @@ std::string_view trimmed(std::string_view text) {
 }
 } // namespace
 
+// Extend a prefix using the same direct Standard defaults as other paragraph edits.
+FormatBytes paragraph_prefix(const FormatBytes& bytes, size_t length) {
+    auto result = bytes;
+    while (result.size() < length) result.push_back(static_cast<char>(default_byte(result.size())));
+    return result;
+}
+
 // Microsoft Word 5.0 Binary File Format (19 May 1989), Appendix PAP:
 // bytes 0/1 hold fStyled/stc and jc; words 4,6,8,10,12,14 hold
 // dxaRight, dxaLeft, dxaLeft1, dyaLine, dyaBefore and dyaAfter.

@@ -92,6 +92,7 @@ struct Line {
     size_t page_rules = 0; // Automatic page boundaries up to and including the one above this line.
     bool break_rule = false; // A page or section break drawn as a rule: what follows starts a new page.
     unsigned char following_start = 2; // Cached start after a section rule; Draft needs no document scan.
+    unsigned char running = 0; // PAP running-head flags; Layout removes these rows from body flow.
     unsigned char keep = 0; // First/last paragraph row carries the applicable Keep flags.
 };
 
@@ -106,9 +107,16 @@ struct PageNumbering {
 };
 struct SectionGeometry {
     int count = 1; // Newspaper columns, bounded for damaged files.
+    int width = 65; // Body column width; running paragraphs can span every column.
     int gap = 0; // Screen cells between neighbouring columns.
     int height = 54; // Printable body rows on a page.
     unsigned start = 0; // Word bkc: same page, column, page, odd page or even page.
+    size_t identity = 0; // Section identity survives local paragraph splits without renumbering the tail.
+    int top_margin = 6; // Fixed-cell distance from paper edge to body.
+    int paper_height = 66; // Paper rows, used only where running text needs real margins.
+    int header_row = 3; // Header distance from the top, rounded to a screen row.
+    int left_margin = 13; // Screen cells from the paper edge to the text.
+    int footer_row = 63; // Footer distance from the top, as stored by Word.
     PageNumbering numbers; // Insert > Page Numbers.
 };
 
@@ -140,6 +148,10 @@ public:
     size_t keep_requirement(size_t line, size_t height) const;
     // Section geometry is cached only when Layout view asks for it.
     const SectionGeometry& section_for(size_t paragraph) const { return sections_[paragraph]; }
+    // Sparse running sources; ordinary documents have an empty list.
+    const std::vector<size_t>& running_paragraphs() const { return running_paragraphs_; }
+    // Resolve a paragraph boundary through the existing binary line lookup.
+    size_t paragraph_line(size_t paragraph) const { return first_line_of(paragraph); }
     // Bring the Layout-only paragraph caches near the cursor before the next Enter.
     bool prepare_page_view(size_t paragraph, size_t budget) {
         return sections_.prepare(paragraph, budget) && view_field_pages_.prepare(paragraph, budget);
@@ -241,6 +253,9 @@ private:
     size_t revision_ = 0; // Monotonic edit identity for the page cache.
     size_t changed_from_ = 0; // First changed wrapped line in that revision.
     int layout_width_ = 0; // Scale used by the current wrapped lines.
+    std::vector<size_t> running_paragraphs_; // Only running text; adjusted locally when paragraphs split or join.
+    // Update sparse running sources in the replaced paragraph interval.
+    void update_running(const Document& document, size_t before, size_t old_end, size_t new_end);
     GapList<SectionGeometry> sections_; // Cached section facts for Layout view only.
     std::tm clock_{}; // One clock snapshot for the entire layout.
     int tab_cells_ = 5; // Half-inch fallback at ten cells per inch.

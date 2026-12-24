@@ -338,7 +338,8 @@ void Screen::draw_row(int window_row, const RowPicture& picture, size_t line_ind
     ui::fill(screen_row, 0, 1, settings.vertical_scroll ? COLS - 1 : COLS, ui::TEXT);
     if (settings.window_borders) {
         attrset(ui::attribute(ui::TEXT));
-        ui::text(screen_row, 0, ui::symbol(ui::Symbol::LeftEdge));
+        ui::text(screen_row, 0, picture.kind == RowPicture::Text && picture.line.running ?
+            (picture.line.running & 1 ? "F" : "H") : ui::symbol(ui::Symbol::LeftEdge));
     }
     if (picture.kind == RowPicture::Empty) return;
     // Clip page coordinates to the visible window without changing selection attributes.

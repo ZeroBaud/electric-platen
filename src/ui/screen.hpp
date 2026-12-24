@@ -34,6 +34,8 @@ private:
     void margins_dialog();
     // Edit section starts, columns and documented numbering settings.
     void section_dialog();
+    // Edit running paragraphs using the shared mixed-value form.
+    void header_footer_dialog();
     // Apply the Preferences draft only on OK and save accepted changes.
     void preferences_dialog();
     // Save through the safe writer, reporting failure without losing the live choices.

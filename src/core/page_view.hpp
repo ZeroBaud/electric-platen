@@ -22,6 +22,9 @@ struct ViewPage {
     size_t next = 0; // First wrapped line on the following page.
     size_t top = 0; // Sheet row at the page's upper edge.
     int height = 54; // Body rows; two margin rows and two gap rows follow.
+    int body_height = 54; // Body capacity after reserving running text that reaches the margins.
+    int body_top = 1; // Margin rows above body; running text enables physical paper rows.
+    std::vector<PageLine> running; // Repeated rectangles, referring to the original editable text.
     size_t number = 1; // The page's own number, which a section can restart.
     PageNumbering numbering; // Where and how it is printed, set by the section at the top of the page.
     std::vector<PageLine> lines; // Rectangles in reading order for navigation.
@@ -60,6 +63,10 @@ public:
     // Move by a screen's height in sheet coordinates, preferring the same column.
     size_t screen_target(size_t line, long rows, const Document& document, const Layout& layout);
 private:
+    // Repeat matching running paragraphs without scanning body text.
+    void add_running(ViewPage& page, const Document& document, const Layout& layout, bool first) const;
+    // Give original source lines their repeated coordinates while preserving document-order lookup.
+    void map_running_sources(ViewPage& page, const Layout& layout) const;
     // Place one completed section, reserving its last column for a leading picture.
     void arrange(ViewPage& page, size_t begin, int top, int first_column, int height,
                  const SectionGeometry& geometry, const Document& document, const Layout& layout) const;

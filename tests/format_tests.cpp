@@ -621,8 +621,11 @@ void random_borders() {
 } // namespace
 
 // A separate CTest target keeps this feature's evidence independent of the older suite.
+// Run Header/Footer behavior with the other Format operations.
+void format_header_footer_tests();
 int main() {
     try {
+        format_header_footer_tests();
         format_margins_tests();
         format_section_tests();
         measurements(); property_bytes(); every_field_history(); selection_and_history(); saved_properties();

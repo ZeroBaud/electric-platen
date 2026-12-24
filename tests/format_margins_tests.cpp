@@ -198,7 +198,9 @@ void random_margins() {
 void sample_margins() {
     const std::filesystem::path root(EP_FORMAT_SAMPLES);
     for (const auto* name : {"NEWS.DOC", "MARGIN.DOC"}) {
-        const auto path = root / name;
+        auto path = root / name;
+        // Samples made for this project lie beside the folder with Word's own.
+        if (!std::filesystem::exists(path)) path = std::filesystem::path(EP_FORMAT_SAMPLES).parent_path() / name;
         if (!std::filesystem::exists(path)) {
             std::cout << "SKIPPED: no margin sample " << name << '\n';
             continue;

@@ -4005,3 +4005,21 @@ TEST(sixteen_screen_colors_serve_every_scheme) {
         }
     }
 }
+
+// A footer's dialog distance is from the bottom, but its Word value is from the top.
+TEST(header_footer_history_and_bottom_distance) {
+    Editor editor;
+    editor.type(U"Running text");
+    const auto original = editor.document().para_format(0);
+    HeaderPatch patch;
+    patch[0] = 2; patch[1] = 1; patch[2] = 1; patch[3] = 1; patch[4] = 720;
+    editor.format_header_footer(patch);
+    patch[5] = 0; // In line with the left margin, unless asked otherwise.
+    CHECK(editor.document().final_section.footer_top == 15120);
+    CHECK(editor.header_footer_values() == patch);
+    editor.undo();
+    CHECK(editor.document().para_format(0) == original);
+    CHECK(!editor.document().has_final_section);
+    editor.redo();
+    CHECK(editor.header_footer_values() == patch);
+}

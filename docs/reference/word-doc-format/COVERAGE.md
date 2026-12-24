@@ -238,7 +238,7 @@ more kinds is not known.
 ### Remaining implementation
 
 Header names, document options, code page, fAsvFormatted, summary fields and section properties are decoded
-as values and rebuilt from the document; saves use version 3 and omit pagination caches.
+as values and rebuilt from the document; saves use version 7 and omit page/running-head caches.
 Footnotes, annotations, bookmarks and sequences are decoded as paragraph anchors and rebuilt after editing.
 Sections list break-ended sections and a closing dummy; a final explicit section is kept only when imported.
 Unsupported content is listed on opening and blocks Word saving under every name.
@@ -260,7 +260,7 @@ note, bookmark, sequence and summary tables report limitations while body text
 remains visible. CHP/PAP prefixes retain documented bits; oversized records and
 reserved bits are reported. Unknown sequence actions are reported.
 
-FIB version is deliberately rebuilt as 3. Page/running-head tables and paragraph
+FIB version is deliberately rebuilt as 7 (see the Word 5.5 check above). Page/running-head tables and paragraph
 heights are pagination caches (MS 1989); SETB/FNTB allocation counts and SED fn
 are explicitly meaningless on disk. Name terminators/padding, page filler and
 bytes beyond pnMac are storage leftovers, not document values. Summary text
@@ -268,3 +268,27 @@ length and all pointers/counts are recomputed. No original file bytes are retain
 Empty bookmarks disappear only inside a selection, with text deleted on both
 sides (DEL2); an edge spot stays (DEL1). Backwards bookmarks are removed only
 when the selection covers both ends and the intervening text.
+
+### Header/Footer editing and Layout
+
+MS 1989 Appendix A PAP defines byte 16 low bits: bottom 01, odd 02, even 04, first 08.
+The upper border bits and every other byte survive edits. Its fStyled definition explicitly
+exempts running-head flags from style inheritance, so flags may be edited even on a styled
+paragraph; a styled section refuses distance changes. SEP words 18/20 (length byte omitted)
+are header/footer distances **from the top**. The footer dialog converts from its bottom edge;
+720 twips on Letter therefore stores 15120, using the standard values established above.
+Byte 1 bit 20 lines the text up with the left margin; without it, with the edge of the paper. Word 5.5
+sets it for a new header (bytes `3d 20 ... 06`; with Edge of Paper `3d 00 ... 06`, seen 2026-12-24).
+Word puts a new header on odd and even pages but not on the first; ours starts on all of them.
+
+A census of LETTER, MEMO, NEWS, OCTOBER, REPORT and WINNERS found OCTOBER paragraph 0 with low flags
+07: footer, odd/even, not first. Tests change only its first-page bit and compare the entire
+paragraph data after saving and reloading. REPORT also has project-written running paragraphs. Tests preserve all prefixes 0–108, mixed flags, section values and unrelated
+bits, and round-trip both kinds through the existing encoder. Word 5.5 opened a header and a footer
+made here, showed the same choices, and saved them without differences (2026-12-24). No printer was used. First-page precedence, section-local repetition and
+stacking matching paragraphs are editor layout policies, not further byte claims; inherited heads,
+overlap policies and mirror alignment are preserved but not rendered. Screen distances are
+rounded to fixed rows and columns. The remaining Position properties have not been changed.
+
+New running paragraphs default to all pages when only their kind is changed; existing
+running paragraphs retain their own page choices in mixed selections. This is an editor default.

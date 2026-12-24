@@ -37,6 +37,17 @@ SectionProperties page_numbers_change(const SectionProperties& properties, const
 // A number in a section's style: 0 is 1, 2, 3; 1 is I, II, III; 2 is i, ii, iii; 3 is A, B, C; 4 is a, b, c.
 std::string page_number_text(size_t number, unsigned style);
 
+// Running paragraphs and their section-level distance from the corresponding page edge.
+enum class HeaderField { Kind, First, Odd, Even, Distance, FromEdge, Count };
+// Empty fields preserve the selected paragraphs' individual values.
+using HeaderPatch = std::array<std::optional<int>, static_cast<size_t>(HeaderField::Count)>;
+// Read the PAP running-head kind or page flag without expanding its prefix.
+int header_value(const FormatBytes& bytes, HeaderField field);
+// Change only running-head flags, retaining borders and every unrelated byte.
+FormatBytes header_change(const FormatBytes& bytes, const HeaderPatch& patch);
+// Extend a direct paragraph prefix through a documented field with the existing Standard defaults.
+FormatBytes paragraph_prefix(const FormatBytes& bytes, size_t length);
+
 // Only properties whose byte meanings are established by MS 1989 Appendix PAP.
 enum class ParagraphField { Alignment, Left, Right, First, Spacing, Before, After,
                             KeepTogether, KeepNext, Count };

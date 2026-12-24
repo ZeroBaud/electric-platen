@@ -185,7 +185,9 @@ void cursor_history() {
 // Private fixtures remain optional; named SEP values survive changing each documented field.
 void samples() {
     for (const auto* name : {"NEWS.DOC", "SECT5.DOC"}) {
-        const auto path = std::filesystem::path(EP_FORMAT_SAMPLES) / name;
+        auto path = std::filesystem::path(EP_FORMAT_SAMPLES) / name;
+        // Samples made for this project lie beside the folder with Word's own.
+        if (!std::filesystem::exists(path)) path = std::filesystem::path(EP_FORMAT_SAMPLES).parent_path() / name;
         if (!std::filesystem::exists(path)) {
             std::cout << "SKIPPED: no Section sample " << name << '\n';
             continue;

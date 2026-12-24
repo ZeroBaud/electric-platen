@@ -34,6 +34,8 @@ Version 0.3.0. Early days: editing and files work; printing is next.
 - Shows stored paragraph indents, alignment, spacing, borders and shading.
   Tab inserts a real tab; stored tab stops are used and shown on the ruler.
 - Changes paragraph alignment, indents, spacing, page breaks, tab stops, borders and shading.
+- **Format > Header/Footer** makes selected paragraphs running text, chooses first/odd/even
+  pages and sets their distance from the page edge. Layout repeats them above and below the body.
 - Changes section columns, starts, numbering settings and footnote placement.
 - Changes page size and margins, for the whole document or one section.
 - **Insert > Page Numbers** numbers the pages at the top or bottom, in five styles, for the whole
@@ -168,6 +170,12 @@ the decimal point, with dots, dashes or a line in the gap.
 **Format > Borders** (Alt+O, B) draws a box or single sides around paragraphs, and shades them.
 **Format > Margins** (Alt+O, M) sets the paper (Letter, Legal, A4 or your own size) and the
 margins of every section the selection touches.
+**Format > Header/Footer** (Alt+O, H) makes every touched paragraph Body text, Header or Footer.
+Choose First, Odd and Even pages independently, and whether it lines up with the left margin or the
+edge of the paper. Distance is from the top for a header and from
+the bottom for a footer; it belongs to the section. Draft marks the sources with H/F in the window gutter when borders are shown.
+Layout repeats them at rounded screen-cell positions, outside the body flow; use Draft to edit a
+source hidden by its current page choice. Headers span all columns.
 **Format > Section** sets columns and spacing, where sections start, numbering and footnote placement.
 Numbering settings and footnote placement are saved but not shown on screen yet.
 **File > Printer Setup** chooses a font description, not a working printer.

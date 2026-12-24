@@ -113,7 +113,12 @@ void Screen::draw_layout() {
     size_t sheet_row = first_row_;
     while (sheet_row < last_row) {
         const auto& page = pages.at_row(sheet_row, document, layout);
-        for (const auto& place : page.lines) {
+        // The body list also maps suppressed source rows for cursor navigation.
+        std::vector<PageLine> visible;
+        for (const auto& place : page.lines)
+            if (!layout.line(place.line).running || layout.line(place.line).break_rule) visible.push_back(place);
+        visible.insert(visible.end(), page.running.begin(), page.running.end());
+        for (const auto& place : visible) {
             if (place.row < first_row_ || place.row >= last_row) continue;
             const int left = view.text_left + place.left - 1 - static_cast<int>(first_column_);
             const int clipped_left = std::max(left, view.text_left);

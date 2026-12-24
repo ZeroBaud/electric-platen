@@ -21,7 +21,11 @@ Position position_under_cell(const Editor& editor, const ViewGeometry& view, boo
     const auto& page = editor.page_view().at_row(document_row, editor.document(), layout);
     const PageLine* nearest = nullptr;
     uint64_t distance = std::numeric_limits<uint64_t>::max();
-    for (const auto& place : page.lines) {
+    std::vector<PageLine> visible;
+    for (const auto& place : page.lines)
+        if (!layout.line(place.line).running || layout.line(place.line).break_rule) visible.push_back(place);
+    visible.insert(visible.end(), page.running.begin(), page.running.end());
+    for (const auto& place : visible) {
         // Prefer the column under the pointer before choosing its nearest text row.
         const int horizontal = document_column < place.left ? place.left - document_column :
             std::max(0, document_column - place.left - place.width);

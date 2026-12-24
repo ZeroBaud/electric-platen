@@ -73,8 +73,8 @@ public:
     Paragraph& rules(int sides, int style) { byte(16, (data(16) & 15) | 2 << 4 | style << 6); byte(17, sides); return *this; }
     Paragraph& shade(int percent) { byte(18, percent); return *this; }
     // Print at the top or bottom of every page instead of here.
-    Paragraph& header() { byte(16, data(16) | 2 | 4); return *this; }
-    Paragraph& footer() { byte(16, data(16) | 1 | 2 | 4 | 8); return *this; }
+    Paragraph& header() { byte(1, data(1) | 32); byte(16, data(16) | 2 | 4); return *this; }
+    Paragraph& footer() { byte(1, data(1) | 32); byte(16, data(16) | 1 | 2 | 4 | 8); return *this; }
     Paragraph& tabs(const std::vector<Tab>& stops) {
         size_t place = 22;
         for (const auto& stop : stops) {
