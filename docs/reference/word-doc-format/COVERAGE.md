@@ -60,6 +60,15 @@ printer files (3) and autosaved documents (byte 0x75 bit 1).
 
 ## Implementation status
 
+### The length of positioned paragraphs
+
+Word 5.5 gives 102 as the length of an FPAP that holds a position, but writes 108 bytes and reads all
+of them back: `dxaAbs`, `dyaAbs` and `dxaWidth` (bytes 102-107) stand after the stated end. Seen in
+files Word saved with Format > Position, in what its box shows on reopening them, and in NEWS.
+Ordinary values there are -80, -70 and -90. MS 1989 gives -83 for both Inside and Outside; Word writes
+**-83 for Inside and -84 for Outside**. Electric Platen up to 0.3.0 believed the length and lost the
+position; such a file is recognized by other formatting beginning inside the six bytes.
+
 ### Paragraph editing
 
 Format Paragraph changes these established PAP properties, retaining all other

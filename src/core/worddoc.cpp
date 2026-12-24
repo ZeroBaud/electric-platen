@@ -74,6 +74,14 @@ struct Run {
     FormatBytes format;
 };
 
+// Where a positioned paragraph or picture stands is in the last 6 of the 108 bytes of paragraph
+// properties. Word 5.5 writes all 108, but gives their length as 102, and reads them back the same way.
+// Seen in files it saved with Format > Position, and in its own NEWS.DOC.
+constexpr size_t kPositionedLength = 102;
+constexpr size_t kPositionedSize = 108;
+// What Word writes there for an ordinary paragraph: left (-80), in line (-70), one column wide (-90).
+constexpr std::string_view kStandardPosition("\xB0\xFF\xBA\xFF\xA6\xFF", 6);
+
 // Reads the runs in the formatting pages from first_page up to, not including,
 // last_page, stopping once they reach stop_at. Each page ("FOD page") holds:
 //   bytes 0-3    position of the first text it covers
@@ -101,6 +109,15 @@ std::vector<Run> read_format_pages(std::string_view bytes, size_t first_page, si
                 if (length_at >= 127) damaged("formatting entry on page " + std::to_string(page_number));
                 size_t length = static_cast<unsigned char>(page[length_at]);
                 if (length_at + 1 + length > 127) damaged("formatting entry on page " + std::to_string(page_number));
+                if (length == kPositionedLength && length_at + 1 + kPositionedSize <= 127) {
+                    // Electric Platen up to 0.3.0 left the 6 bytes out: other formatting may begin there.
+                    bool taken = false;
+                    for (size_t other = 0; other < run_count; ++other) {
+                        const size_t start = 4 + static_cast<size_t>(read_u16(page, 8 + 6 * other));
+                        taken = taken || (start > length_at && start < length_at + 1 + kPositionedSize);
+                    }
+                    if (!taken) length = kPositionedSize;
+                }
                 format.assign(page.substr(length_at + 1, length));
             }
             if (!runs.empty() && run_end <= runs.back().run_end) damaged("formatting out of order");
@@ -315,7 +332,10 @@ void write_format_pages(std::string& output, const std::vector<Run>& runs, uint3
         size_t next_run_at = 4;       // moves down the page
         size_t formats_start = 127;   // moves up the page
         while (run_index < runs.size()) {
-            const Run& run = runs[run_index];
+            Run run = runs[run_index];
+            // Without them Word would take whatever follows for a position.
+            if (run.format.size() >= kPositionedLength && run.format.size() < kPositionedSize)
+                run.format.append(kStandardPosition.substr(run.format.size() - kPositionedLength));
             size_t format_offset = 0xFFFF;
             size_t space_needed = 6 + height_size;
             auto found = std::find_if(stored_formats.begin(), stored_formats.end(),
@@ -327,7 +347,7 @@ void write_format_pages(std::string& output, const std::vector<Run>& runs, uint3
                     format_offset = found->second;
                 } else {
                     formats_start -= 1 + run.format.size();
-                    page[formats_start] = static_cast<char>(run.format.size());
+                    page[formats_start] = static_cast<char>(run.format.size() == kPositionedSize ? kPositionedLength : run.format.size());
                     page.replace(formats_start + 1, run.format.size(), run.format);
                     format_offset = formats_start - 4;
                     stored_formats.emplace_back(run.format, format_offset);
