@@ -68,15 +68,20 @@ extern "C" unsigned ep_dos_same(const void*, const void*, unsigned);
 extern "C" unsigned ep_dos_ascii(const void*, chtype*, unsigned, chtype, unsigned);
 #if EP_ASSEMBLY
 inline constexpr auto compare = ep_dos_compare;
-inline constexpr auto write = ep_dos_write;
+inline constexpr auto raw_write = ep_dos_write;
 inline constexpr auto same = ep_dos_same;
 inline constexpr auto ascii = ep_dos_ascii;
 #else
 inline constexpr auto compare = compare_cpp;
-inline constexpr auto write = write_cpp;
+inline constexpr auto raw_write = write_cpp;
 inline constexpr auto same = same_cpp;
 inline constexpr auto ascii = ascii_cpp;
 #endif
+// Direct writes must not overwrite the driver's saved cells below its pointer.
+inline void write(const unsigned short* cells, unsigned address, unsigned count, unsigned selector) {
+    ep::ui::dos_pointer.hide();
+    raw_write(cells, address, count, selector);
+}
 // Cache every combination of PDCurses' sixteen attribute bits. Pair changes
 // are detected directly, including init_pair calls made outside this header.
 // Colour pairs redefined since the screen was last brought up to date. Cells that use them
@@ -155,6 +160,7 @@ inline void show_moved_rows() {
 }
 // PDCurses is about to draw by itself: give it the screen it expects, and look again afterwards.
 inline void hand_over() {
+    ep::ui::dos_pointer.hide();
     show_moved_rows();
     if (curscr && SP && SP->atrtab && SP->color_started && !SP->mono) {
         attribute_table();
@@ -258,6 +264,7 @@ inline int refresh_screen() {
     }
     if (changed && !shown.known) {
         // PDCurses drew last: take over what it left.
+        ep::ui::dos_pointer.hide();
         dosmemget(video_start(), LINES * COLS * sizeof(unsigned short), shown.cells);
         shown.known = true;
     }

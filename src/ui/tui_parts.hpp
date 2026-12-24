@@ -26,8 +26,18 @@ int draw_label(int row, int column, const std::string& label_text, int base_attr
 // Draw every action row with the same delimiters and default-button emphasis.
 void buttons_row(int row, int dialog_left, int dialog_width, const std::vector<std::string>& buttons,
                  int focus, int disabled = -1, int default_button = 0);
+// Shared button geometry excludes the decorative shadow cell.
+std::vector<MouseRect> button_areas(int row, int left, int width, const std::vector<std::string>& labels);
+// Find the control under the pointer, or -1 outside the row.
+int button_at(const MouseEvent& event, int row, int left, int width,
+              const std::vector<std::string>& labels, int disabled = -1);
 // The keys that work right now, on the bottom line of the screen.
 void hint_line(const std::string& keys);
+
+// Route modal controls on matching release. Field placement remains with the field owner.
+bool control_mouse(int& status, wint_t& key, MouseButton& capture,
+                   const std::vector<MouseRect>& areas, int buttons_begin, int& focus,
+                   std::optional<MouseEvent>* pointer = nullptr);
 
 // --- Keys (dialogs.cpp) ---
 

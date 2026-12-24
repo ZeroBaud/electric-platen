@@ -152,7 +152,7 @@ std::string settings_path(const std::string& program_path) {
 #endif
 }
 
-void Screen::open_menu(int menu) {
+void Screen::open_menu(int menu, bool held) {
     menu_bar_ = ui::MenuBar(menus(settings_.view, editor_));
     menu_active_ = true;
     int id = menu_bar_.run(menu, [this] { help_override_.clear(); draw_behind(); },
@@ -161,7 +161,7 @@ void Screen::open_menu(int menu) {
                            mvhline(geometry().message_row, 0, ' ', COLS);
                            ui::text(geometry().message_row, 0, help_text, COLS);
                            attrset(A_NORMAL);
-                       });
+                       }, held);
     menu_active_ = false;
     if (id) command(id);
 }
@@ -226,6 +226,7 @@ void Screen::preferences_dialog() {
     if (!ui::preferences_dialog(redraw(), draft, settings_.palette, [this] { save_settings(); })) return;
     if (draft == settings_.view) return;
     settings_.view = draft;
+    ui::enable_mouse(draft.mouse);
     save_settings();
 }
 

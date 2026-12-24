@@ -9,6 +9,25 @@
 
 namespace ep::ui {
 
+// A dialog ignores outside clicks and turns released controls into its existing keys.
+bool control_mouse(int& status, wint_t& key, MouseButton& capture,
+                   const std::vector<MouseRect>& areas, int buttons_begin, int& focus,
+                   std::optional<MouseEvent>* pointer) {
+    if (status != KEY_CODE_YES || key != KEY_MOUSE) return false;
+    auto event = read_mouse();
+    if (pointer) *pointer = event;
+    if (!event) return true;
+    int hit = -1;
+    for (size_t control = 0; control < areas.size(); ++control)
+        if (areas[control].contains(event->row, event->column)) hit = static_cast<int>(control);
+    const int activated = capture.update(*event, hit);
+    if (activated < 0) return true;
+    focus = activated;
+    status = OK;
+    key = activated >= buttons_begin ? L'\n' : L' ';
+    return false;
+}
+
 // After an Esc: a letter that follows at once means Alt+letter. Returns it,
 // or 0 for Esc on its own.
 wchar_t alt_letter() {
@@ -16,6 +35,8 @@ wchar_t alt_letter() {
     wint_t next_key = 0;
     int status = get_wch(&next_key);
     timeout(-1);
+    // A pointer report after Escape belongs to the next screen, not an Alt prefix.
+    if (status == KEY_CODE_YES) ungetch(static_cast<int>(next_key));
     return status == OK ? static_cast<wchar_t>(next_key) : 0;
 }
 
@@ -51,6 +72,7 @@ bool choice_dialog(const Redraw& redraw, const std::string& title, std::vector<C
     const int cancel_focus = row_count + 1;
     const int focus_stops = row_count + 2;
     int focus = 0;
+    MouseButton capture;
     std::vector<std::string> plain_labels;
     for (const auto& row : rows) plain_labels.push_back(row.label);
     const auto labels = choice_labels(plain_labels);
@@ -63,12 +85,14 @@ bool choice_dialog(const Redraw& redraw, const std::string& title, std::vector<C
         const int left = std::max(0, (COLS - width) / 2);
         box(top, left, height, width, DIALOG, title);
 
+        std::vector<MouseRect> areas(static_cast<size_t>(focus_stops));
         // Scroll just far enough to keep the focused row in view.
         const int first_visible = std::clamp(focus - visible_rows + 1, 0, std::max(0, row_count - visible_rows));
         for (int row_index = first_visible; row_index < std::min(row_count, first_visible + visible_rows); ++row_index) {
             const ChoiceRow& row = rows[static_cast<size_t>(row_index)];
             // One line each, so all the character formats fit on a 25-line screen.
             const int control_row = top + 2 + row_index - first_visible;
+            areas[row_index] = {control_row, left+2, 1, width-4};
             draw_label(control_row, left+2, labels[row_index]+":", attribute(DIALOG));
             fill(control_row, left+28, 1, width-31, row_index == focus ? BUTTON_SEL : FIELD);
             attrset(attribute(row_index == focus ? BUTTON_SEL : FIELD));
@@ -79,9 +103,14 @@ bool choice_dialog(const Redraw& redraw, const std::string& title, std::vector<C
         curs_set(0);
         refresh();
 
+        read_input:
         wint_t key = 0;
         int status = 0;
-        const auto input = read_dialog_key(status, key);
+        auto input = read_dialog_key(status, key);
+        const auto buttons = button_areas(top + height - 3, left, width, {"OK", "Cancel"});
+        std::copy(buttons.begin(), buttons.end(), areas.begin()+ok_focus);
+        if (control_mouse(status, key, capture, areas, ok_focus, focus)) goto read_input;
+        if (status == OK && key == L'\n') input.key = DialogKey::Enter;
         const auto action = dialog_action(input, false, focus >= ok_focus);
         if (status == ERR) continue;
         if (action == DialogAction::Cancel) return false;
@@ -152,12 +181,14 @@ bool preferences_dialog(const Redraw& redraw, ViewSettings& draft, Palette& pale
         {"&Vertical", &ViewSettings::vertical_scroll, 12},
         {"Show &Line Numbers", &ViewSettings::line_numbers, 13},
         {"Show splash scr&een", &ViewSettings::splash_screen, 14},
+        {"Mo&use", &ViewSettings::mouse, 15},
     };
     const int colors_focus = static_cast<int>(checks.size());
     const int ok_focus = colors_focus + 1;
     const int cancel_focus = ok_focus + 1;
     const int focus_count = cancel_focus + 1;
     int focus = 0;
+    MouseButton capture;
     while (true) {
         redraw();
         constexpr int kDialogHeight = 21; // Groups, disabled buttons, hint and action buttons.
@@ -169,8 +200,10 @@ bool preferences_dialog(const Redraw& redraw, ViewSettings& draft, Palette& pale
         text(top + 1, left + 2, "Non-printing characters", width - 4);
         text(top + 6, left + 2, "Show", width - 4);
         text(top + 10, left + 2, "Scroll Bars", width - 4);
+        std::vector<MouseRect> areas(static_cast<size_t>(focus_count));
         for (int check_index = 0; check_index < colors_focus; ++check_index) {
             const auto& check = checks[static_cast<size_t>(check_index)];
+            areas[check_index] = {top + check.row, left+3, 1, width-6};
             const int base = attribute(focus == check_index ? BUTTON_SEL : DIALOG);
             attrset(base);
             text(top + check.row, left + 3, (check.member ? draft.*(check.member) : show_all(draft))
@@ -184,9 +217,15 @@ bool preferences_dialog(const Redraw& redraw, ViewSettings& draft, Palette& pale
         buttons_row(top + 18, left, width, {"OK", "Cancel"}, focus - ok_focus);
         curs_set(0);
         refresh();
+        read_input:
         wint_t key = 0;
         int status = 0;
-        const auto input = read_dialog_key(status, key);
+        auto input = read_dialog_key(status, key);
+        areas[colors_focus] = button_areas(top+16, left, width, {"C&olors...", "Customize..."})[0];
+        const auto buttons = button_areas(top+18, left, width, {"OK", "Cancel"});
+        std::copy(buttons.begin(), buttons.end(), areas.begin()+ok_focus);
+        if (control_mouse(status, key, capture, areas, colors_focus, focus)) goto read_input;
+        if (status == OK && key == L'\n') input.key = DialogKey::Enter;
         const auto action = dialog_action(input, false, focus >= colors_focus);
         if (status == ERR) continue;
         if (action == DialogAction::Cancel) return false;
@@ -231,6 +270,7 @@ bool preferences_dialog(const Redraw& redraw, ViewSettings& draft, Palette& pale
 
 int ask(const Redraw& redraw, const std::string& title, const std::vector<std::string>& lines,
         const std::vector<std::string>& buttons, int focus) {
+    MouseButton capture;
     int width = 0;
     for (const auto& line : lines) width = std::max(width, width_of(line));
     int buttons_width = 0;
@@ -250,9 +290,12 @@ int ask(const Redraw& redraw, const std::string& title, const std::vector<std::s
         buttons_row(top + height - 3, left, width, buttons, focus);
         curs_set(0);
         refresh();
+        read_input:
         wint_t key = 0;
         int status = 0;
-        const auto input = read_dialog_key(status, key);
+        auto input = read_dialog_key(status, key);
+        if (control_mouse(status, key, capture, button_areas(top+height-3, left, width, buttons), 0, focus)) goto read_input;
+        if (status == OK && key == L'\n') input.key = DialogKey::Enter;
         const auto action = dialog_action(input, false, true);
         if (status == ERR) continue;
         const int button_count = static_cast<int>(buttons.size());

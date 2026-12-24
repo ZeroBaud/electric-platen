@@ -9,6 +9,35 @@
 
 namespace ep {
 
+void Editor::place_cursor(Position position, bool extend) {
+    select(extend);
+    position.paragraph = std::min(position.paragraph, document_.size() - 1);
+    position.offset = std::min(position.offset, document_[position.paragraph].size());
+    cursor_ = position;
+    moved();
+}
+
+void Editor::select_word(Position position) {
+    place_cursor(position);
+    const auto& paragraph = document_[cursor_.paragraph];
+    if (paragraph.empty()) return;
+    size_t first = std::min(cursor_.offset, paragraph.size() - 1), last = first + 1;
+    // Match the editor's word policy: letters, digits, underscore and non-ASCII.
+    const auto word = [](char32_t letter) {
+        return letter >= 128 || (letter < 128 && std::isalnum(static_cast<unsigned char>(letter))) || letter == U'_';
+    };
+    const bool in_word = word(paragraph[first]);
+    const auto same = [&](char32_t letter) {
+        return in_word ? word(letter) : letter == paragraph[first];
+    };
+    while (first && same(paragraph[first - 1])) --first;
+    while (last < paragraph.size() && same(paragraph[last])) ++last;
+    cursor_.offset = first;
+    select(true);
+    cursor_.offset = last;
+    moved();
+}
+
 void Editor::select(bool extend) {
     if (!extend) selection_start_.reset();
     else if (!selection_start_) selection_start_ = cursor_;

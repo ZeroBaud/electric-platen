@@ -15,6 +15,7 @@ void search_dialog(const Redraw& redraw, Editor& editor, bool replacing,
     // Replace has no direction to choose, so it always works towards the end.
     if (replacing) editor.search.up = false;
     int focus = 0;
+    MouseButton capture; // Matching releases trigger the shared control policy.
     bool field_selected = true;
     size_t field_cursor = editor.search.text.size();
     const int field_count = replacing ? 2 : 1;
@@ -43,9 +44,11 @@ void search_dialog(const Redraw& redraw, Editor& editor, bool replacing,
         // The part of a long text to find or replacement that fits beside its label at 80 columns.
         constexpr size_t kVisibleFieldCharacters = 48;
         const int field_left = left + 17;   // just past "Replace with: ", so both fields line up
+        std::vector<MouseRect> areas(static_cast<size_t>(stops));
         size_t first_visible = 0;           // scrolls the field in use, to keep the cursor in sight
         for (int control = 0; control < button_start; ++control) {
             const int row = top + 2 + (control < field_count ? control * 3 : field_count * 3 + control-field_count);
+            areas[control] = {row, control < field_count ? field_left : left+2, 1, control < field_count ? static_cast<int>(kVisibleFieldCharacters) : width-4};
             const bool focused = control == focus;
             if (only_text && !focused) continue;
             if (control < field_count) {
@@ -83,9 +86,23 @@ void search_dialog(const Redraw& redraw, Editor& editor, bool replacing,
             move(top + 2 + focus * 3, field_left + static_cast<int>(cursor - first_visible));
         }
         refresh();
+        read_input:
         int status = 0;
         wint_t key = 0;
-        const auto input = read_dialog_key(status, key);
+        auto input = read_dialog_key(status, key);
+        const auto button_bounds = button_areas(top+height-3, left, width, buttons);
+        std::copy(button_bounds.begin(), button_bounds.end(), areas.begin()+button_start);
+        std::optional<MouseEvent> pointer;
+        const int old_focus = focus;
+        if (control_mouse(status, key, capture, areas, button_start, focus, &pointer)) goto read_input;
+        if (pointer && focus < field_count) {
+            const auto& value = focus == 0 ? editor.search.text : editor.search.replacement;
+            field_cursor = std::min(value.size(), (old_focus == focus ? first_visible : 0) +
+                static_cast<size_t>(pointer->column-field_left));
+            field_selected = false;
+            continue;
+        }
+        if (status == OK && key == L'\n') input.key = DialogKey::Enter;
         const auto action = dialog_action(input, focus < field_count, focus >= button_start);
         if (status == KEY_CODE_YES && key == KEY_RESIZE) { page_changed = true; continue; }
         if (action == DialogAction::Cancel) return;

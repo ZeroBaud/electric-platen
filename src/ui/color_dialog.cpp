@@ -75,7 +75,8 @@ static void draw_schemes(int row, int column, const Palette& palette, int focus)
 }
 
 // Group headings occupy rows but never become keyboard stops.
-static void draw_scheme_list(int top, int left, int rows, int selected) {
+static std::vector<std::pair<MouseRect,int>> draw_scheme_list(int top, int left, int rows, int selected) {
+    std::vector<std::pair<MouseRect,int>> areas;
     constexpr int kSchemeListWidth = 27; // Matches the scheme well beside the colour grid.
     const auto entries = scheme_list_entries();
     int selected_row = 0;
@@ -89,6 +90,7 @@ static void draw_scheme_list(int top, int left, int rows, int selected) {
         text(top + offset, left, std::string(kSchemeListWidth, ' '));
         if (entry >= static_cast<int>(entries.size())) continue;
         const auto& choice = entries[entry];
+        if (choice.second >= 0) areas.push_back({{top+offset,left,1,kSchemeListWidth},choice.second});
         attrset(attribute(choice.second == selected ? BUTTON_SEL : FIELD) | (choice.second < 0 ? A_DIM : 0));
         if (choice.second < 0) {
             text(top + offset, left, symbol(Symbol::BorderSingle) + symbol(Symbol::BorderSingle) + " " + choice.first + " ");
@@ -98,16 +100,21 @@ static void draw_scheme_list(int top, int left, int rows, int selected) {
             text(top + offset, left, (choice.second == selected ? "  * " : "    ") + choice.first, kSchemeListWidth);
         }
     }
+    return areas;
 }
 
 // Keep the current part visible and show explicit scroll directions on the border.
-static void draw_parts(int top, int left, int rows, int selected, int focus) {
+static std::vector<std::pair<MouseRect,int>> draw_parts(int top, int left, int rows, int selected, int focus, MouseRect& bar) {
+    std::vector<std::pair<MouseRect,int>> areas;
     constexpr int kListWidth = 28; // Leaves room for both named colour columns at eighty columns.
     draw_label(top-1, left+1, "Part", attribute(DIALOG));
-    well(top+1, left+1, rows, kListWidth-2, static_cast<int>(kColorPartCount), std::max(0, selected-rows+1));
+    const MouseRect well_area{top+1,left+1,rows,kListWidth-2};
+    bar = {well_area.top,well_area.left+well_area.width-1,well_area.height,1};
+    well(well_area.top,well_area.left,well_area.height,well_area.width, static_cast<int>(kColorPartCount), std::max(0, selected-rows+1));
     const int first = std::clamp(selected - rows + 1, 0, std::max(0, static_cast<int>(kColorPartCount) - rows));
     for (int offset = 0; offset < rows && first + offset < static_cast<int>(kColorPartCount); ++offset) {
         const int index = first + offset;
+        areas.push_back({{top+1+offset,left+1,1,kListWidth-3},index});
         attrset(attribute(index == selected ? BUTTON_SEL : DIALOG));
         // Paint the whole row first so selection remains solid beyond short labels.
         text(top + 1 + offset, left + 1, std::string(kListWidth - 3, ' '));
@@ -117,6 +124,7 @@ static void draw_parts(int top, int left, int rows, int selected, int focus) {
     }
     attrset(attribute(DIALOG));
     // The shared scroll thumb already shows the remaining range.
+    return areas;
 }
 
 // One stretch of a sample line, drawn in the colours of its own part.
@@ -199,8 +207,10 @@ static void draw_sample(int top, int left, int rows, int width, const Palette& p
 }
 
 // Both channel markers stay beside their saved choices, including inherited text.
-static void draw_color_grid(int top, int left, PartColor chosen, bool optional, bool inherited) {
+static std::vector<std::pair<MouseRect,wint_t>> draw_color_grid(int top, int left, PartColor chosen, bool optional, bool inherited) {
     attrset(attribute(DIALOG));
+    std::vector<std::pair<MouseRect,wint_t>> areas;
+    if (optional) areas.push_back({{top,left,1,27},L's'});
     if (optional) text(top, left, chosen.foreground == Color::Inherit ?
         "Fore S Same as document text" : "     S Same as document text");
     constexpr int kColumnWidth = 21; // Fits two named columns beside the part list at eighty columns.
@@ -208,6 +218,7 @@ static void draw_color_grid(int top, int left, PartColor chosen, bool optional, 
         const auto color = color_grid_entry(position % kBasicColorCount, position / kBasicColorCount);
         const int column = left + position / kBasicColorCount * kColumnWidth;
         const int row = top + 1 + position % kBasicColorCount;
+        areas.push_back({{row,column,1,kColumnWidth},static_cast<wint_t>(L'a'+position)});
         const bool foreground = chosen.foreground == color;
         const bool background = !inherited && chosen.background == color;
         attrset(attribute(DIALOG));
@@ -226,6 +237,7 @@ static void draw_color_grid(int top, int left, PartColor chosen, bool optional, 
         name[0] = static_cast<char>(shortcut_upper(name[0]));
         text(row, column + (usable_colors() ? 11 : 7), name);
     }
+    return areas;
 }
 
 // Navigation keys always move the part, leaving letters for colours at every focus stop.
@@ -283,6 +295,8 @@ static void change_color(wint_t key, ColorPart part, Palette& draft) {
 bool colors_dialog(const Redraw& redraw, Palette& palette, const Redraw& save_colors) {
     auto draft = palette;
     int focus = PartChoice;
+    MouseButton capture; // Controls activate on their matching release.
+    MouseScroll part_scroll; // The part list uses the common marker grab policy.
     int selected = 0;
     int last_scheme = palette.scheme;
     bool had_custom_changes = matching_scheme(palette)<0; // Keep the replacement notice after a scheme replaces edits.
@@ -309,10 +323,11 @@ bool colors_dialog(const Redraw& redraw, Palette& palette, const Redraw& save_co
         draft_pairs(draft);
         box(top, left, height, width, DIALOG, "Colors");
         draw_schemes(top + 1, left + 2, draft, focus);
-        if (focus == SchemeChoice) draw_scheme_list(top+4,left+3,rows,last_scheme);
-        else draw_parts(top + 3, left + 2, rows, selected, focus);
+        MouseRect part_bar; // The painter returns the actual marker column for pointer dragging.
+        const auto list_areas = focus == SchemeChoice ? draw_scheme_list(top+4,left+3,rows,last_scheme) :
+            draw_parts(top + 3, left + 2, rows, selected, focus, part_bar);
         // Leave the longest bright-colour name inside the border at eighty columns.
-        draw_color_grid(top + 3, left + 30, chosen, optional, inherited);
+        const auto color_areas = draw_color_grid(top + 3, left + 30, chosen, optional, inherited);
         draw_sample(top + 13, left + 31, sample_rows, width - 33, draft, part);
         const auto invisible = invisible_part(draft);
         const auto effective = effective_color(draft, part);
@@ -336,9 +351,57 @@ bool colors_dialog(const Redraw& redraw, Palette& palette, const Redraw& save_co
         draw_color_actions(top + height - 3, left, focus, inherited, optional, invisible.has_value());
         curs_set(0);
         refresh();
+        read_input:
         wint_t key = 0;
         int status = 0;
-        const auto input = read_dialog_key(status, key);
+        auto input = read_dialog_key(status, key);
+        if (status == KEY_CODE_YES && key == KEY_MOUSE) {
+            const auto event = read_mouse();
+            if (!event) goto read_input;
+            int hit = button_at(*event, top+height-3, left, width, {"OK", "Cancel", "&Reset this part"}, invisible ? 0 : -1);
+            if (hit >= 0) hit += OkButton;
+            if (MouseRect{top+1,left+2,1,width-4}.contains(event->row,event->column)) hit = SchemeChoice;
+            for (size_t entry = 0; entry < list_areas.size(); ++entry)
+                if (list_areas[entry].first.contains(event->row,event->column)) hit = 100+static_cast<int>(entry);
+            for (size_t color = 0; color < color_areas.size(); ++color)
+                if (color_areas[color].first.contains(event->row,event->column)) hit = 200+static_cast<int>(color);
+            const bool over_list = event->row >= top+4 && event->row < top+4+rows && event->column >= left+3 && event->column < left+30;
+            const bool wheel = event->kind == MouseKind::WheelUp || event->kind == MouseKind::WheelDown;
+            if (wheel && over_list) {
+                if (focus == SchemeChoice) change_scheme(event->kind == MouseKind::WheelUp ? KEY_UP : KEY_DOWN, last_scheme, draft);
+                else selected = std::clamp(selected+(event->kind == MouseKind::WheelUp ? -3 : 3),0,static_cast<int>(kColorPartCount)-1);
+                if (mouse_input_waiting()) goto read_input;
+                continue;
+            }
+            if (focus != SchemeChoice) {
+                const auto bar = part_bar;
+                const int first = std::clamp(selected-rows+1,0,std::max(0,static_cast<int>(kColorPartCount)-rows));
+                const int next = part_scroll.update(*event,bar,true,static_cast<int>(kColorPartCount),rows,first);
+                if (next != first) {
+                    selected = std::min(next+rows-1,static_cast<int>(kColorPartCount)-1);
+                    if (mouse_input_waiting()) goto read_input;
+                    continue;
+                }
+                if (bar.contains(event->row,event->column)) goto read_input;
+            }
+            const int activated = capture.update(*event,hit);
+            if (activated < 0) goto read_input;
+            if (activated >= 200) {
+                focus = PartChoice;
+                key = color_areas[static_cast<size_t>(activated-200)].second;
+                if (event->shift && key != L's') key = shortcut_upper(key);
+                status = OK; input.key = DialogKey::Control;
+            } else if (activated >= 100) {
+                const int picked = list_areas[static_cast<size_t>(activated-100)].second;
+                if (focus == SchemeChoice) { last_scheme = picked; draft = color_scheme(static_cast<ColorScheme>(picked)); draft.scheme_selected = true; }
+                else { focus = PartChoice; selected = picked; }
+                continue;
+            } else {
+                focus = activated;
+                if (focus == SchemeChoice) continue;
+                status = OK; key = L'\n'; input.key = DialogKey::Enter;
+            }
+        }
         const auto action = dialog_action(input, focus == SchemeChoice, focus >= OkButton, true);
         if (status == ERR) continue;
         if (action == DialogAction::Cancel) { init_theme(palette); return false; }

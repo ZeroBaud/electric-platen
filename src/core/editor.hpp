@@ -108,6 +108,11 @@ public:
     // for all of it. With no selection, flips it for the text typed next.
     void toggle_character(CharacterField field);
 
+    // Place a pointer-selected position, clamping untrusted screen coordinates.
+    void place_cursor(Position position, bool extend = false);
+    // Select the word under the pointer without copying document text.
+    void select_word(Position position);
+
     // Movement
     void left();
     void right();

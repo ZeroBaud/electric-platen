@@ -12,6 +12,7 @@ namespace ep {
 struct ViewSettings {
     // Let returning users go straight to their document.
     bool splash_screen = true;
+    bool mouse = true; // Give the terminal its own selection back when disabled.
     bool layout = false; // Reopen documents in the last chosen editing view.
     bool ruler = false;
     bool ribbon = true;

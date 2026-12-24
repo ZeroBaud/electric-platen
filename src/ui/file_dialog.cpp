@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "ui/file_places.hpp"
+#include "ui/file_mouse.hpp"
 #include "core/file_browser.hpp"
 #include "core/utf8.hpp"
 
@@ -22,11 +23,10 @@ static std::string clipped_file_label(const std::string& value, int cells, bool 
 }
 
 // Draw one independently scrolling column, with markers on its border.
-static void file_list_area(int top, int left, int height, int width, const std::string& title,
+static MouseRect file_list_area(int top, int left, int height, int width, const std::string& title,
                            const std::vector<std::string>& entries, int selected, int& scroll, bool focused, const std::map<std::string, FileMetadata>* metadata = nullptr) {
     draw_label(top-1, left + 1, title, attribute(DIALOG));
-    if (selected < scroll) scroll = selected;
-    if (selected >= scroll + height) scroll = selected - height + 1;
+
     const bool scrolls = static_cast<int>(entries.size()) > height; // The bar takes the last cell.
     well(top+1, left+1, height, width-2, static_cast<int>(entries.size()), scroll);
     // Entries after the separator are places, not folders of the listed folder.
@@ -68,6 +68,7 @@ static void file_list_area(int top, int left, int height, int width, const std::
         attrset(attribute(FIELD));
         text(top + 1, left + 2, "(no matching files)", width - 4);
     }
+    return {top+1, left+1, height, width-2};
 }
 
 // Handle list motion consistently for both columns; shared policy handles Tab, letters and acceptance.
@@ -82,11 +83,12 @@ static void file_list_motion(wint_t key, int count, int page, int& selected) {
 }
 
 // Draw the editable name and the path, keeping the path's most useful end visible.
-static void file_name_area(int top, int left, int width, const std::u32string& name, const fs::path& folder) {
+static MouseRect file_name_area(int top, int left, int width, const std::u32string& name, const fs::path& folder, size_t cursor) {
+    const MouseRect area{top+2,left+15,1,width-19};
     draw_label(top + 2, left + 3, "File &name", attribute(DIALOG));
     well(top + 2, left + 14, 1, width - 17);
     attrset(attribute(FIELD));
-    text(top + 2, left + 15, clipped_file_label(to_utf8(name), width - 19, true));
+    text(area.top, area.left, to_utf8(name.substr(cursor >= static_cast<size_t>(width-19) ? cursor - (width-19) + 1 : 0, static_cast<size_t>(width-19))));
     attrset(attribute(DIALOG));
     std::string steps;
     for (const auto& part : folder) {
@@ -96,26 +98,36 @@ static void file_name_area(int top, int left, int width, const std::u32string& n
     text(top + 3, left + 3, "Folder");
     attrset(tinted(Tint::PanelAccent, DIALOG) | A_BOLD);
     text(top + 3, left + 14, clipped_file_label(steps, width - 17, true));
+    return area;
 }
 
 // Keep the options area independent of either list's height or contents.
-static void file_type_area(int row, int left, int type, bool saving, bool focused) {
+static std::vector<MouseRect> file_type_area(int row, int left, int type, bool saving, bool focused) {
     draw_label(row, left+3, saving ? "Save as" : "Show", attribute(DIALOG));
     const std::vector<std::string> labels = saving ? std::vector<std::string>{"Word", "Text"} :
         std::vector<std::string>{"Documents", "Word", "Text", "All files"};
+    std::vector<MouseRect> areas;
     int column = left+12;
     for (int choice = 0; choice < static_cast<int>(labels.size()); ++choice) {
+        areas.push_back({row, column, 1, static_cast<int>(labels[choice].size())+2});
         attrset(attribute(DIALOG) | (focused && choice == type ? A_UNDERLINE : 0));
         text(row, column, symbol(choice == type ? Symbol::RadioOn : Symbol::RadioOff) + " " + labels[choice]);
         column += static_cast<int>(labels[choice].size())+5;
     }
+    return areas;
 }
 
 // Edit Unicode code points while leaving shared navigation and Ctrl keys to their existing rules.
-static void edit_file_name(int status, wint_t key, std::u32string& name) {
-    if (is_backspace(status, key)) { if (!name.empty()) name.pop_back(); }
-    else if (status != KEY_CODE_YES && key >= 32 && key != 127)
-        name.push_back(static_cast<char32_t>(key));
+static void edit_file_name(int status, wint_t key, std::u32string& name, size_t& cursor) {
+    cursor = std::min(cursor, name.size());
+    if (is_backspace(status, key)) { if (cursor) name.erase(--cursor, 1); }
+    else if (status == KEY_CODE_YES) {
+        if (key == KEY_LEFT && cursor) --cursor;
+        if (key == KEY_RIGHT && cursor < name.size()) ++cursor;
+        if (key == KEY_HOME) cursor = 0;
+        if (key == KEY_END) cursor = name.size();
+        if (key == KEY_DC && cursor < name.size()) name.erase(cursor, 1);
+    } else if (key >= 32 && key != 127) name.insert(cursor++, 1, static_cast<char32_t>(key));
 }
 
 // Cycle the focused type using the choice keys shared with other dialog choices.
@@ -128,8 +140,6 @@ static bool change_file_type(int status, wint_t key, DialogInput input, int coun
     return true;
 }
 
-// Focus stops follow the visual order, with buttons last for the shared renderer.
-enum FileFocus { NameFocus, FolderFocus, FilesFocus, TypeFocus, OkFocus, CancelFocus, FileFocusCount };
 
 // Run Open or Save As using the common dialog policy and independent columns.
 std::optional<std::string> file_dialog(const Redraw& redraw, const std::string& title,
@@ -194,12 +204,15 @@ std::optional<std::string> file_dialog(const Redraw& redraw, const std::string& 
         folder_selected = file_selected = folder_scroll = file_scroll = 0;
         folder_selected = folder_selection(folders, highlight);
         if (destinations[static_cast<size_t>(folder_selected)].empty()) ++folder_selected;
+        folder_scroll = folder_selected; // A remembered child stays visible after navigating up.
         error_message.clear();
         return true;
     };
     navigate(dir);
     // Focus order is filename, folders, files, type, OK, Cancel.
     int focus = NameFocus;
+    FileMouse pointer; // Pointer policy reads the exact bounds returned by painting.
+    size_t name_cursor = name.size(); // A field click chooses its insertion position.
     // Derive the Save As type only from recognised endings.
     auto name_type = [&] {
         if (!format) return;
@@ -221,17 +234,17 @@ std::optional<std::string> file_dialog(const Redraw& redraw, const std::string& 
         // Reserve three fifths of the list space for document filenames.
         const int folder_width = (width - 6) * 3 / 8;
         const int files_left = left + folder_width + 4;
-        const int field_width = width - 17;
+
         redraw();
         box(top, left, height, width, DIALOG, title);
-        file_name_area(top, left, width, name, dir);
-        file_list_area(top + 6, left + 2, list_height, folder_width, "Fol&ders",
+        const auto name_area = file_name_area(top, left, width, name, dir, std::min(name_cursor, name.size()));
+        const auto folder_area = file_list_area(top + 6, left + 2, list_height, folder_width, "Fol&ders",
                        folders, folder_selected, folder_scroll, focus == FolderFocus);
-        file_list_area(top + 6, files_left, list_height, width - folder_width - 6, "&Files",
+        const auto files_area = file_list_area(top + 6, files_left, list_height, width - folder_width - 6, "&Files",
                        files, file_selected, file_scroll, focus == FilesFocus, &metadata);
         attrset(attribute(DIALOG));
         text(top+5, left+width-26, "Size   Changed");
-        file_type_area(top + list_height + 8, left, type, format != nullptr, focus == TypeFocus);
+        const auto type_areas = file_type_area(top + list_height + 8, left, type, format != nullptr, focus == TypeFocus);
         attrset(attribute(DIALOG));
         text(top + height - 4, left + 2, clipped_file_label(error_message, width - 4));
         attrset(attribute(EDGE_DARK));
@@ -241,11 +254,39 @@ std::optional<std::string> file_dialog(const Redraw& redraw, const std::string& 
         attrset(attribute(MESSAGE));
         text(LINES-1, 1, error_message.empty() ? "Tab  Next    Enter  " + std::string(format ? "Save" : "Open") + "    Esc  Cancel    Type a letter to jump" : error_message, COLS-2);
         curs_set(focus == NameFocus ? 1 : 0);
-        if (focus == NameFocus) move(top + 2, left + 15 + std::min(width_of(to_utf8(name)), field_width - 2));
+        name_cursor = std::min(name_cursor, name.size());
+        const size_t name_first = name_cursor >= static_cast<size_t>(width-19) ? name_cursor - (width-19) + 1 : 0;
+        if (focus == NameFocus) move(top + 2, left + 15 + static_cast<int>(name_cursor-name_first));
         refresh();
+        read_input:
         wint_t key = 0;
         int status = 0;
-        const auto input = read_dialog_key(status, key);
+        auto input = read_dialog_key(status, key);
+        if (status == KEY_CODE_YES && key == KEY_MOUSE) {
+            const auto event = read_mouse();
+            if (!event) goto read_input;
+            const FileMouseAreas areas{name_area, {folder_area,files_area},type_areas,
+                button_areas(top+height-3,left,width,{format ? "Save" : "Open","Cancel"})};
+            const auto picked = pointer.update(*event,areas,{static_cast<int>(folders.size()),static_cast<int>(files.size())},folder_scroll,file_scroll);
+            if (picked.control < 0) {
+                if (picked.scrolled && !mouse_input_waiting()) continue;
+                goto read_input;
+            }
+            focus = picked.control;
+            if (focus == NameFocus) { name_cursor = std::min(name.size(),name_first+static_cast<size_t>(picked.field_column)); continue; }
+            if (focus == FolderFocus) folder_selected = picked.item;
+            if (focus == FilesFocus) {
+                file_selected = picked.item;
+                name = from_utf8(files[static_cast<size_t>(file_selected)]); name_cursor = name.size();
+            }
+            if (focus == TypeFocus) {
+                type = picked.item;
+                if (format) name = from_utf8(change_file_ending(to_utf8(name),type == 0));
+                name_cursor = name.size(); navigate(dir); continue;
+            }
+            if (!picked.accept) continue;
+            status = OK; key = L'\n'; input.key = DialogKey::Enter;
+        }
         const auto action = dialog_action(input, focus <= FilesFocus, focus >= OkFocus);
         if (status == ERR) continue;
         if (action == DialogAction::Cancel) { curs_set(1); return std::nullopt; }
@@ -289,7 +330,7 @@ std::optional<std::string> file_dialog(const Redraw& redraw, const std::string& 
             return path.string();
         }
         if (focus == NameFocus) {
-            edit_file_name(status, key, name);
+            edit_file_name(status, key, name, name_cursor);
             if (status == KEY_CODE_YES && key == KEY_DOWN) focus = FolderFocus;
             name_type();
         } else if (focus == FolderFocus || focus == FilesFocus) {
@@ -302,6 +343,8 @@ std::optional<std::string> file_dialog(const Redraw& redraw, const std::string& 
                 const int step = key == KEY_UP || key == KEY_PPAGE ? -1 : 1;
                 selected = std::clamp(selected + step, 0, static_cast<int>(folders.size()) - 1);
             }
+            auto& scroll = focus == FolderFocus ? folder_scroll : file_scroll;
+            scroll = std::clamp(scroll, std::max(0, selected-list_height+1), selected);
             if (focus == FilesFocus && !files.empty()) {
                 const auto& file = files[static_cast<size_t>(selected)];
                 // A letter that matches no file must not fill in whichever one is highlighted.
@@ -309,7 +352,7 @@ std::optional<std::string> file_dialog(const Redraw& redraw, const std::string& 
                     folded_name(file.substr(0, 1)) == folded_name(std::string(1, static_cast<char>(key)));
                 const bool moved = status == KEY_CODE_YES && key != KEY_RESIZE;
                 // Picking a file fills in its name for good, so Tab and OK can follow.
-                if (letter_matches || moved) name = from_utf8(file);
+                if (letter_matches || moved) { name = from_utf8(file); name_cursor = name.size(); }
             }
         } else if (focus == TypeFocus) {
             if (change_file_type(status, key, input, static_cast<int>(types.size()), type)) {

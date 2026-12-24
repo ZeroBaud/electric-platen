@@ -19,7 +19,7 @@ Draft view, shortened and without colours:
  Esc  Menus    F1  About    Ctrl+S  Save    Ctrl+F  Search
 ```
 
-Version 0.0.11. Early days: editing and files work; printing is next.
+Version 0.1.0. Early days: editing and files work; printing is next.
 
 ## Features
 
@@ -112,6 +112,14 @@ Turn it off with **View > Preferences > Show splash screen**.
 | Ctrl+I (DOS) | Toggle italic; in a terminal this is Tab |
 | Ctrl+U, Ctrl+D, Ctrl+K | Toggle underline, double underline, strikethrough |
 | F1 | About |
+
+The mouse places the cursor with a click, selects by dragging, selects a word
+with a double-click, and scrolls with the wheel. Shift+click extends a selection
+when the terminal passes it through. Menus, ribbon controls, dialog controls,
+file lists and scroll bars also accept the mouse. The red title-row x closes the
+document, asking about unsaved changes, and starts an empty one.
+**View > Preferences > Mouse** switches capture off immediately and is remembered.
+Use Shift+drag for the terminal's own copying (or turn Mouse off).
 
 Menus show the active shortcuts; grey commands are not available yet.
 In dialog boxes, Tab and Shift+Tab move between controls, Space changes a

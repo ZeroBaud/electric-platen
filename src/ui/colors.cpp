@@ -170,7 +170,7 @@ void init_theme(const Palette& original) {
     const auto palette=shown_palette(original);
     // Semantic pair identifiers stay stable when the user changes a palette.
     const std::pair<Pair, ColorPart> pairs[] = {
-        {MENU, ColorPart::Menu}, {MENU_SEL, ColorPart::MenuHighlight}, {MENU_KEY, ColorPart::MenuLetter},
+        {MENU, ColorPart::Menu}, {MENU_SEL, ColorPart::MenuHighlight},
         {TEXT, ColorPart::Text}, {FRAME, ColorPart::Frame}, {BREAK, ColorPart::AutoBreak},
         {USER_BREAK, ColorPart::UserBreak}, {SECTION_BREAK, ColorPart::SectionBreak},
         {STATUS, ColorPart::Status}, {MESSAGE, ColorPart::Message}, {RIBBON, ColorPart::Ribbon},
@@ -192,6 +192,7 @@ void init_theme(const Palette& original) {
     install_pair(EDGE_DARK, {scheme_shade(palette,Color::EdgeDark), panel});
     install_tints(palette);
     install_pair(SHADOW, {scheme_shade(palette,Color::ShadowInk), scheme_shade(palette,Color::ShadowBack)});
+    install_pair(CLOSE_MARK, {Color::BrightWhite, Color::Red});
     install_pair(BUTTON, {scheme_shade(palette,Color::InkBlack), scheme_shade(palette,Color::ButtonGrey)});
     // Each surface needs its own pair because curses pairs also fix the background.
     const std::pair<Pair, ColorPart> letter_surfaces[] = {
@@ -209,12 +210,12 @@ void init_theme(const Palette& original) {
 int attribute(Pair pair) {
     if (usable_colors()) {
         int result = pair_attribute(pair);
-        if (pair == FRAME || pair == MENU_KEY) result |= A_BOLD;
+        if (pair == FRAME || pair == CLOSE_MARK) result |= A_BOLD;
         return result;
     }
     switch (pair) {
         case MENU: case STATUS: case MESSAGE: case RIBBON: case RULER: case DIALOG: return A_REVERSE;
-        case MENU_KEY: return A_REVERSE | A_UNDERLINE;
+        case CLOSE_MARK: return A_REVERSE | A_BOLD;
         case BREAK: return A_DIM;
         case FRAME: return A_BOLD;
         default: return A_NORMAL;

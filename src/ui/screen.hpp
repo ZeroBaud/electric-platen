@@ -44,6 +44,8 @@ private:
     void draw_ruler(const ui::ViewGeometry& view, bool everything);
     void draw_page(const ui::ViewGeometry& view, bool everything);
     void draw_scroll_bars(const ui::ViewGeometry& view);
+    // Reuse the horizontal track in both views with their actual document widths.
+    void draw_horizontal_bar(const ui::ViewGeometry& view, int total, bool everything = false);
     void draw_status_bar(const ui::ViewGeometry& view, bool everything);
     // One row of the document window as last drawn; equal pictures need no redrawing.
     struct RowPicture {
@@ -67,6 +69,7 @@ private:
         int left = 0; // Screen left edge after horizontal scrolling.
         int width = 0; // Visible cells, clipped to the viewport.
     };
+    size_t drawn_layout_first_row_ = 0, drawn_layout_first_column_ = 0; // Mouse scrolling changes origins before drawing.
     size_t drawn_layout_revision_ = 0; // Cursor-only keys reuse the entire visible page picture.
     bool drawn_layout_selected_ = false; // Clearing a selection must repaint its old highlight.
     std::string drawn_layout_status_; // Printed-page status changes independently of text rows.
@@ -126,7 +129,18 @@ private:
     bool picture_found_ = false;
     void draw();                 // draw_base, cursor, refresh
     void handle_key(int status, wint_t key);
-    void open_menu(int menu);    // -1: just highlight the bar
+    // Route portable pointer events without adding driver work to ordinary keys.
+    void handle_mouse(const ui::MouseEvent& event);
+    // Scroll the viewport while retaining the stored editing position.
+    void mouse_scroll(int rows, int columns = 0);
+    // Paint a wheel-scrolled Draft viewport while leaving the editing position alone.
+    void draw_mouse_draft();
+    bool mouse_viewport_ = false; // Mouse scrolling may leave the caret outside the viewport.
+    ui::MouseButton mouse_button_; // Match ribbon and close-mark releases to their presses.
+    ui::MouseScroll vertical_mouse_, horizontal_mouse_; // Preserve each thumb's grab point.
+    std::optional<ui::MouseEvent> edge_drag_; // Repeat edge scrolling while a held pointer stays still.
+    bool mouse_selecting_ = false; // Only a press in document text starts a selection drag.
+    void open_menu(int menu, bool held = false);    // -1: just highlight the bar
     void command(int id);
     bool confirm_discard();      // true if it's fine to lose unsaved edits
     void do_open();

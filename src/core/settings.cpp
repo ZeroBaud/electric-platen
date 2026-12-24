@@ -15,8 +15,9 @@ struct SettingName {
 };
 
 // Keep file names in one list so reading and writing always agree.
-constexpr std::array<SettingName, 14> kSettingNames = {{
+constexpr std::array<SettingName, 15> kSettingNames = {{
     {"splash_screen", &ViewSettings::splash_screen},
+    {"mouse", &ViewSettings::mouse},
     {"layout", &ViewSettings::layout},
     {"ruler", &ViewSettings::ruler}, {"ribbon", &ViewSettings::ribbon},
     {"status_bar", &ViewSettings::status_bar},

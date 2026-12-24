@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 # The one place the version is set (the maintainer chooses it).
-project(electric_platen VERSION 0.0.11 LANGUAGES CXX)
+project(electric_platen VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -46,8 +46,11 @@ option(EP_ASSEMBLY "Use 386 assembly for DOS screen loops" ${EP_DOS})
 if(EP_DOS AND EP_ASSEMBLY)
   enable_language(ASM)
 endif()
-add_executable(ep
-  src/ui/main.cpp
+add_library(ep_ui STATIC
+  src/ui/mouse.cpp
+  src/ui/mouse_drawing.cpp
+  src/ui/mouse_position.cpp
+  src/ui/screen_mouse.cpp
   # The editor screen
   src/ui/screen.cpp
   src/ui/layout_view.cpp
@@ -61,21 +64,28 @@ add_executable(ep
   src/ui/dialogs.cpp
   src/ui/color_dialog.cpp
   src/ui/file_dialog.cpp
+  src/ui/file_mouse.cpp
   src/ui/search_dialog.cpp
   src/ui/splash.cpp
 )
-target_include_directories(ep PRIVATE ${CURSES_INCLUDE_DIRS})
-target_compile_definitions(ep PRIVATE NCURSES_WIDECHAR=1 EP_VERSION="${PROJECT_VERSION}")
-target_link_libraries(ep PRIVATE ep_core ${CURSES_LIBRARIES})
+add_executable(ep src/ui/main.cpp)
+target_include_directories(ep_ui PUBLIC ${CURSES_INCLUDE_DIRS})
+target_compile_definitions(ep_ui PUBLIC NCURSES_WIDECHAR=1 EP_VERSION="${PROJECT_VERSION}")
+target_link_libraries(ep_ui PUBLIC ep_core ${CURSES_LIBRARIES})
+target_link_libraries(ep PRIVATE ep_ui)
 
 enable_testing()
 add_executable(ep_tests tests/tests.cpp)
 target_link_libraries(ep_tests PRIVATE ep_core)
+add_executable(mouse_tests tests/mouse_tests.cpp)
+target_link_libraries(mouse_tests PRIVATE ep_ui)
+add_test(NAME mouse COMMAND mouse_tests)
 if(EP_DOS)
-  add_executable(dos_screen_tests tests/dos_screen_tests.cpp src/ui/colors.cpp src/ui/tui.cpp)
+  add_executable(dos_screen_tests tests/dos_screen_tests.cpp src/ui/colors.cpp src/ui/tui.cpp src/ui/mouse.cpp)
   target_include_directories(dos_screen_tests PRIVATE src ${CURSES_INCLUDE_DIRS})
   target_link_libraries(dos_screen_tests PRIVATE ep_core ${CURSES_LIBRARIES})
-  foreach(screen_target ep dos_screen_tests)
+  target_compile_definitions(ep_ui PRIVATE EP_ASSEMBLY=$<BOOL:${EP_ASSEMBLY}>)
+  foreach(screen_target ep dos_screen_tests mouse_tests)
     target_link_options(${screen_target} PRIVATE -Wl,--wrap=refresh,--wrap=wrefresh,--wrap=doupdate)
     target_compile_definitions(${screen_target} PRIVATE EP_ASSEMBLY=$<BOOL:${EP_ASSEMBLY}>)
     if(EP_ASSEMBLY)

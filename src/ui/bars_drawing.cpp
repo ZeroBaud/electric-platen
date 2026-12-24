@@ -8,6 +8,7 @@
 
 #include "core/utf8.hpp"
 #include "ui/appearance.hpp"
+#include "ui/mouse_furniture.hpp"
 
 namespace ep {
 
@@ -25,14 +26,15 @@ void Screen::draw_ribbon(const ui::ViewGeometry& view, bool everything) {
         const auto font = font_label(printer_, current_format);
         ui::fill(view.ribbon_row, 0, 1, COLS, ui::RIBBON);
         attrset(ui::attribute(ui::RIBBON));
-        ui::text(view.ribbon_row, 2, "Font");
         const int font_width = std::min(ui::width_of(font)+2, 29);
+        const auto fields = ui::ribbon_fields(view.ribbon_row,font_width);
+        ui::text(fields[0].top, fields[0].left, "Font");
         ui::fill(view.ribbon_row, 8, 1, font_width+1, ui::FIELD);
         attrset(ui::attribute(ui::FIELD));
         ui::text(view.ribbon_row, 9, font, font_width-2);
         ui::text(view.ribbon_row, 8+font_width, "▼");
         attrset(ui::attribute(ui::RIBBON));
-        ui::text(view.ribbon_row, 12+font_width, "Size");
+        ui::text(fields[1].top, fields[1].left, "Size");
         ui::fill(view.ribbon_row, 18+font_width, 1, 9, ui::FIELD);
         attrset(ui::attribute(ui::FIELD));
         ui::text(view.ribbon_row, 19+font_width, size_label(current_format), 7);
@@ -40,13 +42,13 @@ void Screen::draw_ribbon(const ui::ViewGeometry& view, bool everything) {
             // Bold, italic and underline indicators at the right, lit when on.
             const CharacterField fields[] = {CharacterField::Bold, CharacterField::Italic, CharacterField::Underline};
             const char* labels[] = {" B ", " I ", " U "};
-            const int columns_from_right[] = {14, 10, 6};
+            const auto areas = ui::ribbon_buttons(view.ribbon_row, COLS);
             for (int indicator = 0; indicator < 3; ++indicator) {
                 bool is_on = character_value(current_format, fields[indicator]);
                 if (fields[indicator] == CharacterField::Underline)
                     is_on = is_on || character_value(current_format, CharacterField::DoubleUnderline);
                 attrset(ui::attribute(is_on ? ui::BUTTON_SEL : ui::BUTTON) | (is_on ? A_BOLD : A_NORMAL));
-                ui::text(view.ribbon_row, COLS - columns_from_right[indicator], labels[indicator]);
+                ui::text(view.ribbon_row, areas[indicator].left, labels[indicator]);
             }
         }
     }
@@ -57,7 +59,10 @@ void Screen::draw_title(const ui::ViewGeometry& view, bool everything) {
     if (differs(drawn_title_, title, everything)) {
         ui::fill(view.window_top, 0, 1, COLS, ui::FRAME);
         attrset(ui::attribute(ui::FRAME));
-        ui::text(view.window_top, std::max(1, (COLS-ui::width_of(title))/2), title, COLS-2);
+        ui::text(view.window_top, std::max(1, (COLS-ui::width_of(title))/2), title, COLS-6);
+        const auto close = ui::close_area(view.window_top, COLS);
+        attrset(ui::attribute(ui::CLOSE_MARK) | A_BOLD);
+        ui::text(close.top, close.left, " x ");
     }
 }
 
@@ -87,36 +92,44 @@ void Screen::draw_ruler(const ui::ViewGeometry& view, bool everything) {
 void Screen::draw_scroll_bars(const ui::ViewGeometry& view) {
     const auto& settings = settings_.view;
     const Layout& layout = editor_.layout();
-    const int height = view.text_height, width = view.text_width;
+    const int height = view.text_height;
     const size_t page_width = static_cast<size_t>(layout.widest_columns());
     // Scroll bars: right border (vertical) and bottom border (horizontal).
     if (settings.vertical_scroll && height >= 3) {
-        const int track = height - 2;
+        const auto bounds = ui::vertical_bar_area(view.text_top,height,COLS);
+        const int track = bounds.height - 2;
         const auto thumb = ui::scroll_thumb(static_cast<int>(std::max<size_t>(layout.last_known_rows(), 1)), height, static_cast<int>(first_row_), track);
         if (thumb.offset != drawn_thumbs_[0] || thumb.length != drawn_thumbs_[1]) {
             drawn_thumbs_[0] = thumb.offset;
             drawn_thumbs_[1] = thumb.length;
             attrset(ui::attribute(ui::FRAME));
-            mvaddch(view.text_top, COLS - 1, ACS_UARROW);
-            mvaddch(view.text_top + height - 1, COLS - 1, ACS_DARROW);
-            mvvline(view.text_top + 1, COLS - 1, ' ' | ui::attribute(ui::BUTTON), track);
+            mvaddch(bounds.top, bounds.left, ACS_UARROW);
+            mvaddch(bounds.top + bounds.height - 1, bounds.left, ACS_DARROW);
+            mvvline(bounds.top + 1, bounds.left, ' ' | ui::attribute(ui::BUTTON), track);
             for (int cell = 0; cell < thumb.length; ++cell)
-                mvaddch(view.text_top + 1 + thumb.offset + cell, COLS - 1, ' ' | A_REVERSE);
+                mvaddch(bounds.top + 1 + thumb.offset + cell, bounds.left, ' ' | A_REVERSE);
         }
     }
-    if (settings.horizontal_scroll && page_width > static_cast<size_t>(width) && COLS >= 6) {
-        const int bar_row = view.window_bottom;
-        const int track = COLS - 4;
-        const auto thumb = ui::scroll_thumb(static_cast<int>(page_width), width, static_cast<int>(first_column_), track);
-        if (thumb.offset != drawn_thumbs_[2] || thumb.length != drawn_thumbs_[3]) {
+    if (settings.horizontal_scroll) draw_horizontal_bar(view, static_cast<int>(page_width));
+}
+
+// One bar geometry serves Draft, Layout and pointer dragging.
+void Screen::draw_horizontal_bar(const ui::ViewGeometry& view, int total, bool everything) {
+    const int width = view.text_width;
+    if (total > width && COLS >= 6) {
+        const auto bounds = ui::horizontal_bar_area(view.window_bottom,COLS);
+        const int bar_row = bounds.top;
+        const int track = bounds.width - 2;
+        const auto thumb = ui::scroll_thumb(total, width, static_cast<int>(first_column_), track);
+        if (everything || thumb.offset != drawn_thumbs_[2] || thumb.length != drawn_thumbs_[3]) {
             drawn_thumbs_[2] = thumb.offset;
             drawn_thumbs_[3] = thumb.length;
             attrset(ui::attribute(ui::FRAME));
-            mvaddch(bar_row, 1, ACS_LARROW);
-            mvaddch(bar_row, COLS - 2, ACS_RARROW);
-            mvhline(bar_row, 2, ACS_CKBOARD, track);
+            mvaddch(bar_row, bounds.left, ACS_LARROW);
+            mvaddch(bar_row, bounds.left+bounds.width-1, ACS_RARROW);
+            mvhline(bar_row, bounds.left+1, ACS_CKBOARD, track);
             for (int cell = 0; cell < thumb.length; ++cell)
-                mvaddch(bar_row, 2 + thumb.offset + cell, ' ' | A_REVERSE);
+                mvaddch(bar_row, bounds.left+1 + thumb.offset + cell, ' ' | A_REVERSE);
         }
     }
 }

@@ -58,6 +58,14 @@ Modelled on Word for DOS 5.5:
 - Pull-down menus: Alt plus a letter opens one; Esc or F10 selects the
   menu bar, for terminals that don't pass on Alt or function keys. Commands not built yet are shown greyed out, so the
   menus already have their final shape.
+- Mouse support is built: document click/drag/word selection in Draft and Layout,
+  menus, ribbon, dialogs, lists and both scroll bars. Pointer hits use the drawing's
+  cell bounds and Layout's existing position mapping. Keyboard access remains complete.
+  Mouse is on by default and saved with the view settings; disabling it releases
+  terminal capture immediately. Linux uses ncurses with button-event tracking and
+  SGR coordinates; native PDCurses movement is kept behind curses.hpp. Presses are
+  paired by elapsed time without delaying single clicks. Direct DOS video writes
+  hide the mouse driver's pointer once; it returns when the mouse is used.
 - Dialog boxes share a screen-independent key policy and one button-row renderer.
   The common keyboard rules are described in [Use](../README.md#use).
 - Automatic page boundaries are solid rules labelled "page N" near the

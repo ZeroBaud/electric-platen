@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "core/settings.hpp"
+#include "ui/mouse.hpp"
 #include "core/editor.hpp"
 
 namespace ep::ui {
@@ -17,7 +18,7 @@ namespace ep::ui {
 enum Pair : short {
     MENU = 1,       // menu bar and pull-downs: black on white
     MENU_SEL,       // highlighted menu item: white on black
-    MENU_KEY,       // a menu's hot letter
+    CLOSE_MARK,     // Red title button has its own pair so modal samples cannot recolour it.
     TEXT,           // document window: white on blue
     FRAME,          // window border and title: white on blue, bold
     BREAK,          // line where the text fills a page: cyan on blue
@@ -95,7 +96,11 @@ class MenuBar {
 public:
     explicit MenuBar(std::vector<Menu> menus) : menus_(std::move(menus)) {}
     void draw(int highlighted = -1) const;
-    int run(int start, const std::function<void()>& redraw, const std::function<void(const std::string&)>& help);
+    int run(int start, const std::function<void()>& redraw, const std::function<void(const std::string&)>& help, bool held = false);
+    // Share the actual pull-down bounds with hit testing and regression tests.
+    MouseRect items_area(int menu, int columns = 0) const;
+    // Resolve titles using the same columns as the menu painter.
+    int menu_at(int row, int column, int columns = 0) const;
     int menu_for_key(wchar_t letter) const;   // Alt+letter -> menu index, or -1
 
 private:
@@ -103,8 +108,8 @@ private:
     // menu_step is then how many menus to move along, or 0 to close the menu.
     // `item` is the item highlighted; -1 picks the first.
     int pull_down(int menu, int& item, const std::function<void()>& redraw,
-                  const std::function<void(const std::string&)>& help, int& menu_step);
-    int column_of(int menu) const;
+                  const std::function<void(const std::string&)>& help, int& menu_step, bool& held);
+    int column_of(int menu, int columns = 0) const;
     std::vector<Menu> menus_;
 };
 

@@ -56,10 +56,9 @@ int draw_label(int row, int column, const std::string& label_text, int base_attr
 // elsewhere in the box, brackets mark the one that Enter presses.
 void buttons_row(int row, int dialog_left, int dialog_width, const std::vector<std::string>& buttons,
                  int focus, int disabled, int default_button) {
-    int total = 0;
-    for (const auto& button : buttons) total += width_of(strip_ampersand(button)) + 6;
-    int column = dialog_left + std::max(dialog_width - total - 3, 1);
+    const auto areas = button_areas(row, dialog_left, dialog_width, buttons);
     for (int button_index = 0; button_index < static_cast<int>(buttons.size()); ++button_index) {
+        const int column = areas[button_index].left;
         auto label = buttons[button_index];
         if (label == "Yes" || label == "No") label = "&" + label;
         const bool enter_presses = focus < 0 && button_index == default_button;
@@ -69,9 +68,30 @@ void buttons_row(int row, int dialog_left, int dialog_width, const std::vector<s
         text(row, column + width_of(strip_ampersand(label)) + 4, symbol(Symbol::HalfLower));
         for (int cell = 0; cell < width_of(strip_ampersand(label)) + 4; ++cell)
             text(row + 1, column + 1 + cell, symbol(Symbol::HalfUpper));
-        column += width_of(strip_ampersand(label)) + 6;
+
     }
     attrset(A_NORMAL);
+}
+
+std::vector<MouseRect> button_areas(int row, int left, int width, const std::vector<std::string>& labels) {
+    int total = 0;
+    for (const auto& label : labels) total += width_of(strip_ampersand(label)) + 6;
+    int column = left + std::max(width - total - 3, 1);
+    std::vector<MouseRect> areas;
+    for (const auto& label : labels) {
+        const int cells = width_of(strip_ampersand(label)) + 4;
+        areas.push_back({row, column, 1, cells});
+        column += cells + 2;
+    }
+    return areas;
+}
+int button_at(const MouseEvent& event, int row, int left, int width,
+              const std::vector<std::string>& labels, int disabled) {
+    const auto areas = button_areas(row, left, width, labels);
+    for (size_t button = 0; button < areas.size(); ++button)
+        if (static_cast<int>(button) != disabled && areas[button].contains(event.row, event.column))
+            return static_cast<int>(button);
+    return -1;
 }
 
 // The keys that work right now, on the bottom line of the screen.

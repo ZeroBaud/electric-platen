@@ -53,12 +53,14 @@ int Screen::run() {
 #ifdef NCURSES_VERSION
     set_escdelay(25);
 #endif
+    ui::MouseTerminalExit terminal_exit;
     initscr();
     ui::init_theme(settings_.palette);
     if (!settings_.unknown_scheme.empty()) message_ = "Unknown colour scheme: " + settings_.unknown_scheme + "; using Platen";
     raw();     // Ctrl-S and Ctrl-Q reach the editor instead of freezing the screen
     noecho();
     keypad(stdscr, TRUE);
+    ui::MouseSession mouse_session(settings_.view.mouse);
 #ifdef NCURSES_VERSION
     // xterm's Shift+vertical arrows are not standard terminfo cursor keys.
     define_key("\033[1;2A", KEY_SR);
@@ -77,8 +79,12 @@ int Screen::run() {
         draw();
         if (settle_while_idle()) continue; // Something changed: draw it.
         wint_t key = 0;
+        if (edge_drag_) timeout(60);
         int status = get_wch(&key);
-        if (status == ERR) continue;
+        if (status == ERR) {
+            if (edge_drag_) { const auto event = *edge_drag_; handle_mouse(event); }
+            continue;
+        }
         if (!settings_.view.layout) show_key_first(status, key);
         handle_key(status, key);
         // Take in everything typed meanwhile before drawing: the PC keyboard
@@ -99,6 +105,7 @@ int Screen::run() {
     clear();
     refresh();
 #endif
+    ui::enable_mouse(false);
     ui::restore_screen_colors();
     endwin();
     return 0;
@@ -115,6 +122,7 @@ void Screen::draw_behind() {
     // What is on the screen can stay, unless the hidden menu bar now needs its row.
     if (!settings_.view.menu) screen_valid_ = false;
     if (settings_.view.layout) draw_layout();
+    else if (mouse_viewport_) draw_mouse_draft();
     else draw_base();
     // Whatever asked for this draws over it next.
     screen_valid_ = false;
@@ -166,9 +174,9 @@ void Screen::draw() {
     if (settings_.view.layout) {
         editor_.view_width(COLS > 80 ? std::max(1, std::min(COLS - 12, 160) - 4) : 1);
         draw_layout();
-    } else draw_base();
+    } else if (mouse_viewport_) draw_mouse_draft();
+    else draw_base();
     screen_valid_ = true;
-    curs_set(1);
     move_to_cursor();
     refresh();
 }
@@ -178,15 +186,31 @@ void Screen::move_to_cursor() {
     const auto view = geometry();
     if (settings_.view.layout) {
         const auto place = editor_.page_view().locate(editor_.line(), editor_.document(), editor_.layout());
+        if (place.row < first_row_ || place.row >= first_row_+view.text_height ||
+            place.left+editor_.column()-1 < first_column_ || place.left+editor_.column()-1 >= first_column_+view.text_width) {
+            curs_set(0); return;
+        }
+        curs_set(1);
         move(view.text_top + static_cast<int>(place.row - first_row_),
              view.text_left + place.left + static_cast<int>(editor_.column() - 1) - static_cast<int>(first_column_));
         return;
     }
-    move(view.text_top + static_cast<int>(editor_.layout().row_of(editor_.line()) - first_row_),
+    const size_t row = editor_.layout().row_of(editor_.line());
+    if (row < first_row_ || row >= first_row_+view.text_height || editor_.column()-1 < first_column_ ||
+        editor_.column()-1 >= first_column_+view.text_width) { curs_set(0); return; }
+    curs_set(1);
+    move(view.text_top + static_cast<int>(row - first_row_),
          view.text_left + static_cast<int>(editor_.column() - 1 - first_column_));
 }
 
 void Screen::handle_key(int status, wint_t key) {
+    if (status == KEY_CODE_YES && key == KEY_MOUSE) {
+        if (auto event = ui::read_mouse()) handle_mouse(*event);
+        return;
+    }
+    mouse_selecting_ = false;
+    if (edge_drag_) { edge_drag_.reset(); timeout(-1); }
+    mouse_viewport_ = false;
     message_.clear();
     for (const auto& shortcut : shortcuts)
         if (shortcut.key == key && shortcut.special == (status == KEY_CODE_YES)) {
@@ -234,6 +258,7 @@ void Screen::handle_key(int status, wint_t key) {
             wint_t next_key = 0;
             int next_status = get_wch(&next_key);
             timeout(-1);
+            if (next_status == KEY_CODE_YES) ungetch(static_cast<int>(next_key));
             int menu_index = (next_status == OK) ? menu_bar_.menu_for_key(static_cast<wchar_t>(next_key)) : -1;
             if (next_status == OK && menu_index < 0 && next_key >= 32) {
                 beep();   // Alt plus a letter no menu uses

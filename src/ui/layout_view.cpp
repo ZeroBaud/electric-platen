@@ -1,6 +1,8 @@
 // Editable sheets: page placement is separate from the shared Draft line renderer.
 #include "ui/screen_parts.hpp"
 #include "core/utf8.hpp"
+#include "ui/mouse_position.hpp"
+#include "ui/mouse_furniture.hpp"
 #include <algorithm>
 
 namespace ep {
@@ -71,7 +73,8 @@ void Screen::draw_layout() {
     const auto& document = editor_.document();
     auto& pages = editor_.page_view();
     const auto cursor = pages.locate(editor_.line(), document, layout);
-    const size_t previous_row = first_row_, previous_column = first_column_;
+    const size_t previous_row = drawn_layout_first_row_, previous_column = drawn_layout_first_column_;
+    if (!mouse_viewport_) {
     // Bring the bar and space above the text into view too; the cursor itself comes first.
     first_row_ = std::min(first_row_, pages.top_row(editor_.line(), document, layout));
     if (cursor.row >= first_row_ + static_cast<size_t>(view.text_height))
@@ -80,6 +83,7 @@ void Screen::draw_layout() {
     if (cursor_column < first_column_) first_column_ = cursor_column;
     if (cursor_column >= first_column_ + static_cast<size_t>(view.text_width))
         first_column_ = cursor_column - static_cast<size_t>(view.text_width) + 1;
+    }
     const bool same_window = screen_valid_ && drawn_lines_ == LINES && drawn_columns_ == COLS &&
         drawn_settings_ == settings_.view && previous_column == first_column_;
     // Window rows, first to end, that hold nothing yet: those that scrolling a few lines uncovered.
@@ -149,6 +153,8 @@ void Screen::draw_layout() {
             !wanted[slot].picture.same_as(layout_pictures_[earlier[slot]].picture))
             draw_layout_line(wanted[slot]);
     layout_pictures_ = std::move(wanted);
+    drawn_layout_first_row_ = first_row_;
+    drawn_layout_first_column_ = first_column_;
     drawn_layout_revision_ = layout.revision();
     drawn_layout_selected_ = editor_.has_selection();
     draw_layout_bars(view, everything);
@@ -212,6 +218,7 @@ void Screen::draw_layout_background(const ui::ViewGeometry& view, int screen_top
 
 // Reuse existing furniture while supplying printed-page status and scroll totals.
 void Screen::draw_layout_bars(const ui::ViewGeometry& view, bool everything) {
+    if (settings_.view.horizontal_scroll) draw_horizontal_bar(view,editor_.layout().widest_columns()+4,everything);
     if (settings_.view.ribbon) draw_ribbon(view, everything);
     if (settings_.view.window_borders) draw_title(view, everything);
     if (settings_.view.ruler) draw_ruler(view, everything);
@@ -229,19 +236,18 @@ void Screen::draw_layout_bars(const ui::ViewGeometry& view, bool everything) {
         }
     }
     if (settings_.view.vertical_scroll) {
-        const auto& last = editor_.page_view().at_row(first_row_, editor_.document(), editor_.layout());
-        const int total = static_cast<int>(std::max<size_t>(last.top + static_cast<size_t>(last.height + 4),
-            editor_.page_view().known_pages() * static_cast<size_t>(last.height + 4)));
+        const int total = static_cast<int>(ui::layout_scroll_rows(editor_,first_row_));
+        const auto bounds = ui::vertical_bar_area(view.text_top,view.text_height,COLS);
         const auto thumb = ui::scroll_thumb(total, view.text_height, static_cast<int>(first_row_), view.text_height - 2);
         if (everything || thumb.offset != drawn_thumbs_[0] || thumb.length != drawn_thumbs_[1]) {
             drawn_thumbs_[0] = thumb.offset;
             drawn_thumbs_[1] = thumb.length;
             attrset(ui::attribute(ui::FRAME));
-            mvvline(view.text_top, COLS - 1, ACS_CKBOARD, view.text_height);
-            mvaddch(view.text_top, COLS - 1, ACS_UARROW);
-            mvaddch(view.text_top + view.text_height - 1, COLS - 1, ACS_DARROW);
+            mvvline(bounds.top, bounds.left, ACS_CKBOARD, view.text_height);
+            mvaddch(bounds.top, bounds.left, ACS_UARROW);
+            mvaddch(bounds.top + bounds.height - 1, bounds.left, ACS_DARROW);
             for (int cell = 0; cell < thumb.length; ++cell)
-                mvaddch(view.text_top + 1 + thumb.offset + cell, COLS - 1, ' ' | A_REVERSE);
+                mvaddch(bounds.top + 1 + thumb.offset + cell, bounds.left, ' ' | A_REVERSE);
         }
     }
     const std::string help = !help_override_.empty() ? help_override_ : !message_.empty() ? message_ :
