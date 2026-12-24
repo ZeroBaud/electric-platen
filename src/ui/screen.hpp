@@ -49,6 +49,7 @@ private:
     ui::MenuBar menu_bar_;
     size_t first_row_ = 0;     // first window row shown (rows include page-break lines)
     size_t first_column_ = 0;    // first column shown, for windows narrower than a line
+    std::string startup_warning_; // Opening warnings wait until curses is ready.
     std::string message_;
     std::string help_override_;   // help line while a menu is open
     bool quit_ = false;

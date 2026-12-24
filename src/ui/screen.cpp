@@ -16,21 +16,78 @@ namespace ep {
 
 namespace {
 
+// Wrap messages within the smallest supported screen, reserving room for buttons.
+std::vector<std::string> message_lines(const std::string& text) {
+    std::vector<std::string> lines;
+    size_t cursor = 0;
+    while (cursor < text.size()) {
+        const size_t newline = text.find('\n', cursor);
+        const size_t end = std::min(newline, text.size());
+        std::vector<std::string> item_lines;
+        while (cursor < end) {
+            size_t length = std::min(size_t{64}, end - cursor);
+            if (cursor + length < end) {
+                const size_t space = text.rfind(' ', cursor + length);
+                if (space != std::string::npos && space > cursor) length = space - cursor;
+            }
+            item_lines.push_back(text.substr(cursor, length));
+            cursor += length;
+            while (cursor < end && text[cursor] == ' ') ++cursor;
+        }
+        if (lines.size() + item_lines.size() > 15) {
+            // Count remaining list entries, rather than their wrapped screen lines.
+            const size_t remaining = 1 + static_cast<size_t>(
+                std::count(text.begin() + static_cast<std::ptrdiff_t>(end), text.end(), '\n'));
+            lines.push_back("and " + std::to_string(remaining) + " more");
+            break;
+        }
+        lines.insert(lines.end(), item_lines.begin(), item_lines.end());
+        cursor = end + 1;
+    }
+    return lines;
+}
+
 constexpr int kEsc = 27;
 
 // Commands shared by the menus and their dispatcher.
 enum Command {
     // Working now
     NEW = 1, OPEN, SAVE, SAVE_AS, EXIT, ABOUT, PRINTER_SETUP, RULER, RIBBON, STATUS_BAR, PREFERENCES,
-    // Shown greyed out until they are built
-    PRINT, PRINT_PREVIEW, UNDO, CUT, COPY, PASTE, SEARCH, REPLACE, PAGE_BREAK,
+    // Editing commands and remaining menu placeholders
+    REDO, SELECT_ALL, FIND_NEXT, PRINT, PRINT_PREVIEW, UNDO, CUT, COPY, PASTE, SEARCH, REPLACE, PAGE_BREAK,
     CHARACTER, PARAGRAPH, MARGINS, SPELLING, WORD_COUNT, LAYOUT,
 };
 
+// One editable binding table supplies dispatch and menu labels.
+struct Shortcut {
+    int command;
+    wint_t key;
+    bool special;
+    const char* label;
+    std::optional<CharacterField> field = {};
+};
+// Terminal Ctrl+H is Backspace; native ports can assign it here.
+const std::vector<Shortcut> shortcuts = {
+    {UNDO, 26, false, "Ctrl+Z"}, {REDO, 25, false, "Ctrl+Y"},
+    {CUT, 24, false, "Ctrl+X"}, {COPY, 3, false, "Ctrl+C"}, {PASTE, 22, false, "Ctrl+V"},
+    {SELECT_ALL, 1, false, "Ctrl+A"}, {SEARCH, 6, false, "Ctrl+F"},
+    {FIND_NEXT, KEY_F(3), true, "F3"}, {NEW, 14, false, "Ctrl+N"},
+    {OPEN, 15, false, "Ctrl+O"}, {SAVE, 19, false, "Ctrl+S"}, {EXIT, 17, false, "Ctrl+Q"},
+    {ABOUT, KEY_F(1), true, "F1"},
+    {CHARACTER, 2, false, "Ctrl+B", CharacterField::Bold},
+    {CHARACTER, 20, false, "Ctrl+T", CharacterField::Italic},
+    {CHARACTER, 21, false, "Ctrl+U", CharacterField::Underline},
+    {CHARACTER, 4, false, "Ctrl+D", CharacterField::DoubleUnderline},
+    {CHARACTER, 11, false, "Ctrl+K", CharacterField::Strike},
+#if defined(_WIN32) || defined(__DJGPP__)
+    {REPLACE, 8, false, "Ctrl+H"},
+#endif
+};
+
 // Build menu marks from the current settings whenever a menu is opened.
-std::vector<ui::Menu> menus(const ViewSettings& settings) {
+std::vector<ui::Menu> menus(const ViewSettings& settings, const Editor& editor) {
     using ui::MenuItem;
-    return {
+    std::vector<ui::Menu> result = {
         {"&File", {
             {"&New", NEW, "Starts a new, empty document"},
             {"&Open...", OPEN, "Opens an existing document"},
@@ -44,14 +101,20 @@ std::vector<ui::Menu> menus(const ViewSettings& settings) {
             {"E&xit", EXIT, "Leaves Electric Platen"},
         }},
         {"&Edit", {
-            {"&Undo", UNDO, "Reverses the last change", false},
+            {"&Undo", UNDO, "Reverses the last change", editor.can_undo(), false, "", "nothing to undo"},
+            {"Re&do", REDO, "Restores the last undone change", editor.can_redo(), false, "", "nothing to redo"},
             {"", 0, ""},
-            {"Cu&t", CUT, "Removes the selection to the scrap", false},
-            {"&Copy", COPY, "Copies the selection to the scrap", false},
-            {"&Paste", PASTE, "Inserts the scrap", false},
+            {"Cu&t", CUT, "Moves the selection to the clipboard",
+             editor.has_selection(), false, "", "select text first"},
+            {"&Copy", COPY, "Copies the selection to the clipboard",
+             editor.has_selection(), false, "", "select text first"},
+            {"&Paste", PASTE, "Inserts the clipboard's text", editor.can_paste(), false, "", "nothing copied yet"},
+            {"Select &All", SELECT_ALL, "Selects the whole document",
+             editor.document().end() != Position{}, false, "", "the document is empty"},
             {"", 0, ""},
-            {"&Search...", SEARCH, "Finds text", false},
-            {"&Replace...", REPLACE, "Finds and replaces text", false},
+            {"&Search...", SEARCH, "Finds text"},
+            {"Find &Next", FIND_NEXT, "Repeats the search", !editor.search.text.empty(), false, "", "search for something first"},
+            {"&Replace...", REPLACE, "Finds and replaces text"},
         }},
         {"&View", {
             {"&Ruler", RULER, "Shows a fixed-pitch ruler above the text", true, settings.ruler},
@@ -76,6 +139,11 @@ std::vector<ui::Menu> menus(const ViewSettings& settings) {
             {"&About Electric Platen...", ABOUT, "Shows the version and what Electric Platen is"},
         }},
     };
+    for (auto& menu : result)
+        for (auto& item : menu.items)
+            for (const auto& shortcut : shortcuts)
+                if (shortcut.command == item.command && !shortcut.field) item.shortcut = shortcut.label;
+    return result;
 }
 
 // One row of the document window: a line of text, or the rule drawn between pages.
@@ -193,7 +261,7 @@ char32_t with_capitals(char32_t character, const FormatBytes& char_format) {
 }  // namespace
 
 Screen::Screen(std::string start_file, std::string printer_folder, const std::string& program_path) :
-    printer_folder_(std::move(printer_folder)), menu_bar_(menus(settings_.view)) {
+    printer_folder_(std::move(printer_folder)), menu_bar_(menus(settings_.view, editor_)) {
     try {
         settings_path_ = settings_path(program_path);
         if (std::filesystem::exists(settings_path_)) settings_ = parse_settings(read_file(settings_path_));
@@ -213,10 +281,10 @@ Screen::Screen(std::string start_file, std::string printer_folder, const std::st
     if (start_file.empty()) return;
     if (std::filesystem::exists(start_file)) {
         try {
-            message(editor_.load(start_file));
+            startup_warning_ = editor_.load(start_file);
             last_folder_ = std::filesystem::absolute(start_file).parent_path().string();
         } catch (const std::exception& error) {
-            message(error.what());
+            startup_warning_ = error.what();
         }
     } else {
         editor_.set_filename(start_file);  // created on first save
@@ -243,6 +311,8 @@ int Screen::run() {
     define_key("\033[1;2H", KEY_SHOME);
     define_key("\033[1;2F", KEY_SEND);
 #endif
+    if (!startup_warning_.empty())
+        ui::ask(redraw(), "Open", message_lines(startup_warning_), {"OK"});
     while (!quit_) {
         draw();
         wint_t key = 0;
@@ -336,6 +406,12 @@ void Screen::draw_base() {
             continue;
         }
         const Line& line = layout.lines()[row.index];
+        if (line.footnotes) {
+            draw_rule(window_row,
+                      rule_with_label(kSingleLine, "Footnotes", page_width,
+                                      LabelPlace::Middle, first_column_, width), ui::attribute(ui::BREAK));
+            continue;
+        }
         std::u32string line_text = document[line.paragraph].substr(line.start, line.length);
         if (!line_text.empty() && is_break(line_text[0])) {
             const Position position{line.paragraph, line.start};
@@ -438,6 +514,12 @@ void Screen::draw() {
 
 void Screen::handle_key(int status, wint_t key) {
     message_.clear();
+    for (const auto& shortcut : shortcuts)
+        if (shortcut.key == key && shortcut.special == (status == KEY_CODE_YES)) {
+            if (shortcut.field) editor_.toggle_character(*shortcut.field);
+            else command(shortcut.command);
+            return;
+        }
     const size_t screen_rows = static_cast<size_t>(std::max(geometry().text_height - 1, 1));
     if (status == KEY_CODE_YES) {
         // Shift with a movement key selects; a movement key alone drops the
@@ -471,21 +553,6 @@ void Screen::handle_key(int status, wint_t key) {
         }
         return;
     }
-    // Shortcut keys for formatting. Italic is Ctrl+T because a terminal sends
-    // the same code for Ctrl+I as for Tab.
-    struct FormattingKey { wint_t key; CharacterField field; };
-    // Ctrl+letter arrives as the letter's place in the alphabet: Ctrl+B is 2.
-    const FormattingKey formatting_keys[] = {
-        {L'B' - L'@', CharacterField::Bold}, {L'T' - L'@', CharacterField::Italic},
-        {L'U' - L'@', CharacterField::Underline}, {L'D' - L'@', CharacterField::DoubleUnderline},
-        {L'K' - L'@', CharacterField::Strike},
-    };
-    for (const auto& shortcut : formatting_keys) {
-        if (key == shortcut.key) {
-            editor_.toggle_character(shortcut.field);
-            return;
-        }
-    }
     switch (key) {
         case kEsc: {
             // Alt+letter arrives as Esc then the letter; Esc alone selects the bar.
@@ -513,7 +580,7 @@ void Screen::handle_key(int status, wint_t key) {
 }
 
 void Screen::open_menu(int menu) {
-    menu_bar_ = ui::MenuBar(menus(settings_.view));
+    menu_bar_ = ui::MenuBar(menus(settings_.view, editor_));
     menu_active_ = true;
     int id = menu_bar_.run(menu, [this] { help_override_.clear(); draw_base(); },
                        [this](const std::string& help_text) {
@@ -528,6 +595,25 @@ void Screen::open_menu(int menu) {
 
 void Screen::command(int id) {
     switch (id) {
+        case UNDO: editor_.undo(); break;
+        case REDO: editor_.redo(); break;
+        case COPY: editor_.copy(); break;
+        case CUT: editor_.cut(); break;
+        case PASTE: editor_.paste(); break;
+        case SELECT_ALL: editor_.select_all(); break;
+        case SEARCH: case REPLACE: {
+            const auto selected = editor_.selected_text();
+            if (!selected.empty()) editor_.search.text = selected;
+            ui::search_dialog([this] { draw(); }, editor_, id == REPLACE,
+                              [this](const std::string& note) { message(note); });
+            break;
+        }
+        case FIND_NEXT: {
+            bool wrapped = false;
+            if (!editor_.find_next(wrapped)) message("Text not found");
+            else if (wrapped) message("Search continued from the other end");
+            break;
+        }
         case RULER: settings_.view.ruler = !settings_.view.ruler; save_settings(); break;
         case RIBBON: settings_.view.ribbon = !settings_.view.ribbon; save_settings(); break;
         case STATUS_BAR: settings_.view.status_bar = !settings_.view.status_bar; save_settings(); break;
@@ -583,28 +669,25 @@ bool Screen::confirm_discard() {
 
 void Screen::do_open() {
     if (!confirm_discard()) return;
-    auto path = ui::file_dialog(redraw(), "Open", "", true, nullptr, &last_folder_, starting_folder_);
+    auto path = ui::file_dialog(redraw(), "Open", "", nullptr, &last_folder_, starting_folder_);
     if (!path) return;
     try {
         std::string note = editor_.load(*path);
         first_row_ = first_column_ = 0;
-        message(note.empty() ? "Opened " + base_name(*path) : note);
+        if (!note.empty()) ui::ask(redraw(), "Word file limitations", message_lines(note), {"OK"});
+        message("Opened " + base_name(*path));
     } catch (const std::exception& error) {
-        ui::ask(redraw(), "Open", {error.what()}, {"OK"});
+        ui::ask(redraw(), "Open", message_lines(error.what()), {"OK"});
     }
 }
 
 bool Screen::do_save(bool ask_name) {
-    // Save keeps the document's format; Save As offers a choice, suggested by
-    // the name (.DOC is a Word document, anything else plain text).
+    // Save keeps the format; Save As starts with it and recognises DOC and TXT endings.
     std::string path = editor_.filename();
     Editor::FileFormat file_format = editor_.file_format();
     if (ask_name || path.empty()) {
-        ui::FormatChoice choice{{"Word document", "Plain text"}, file_format == Editor::FileFormat::Word ? 0 : 1,
-                                [](const std::string& name) {
-                                    return Editor::file_format_for(name) == Editor::FileFormat::Word ? 0 : 1;
-                                }};
-        auto chosen = ui::file_dialog(redraw(), "Save As", path, false, &choice, &last_folder_, starting_folder_);
+        ui::FormatChoice choice{file_format == Editor::FileFormat::Word ? 0 : 1};
+        auto chosen = ui::file_dialog(redraw(), "Save As", path, &choice, &last_folder_, starting_folder_);
         if (!chosen) return false;
         path = *chosen;
         file_format = choice.chosen == 0 ? Editor::FileFormat::Word : Editor::FileFormat::Text;
@@ -612,14 +695,29 @@ bool Screen::do_save(bool ask_name) {
             ui::ask(redraw(), "Save As", {base_name(path) + " already exists.", "Replace it?"}, {"Yes", "No"}, 1) != 0)
             return false;
     }
+    if (file_format == Editor::FileFormat::Word && editor_.word_save_blocked()) {
+        // The core still enforces this rule for every caller and destination name.
+        if (ui::ask(redraw(), "Save", {"This document contains content we cannot save in Word format.",
+                    "Save as plain text instead?"}, {"Plain text", "Cancel"}, 1) != 0) return false;
+        ui::FormatChoice choice{1};
+        auto chosen = ui::file_dialog(redraw(), "Save As", path, &choice, &last_folder_, starting_folder_);
+        if (!chosen) return false;
+        path = *chosen;
+        file_format = choice.chosen == 0 ? Editor::FileFormat::Word : Editor::FileFormat::Text;
+        if (std::filesystem::exists(path) &&
+            ui::ask(redraw(), "Save As", {base_name(path) + " already exists.", "Replace it?"},
+                    {"Yes", "No"}, 1) != 0) return false;
+    }
     try {
-        std::string note = editor_.save(path, file_format);
+        std::string note = editor_.save(path, file_format, [this](const std::string& warning) {
+            return ui::ask(redraw(), "Save", message_lines(warning), {"Save", "Cancel"}, 1) == 0;
+        });
         message(note.empty() ? "Saved " + base_name(path) +
                                    (editor_.file_format() == Editor::FileFormat::Word ? " (Word document)" : " (text)")
                              : note);
         return true;
     } catch (const std::exception& error) {
-        ui::ask(redraw(), "Save", {error.what()}, {"OK"});
+        ui::ask(redraw(), "Save", message_lines(error.what()), {"OK"});
         return false;
     }
 }
@@ -710,7 +808,7 @@ void Screen::printer_dialog() {
             message("Printer fonts: " + printer_.name);
         }
     } catch (const std::exception& error) {
-        ui::ask(redraw(), "Printer Setup", {error.what()}, {"OK"});
+        ui::ask(redraw(), "Printer Setup", message_lines(error.what()), {"OK"});
     }
 }
 

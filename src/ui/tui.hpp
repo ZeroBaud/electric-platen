@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "core/settings.hpp"
+#include "core/editor.hpp"
 
 namespace ep::ui {
 
@@ -30,6 +31,10 @@ enum Pair : short {
     RIBBON, RULER, MESSAGE, // Independent structural surfaces.
     FORMAT_BOLD, FORMAT_UNDERLINE, // Optional colours retain their formatting attributes.
     PREVIEW, // Scratch pair used only by the colour dialog sample.
+    // Private shortcut pairs preserve the four menu and dialog surface backgrounds.
+    MENU_LETTER, MENU_SELECTED_LETTER, DIALOG_LETTER, DIALOG_SELECTED_LETTER,
+    // Preview letters must not redefine live screen pairs.
+    DRAFT_MENU_LETTER, DRAFT_SELECTED_LETTER,
     BUTTON_SEL,     // focused button or list item: white on black
 };
 
@@ -56,6 +61,9 @@ struct MenuItem {
     std::string help;       // shown on the help line
     bool enabled = true;
     bool checked = false;   // a CP437 asterisk marks an enabled display option
+    std::string shortcut = {}; // Binding text supplied by the command table.
+    // Why a grey item can't be chosen; added to its help text.
+    std::string why_disabled = "not available yet";
 };
 
 struct Menu {
@@ -108,20 +116,20 @@ bool choice_dialog(const Redraw& redraw, const std::string& title, std::vector<C
 // Grouped check boxes edit a draft; the caller applies it only after OK.
 bool preferences_dialog(const Redraw& redraw, ViewSettings& draft, Palette& palette, const Redraw& save_colors);
 
-// A choice of file format shown in the dialog (Save As). `suggest` picks an
-// option from the typed name until the user sets one by hand.
+// Search and Replace retain their state in the core editor.
+void search_dialog(const Redraw& redraw, Editor& editor, bool replacing,
+                   const std::function<void(const std::string&)>& message);
+
+// Save As returns its selected format: Word is zero, plain text is one.
 struct FormatChoice {
-    std::vector<std::string> options;
     int chosen = 0;
-    std::function<int(const std::string&)> suggest;
 };
 
-// File name with a list of files and folders in the field's folder (Open), or
-// a plain field (Save As), optionally with a format choice. Returns the path,
-// or nothing on Cancel; the chosen format is left in `format`.
+// Two-column file browser; a format pointer selects Save As instead of Open.
+// Returns the path or nothing on Cancel, leaving the selected format in format.
 // last_folder remembers browsing even on Cancel; starting_folder is its fallback.
 std::optional<std::string> file_dialog(const Redraw& redraw, const std::string& title,
-                                       const std::string& initial, bool with_list,
+                                       const std::string& initial,
                                        FormatChoice* format = nullptr, std::string* last_folder = nullptr,
                                        const std::string& starting_folder = "");
 

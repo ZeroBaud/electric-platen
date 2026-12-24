@@ -18,6 +18,7 @@ add_library(ep_core STATIC
   src/core/utf8.cpp
   src/core/document.cpp
   src/core/layout.cpp
+  src/core/editing.cpp
   src/core/editor.cpp
   src/core/textio.cpp
   src/core/codepage.cpp

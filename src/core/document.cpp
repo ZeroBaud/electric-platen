@@ -6,11 +6,12 @@
 
 namespace ep {
 
-Document::Document() : paragraphs_(1), char_format_ids_(1), mark_format_ids_(1, 0), para_format_ids_(1, 0) {}
+Document::Document() : anchors_(1), paragraphs_(1), char_format_ids_(1), mark_format_ids_(1, 0), para_format_ids_(1, 0) {}
 
 Document::Document(std::vector<std::u32string> paragraphs) : paragraphs_(std::move(paragraphs)) {
     if (paragraphs_.empty()) paragraphs_.emplace_back();
     for (const auto& paragraph : paragraphs_) char_format_ids_.emplace_back(paragraph.size(), 0);
+    anchors_.resize(paragraphs_.size());
     mark_format_ids_.assign(paragraphs_.size(), 0);
     para_format_ids_.assign(paragraphs_.size(), 0);
 }
@@ -25,6 +26,7 @@ Document::Document(std::vector<ParagraphData> paragraphs) {
         char_format_ids_.push_back(std::move(format_ids));
         mark_format_ids_.push_back(find_or_add(char_formats_, paragraph.mark_format));
         para_format_ids_.push_back(find_or_add(para_formats_, paragraph.para_format));
+        anchors_.push_back(std::move(paragraph.anchors));
         paragraphs_.push_back(std::move(paragraph.text));
     }
 }
@@ -37,8 +39,8 @@ uint32_t Document::find_or_add(std::vector<FormatBytes>& formats, const FormatBy
 }
 
 // Resolve a marker to its imported section properties, even after editing moves it.
-const FormatBytes& Document::section_format(char32_t section_break) const {
-    static const FormatBytes default_format;
+const SectionProperties& Document::section_format(char32_t section_break) const {
+    static const SectionProperties default_format;
     const size_t index = section_break - kFirstSectionBreak;
     return index < section_formats_.size() ? section_formats_[index] : default_format;
 }
@@ -63,23 +65,108 @@ SectionStart Document::section_after(Position position) const {
         if (start < text.size()) is_empty = false;
         for (size_t offset = start; offset < text.size(); ++offset) {
             if (!is_section_break(text[offset])) continue;
-            // Old File Viewer calls SEP byte 18 the column count; NEWS confirms
-            // it. FormatBytes omits SEP byte 0 (the length), so its index is 17.
-            // Short records use the default single column. See the format notes.
-            constexpr size_t kColumnCountByte = 17;
-            const FormatBytes& format = section_format(text[offset]);
-            const int columns = format.size() > kColumnCountByte
-                                    ? static_cast<unsigned char>(format[kColumnCountByte]) : 1;
+            const int columns = static_cast<int>(section_format(text[offset]).columns);
             return {number, std::max(columns, 1), is_empty};
         }
     }
-    return {number, 1, is_empty};
+    return {number, std::max(static_cast<int>(final_section.columns), 1), is_empty};
 }
 
 Position Document::clamp(Position position) const {
     position.paragraph = std::min(position.paragraph, paragraphs_.size() - 1);
     position.offset = std::min(position.offset, paragraphs_[position.paragraph].size());
     return position;
+}
+
+// Reuse section properties when pasting a break from another document.
+char32_t Document::import_section(const SectionProperties& properties) {
+    const auto found = std::find(section_formats_.begin(), section_formats_.end(), properties);
+    if (found != section_formats_.end()) return kFirstSectionBreak + (found - section_formats_.begin());
+    section_formats_.push_back(properties);
+    return kFirstSectionBreak + section_formats_.size() - 1;
+}
+
+// Export opaque properties for undo and clipboard records.
+ParagraphData Document::paragraph_data(size_t paragraph) const {
+    ParagraphData result;
+    result.anchors = anchors_[paragraph];
+    result.text = paragraphs_[paragraph];
+    for (size_t offset = 0; offset < result.text.size(); ++offset)
+        result.char_formats.push_back(char_format(paragraph, offset));
+    result.mark_format = mark_format(paragraph);
+    result.para_format = para_format(paragraph);
+    return result;
+}
+
+// Reuse the format pools so restoring paragraphs leaves section identities intact.
+void Document::splice(size_t first, size_t count, const std::vector<ParagraphData>& replacement) {
+    const auto start = static_cast<std::ptrdiff_t>(first);
+    const auto finish = start + static_cast<std::ptrdiff_t>(count);
+    anchors_.erase(anchors_.begin() + start, anchors_.begin() + finish);
+    paragraphs_.erase(paragraphs_.begin() + start, paragraphs_.begin() + finish);
+    char_format_ids_.erase(char_format_ids_.begin() + start, char_format_ids_.begin() + finish);
+    mark_format_ids_.erase(mark_format_ids_.begin() + start, mark_format_ids_.begin() + finish);
+    para_format_ids_.erase(para_format_ids_.begin() + start, para_format_ids_.begin() + finish);
+    size_t destination = first;
+    for (const auto& paragraph : replacement) {
+        const auto slot = static_cast<std::ptrdiff_t>(destination++);
+        std::vector<uint32_t> formats;
+        for (size_t offset = 0; offset < paragraph.text.size(); ++offset)
+            formats.push_back(find_or_add(char_formats_, paragraph.char_formats.empty() ?
+                                           FormatBytes{} : paragraph.char_formats[offset]));
+        anchors_.insert(anchors_.begin() + slot, paragraph.anchors);
+        paragraphs_.insert(paragraphs_.begin() + slot, paragraph.text);
+        char_format_ids_.insert(char_format_ids_.begin() + slot, std::move(formats));
+        mark_format_ids_.insert(mark_format_ids_.begin() + slot, find_or_add(char_formats_, paragraph.mark_format));
+        para_format_ids_.insert(para_format_ids_.begin() + slot, find_or_add(para_formats_, paragraph.para_format));
+    }
+}
+
+// All places follow inserted text; a note's first paragraph alone stays fixed.
+// Enter uses this same rule as a paragraph-mark insertion (assumed, not tested in Word).
+static bool moves_after(const Anchor& anchor, size_t offset) {
+    return anchor.kind != Anchor::NoteText && anchor.offset >= offset;
+}
+
+// Record forward ranges before deletion so empty and backwards ranges survive.
+std::vector<std::string> Document::forward_bookmarks() const {
+    std::vector<std::string> names;
+    for (size_t paragraph = 0; paragraph < size(); ++paragraph)
+        for (const auto& start : anchors_[paragraph]) {
+            if (start.kind != Anchor::BookmarkStart) continue;
+            for (size_t ending = paragraph; ending < size(); ++ending)
+                for (const auto& end : anchors_[ending])
+                    if (end.kind == Anchor::BookmarkEnd && end.name == start.name &&
+                        Position{paragraph, start.offset} < Position{ending, end.offset}) names.push_back(start.name);
+        }
+    return names;
+}
+
+// Discard only ranges which this deletion has newly reduced to a single place.
+void Document::remove_collapsed(const std::vector<std::string>& names) {
+    for (auto& anchors : anchors_) {
+        std::vector<std::string> collapsed;
+        for (const auto& start : anchors)
+            if (start.kind == Anchor::BookmarkStart && std::find(names.begin(), names.end(), start.name) != names.end())
+                for (const auto& end : anchors)
+                    if (end.kind == Anchor::BookmarkEnd && end.name == start.name && end.offset == start.offset)
+                        collapsed.push_back(start.name);
+        std::erase_if(anchors, [&](const Anchor& anchor) {
+            return (anchor.kind == Anchor::BookmarkStart || anchor.kind == Anchor::BookmarkEnd) &&
+                std::find(collapsed.begin(), collapsed.end(), anchor.name) != collapsed.end();
+        });
+    }
+}
+
+// Character references disappear with their character; other places slide back.
+void Document::erase_anchors(Position position) {
+    auto& anchors = anchors_[position.paragraph];
+    std::erase_if(anchors, [&](const Anchor& anchor) {
+        return anchor.offset == position.offset && (anchor.kind == Anchor::NoteReference ||
+            anchor.kind == Anchor::SequenceMark || anchor.kind == Anchor::SequenceReference);
+    });
+    for (auto& anchor : anchors)
+        if (anchor.kind != Anchor::NoteText && anchor.offset > position.offset) --anchor.offset;
 }
 
 Position Document::insert(Position position, std::u32string_view text) {
@@ -92,6 +179,8 @@ Position Document::insert(Position position, std::u32string_view text) {
                                                       : mark_format_ids_[position.paragraph];
     // Text next to a field, such as the date, is still ordinary text.
     const uint32_t format_id = find_or_add(char_formats_, without_field_mark(char_formats_[neighbour_id]));
+    for (auto& anchor : anchors_[position.paragraph])
+        if (moves_after(anchor, position.offset)) anchor.offset += text.size();
     paragraphs_[position.paragraph].insert(position.offset, text);
     format_ids.insert(format_ids.begin() + static_cast<std::ptrdiff_t>(position.offset), text.size(), format_id);
     return {position.paragraph, position.offset + text.size()};
@@ -138,8 +227,37 @@ Position Document::erase_range(Position first, Position last) {
     first = clamp(first);
     last = clamp(last);
     if (last < first) std::swap(first, last);
+    // DEL2 removes a spot only when text on both sides is selected. Backwards
+    // bookmarks disappear only when the selection spans both ends.
+    std::vector<std::string> removed_names;
+    for (size_t paragraph = 0; paragraph < anchors_.size(); ++paragraph) {
+        for (const auto& start : anchors_[paragraph]) {
+            if (start.kind != Anchor::BookmarkStart) continue;
+            const Position start_position{paragraph, start.offset};
+            for (size_t end_paragraph = 0; end_paragraph < anchors_.size(); ++end_paragraph) {
+                for (const auto& end : anchors_[end_paragraph]) {
+                    if (end.kind != Anchor::BookmarkEnd || end.name != start.name) continue;
+                    const Position end_position{end_paragraph, end.offset};
+                    if ((start_position == end_position && first < start_position && start_position < last) ||
+                        (end_position < start_position && first <= end_position && start_position <= last))
+                        removed_names.push_back(start.name);
+                }
+            }
+        }
+    }
+    for (auto& anchors : anchors_)
+        std::erase_if(anchors, [&](const Anchor& anchor) {
+            return (anchor.kind == Anchor::BookmarkStart || anchor.kind == Anchor::BookmarkEnd) &&
+                std::find(removed_names.begin(), removed_names.end(), anchor.name) != removed_names.end();
+        });
     // Backspace from the end, so paragraphs join by the same rules as typing.
-    while (last != first) last = erase_before(last);
+    while (last != first) {
+        const auto previous = erase_before(last);
+        if (previous == last) {
+            if (last.paragraph == 0) break;
+            last = {last.paragraph - 1, paragraphs_[last.paragraph - 1].size()};
+        } else last = previous;
+    }
     return first;
 }
 
@@ -148,6 +266,14 @@ Position Document::split(Position position) {
     position = clamp(position);
     const auto split_at = static_cast<std::ptrdiff_t>(position.offset);
     const auto next_paragraph = static_cast<std::ptrdiff_t>(position.paragraph) + 1;
+    std::vector<Anchor> tail_anchors;
+    std::erase_if(anchors_[position.paragraph], [&](const Anchor& anchor) {
+        if (!moves_after(anchor, position.offset)) return false;
+        tail_anchors.push_back(anchor);
+        tail_anchors.back().offset -= position.offset;
+        return true;
+    });
+    anchors_.insert(anchors_.begin() + next_paragraph, std::move(tail_anchors));
     std::u32string tail = paragraphs_[position.paragraph].substr(position.offset);
     paragraphs_[position.paragraph].erase(position.offset);
     auto& format_ids = char_format_ids_[position.paragraph];
@@ -164,6 +290,15 @@ void Document::join(size_t paragraph) {
     // Deleting a paragraph mark: the joined paragraph takes the formatting of
     // the mark that remains, the second one, as Word does.
     const auto next_paragraph = static_cast<std::ptrdiff_t>(paragraph) + 1;
+    for (const auto& anchor : anchors_[paragraph + 1])
+        if (anchor.kind == Anchor::NoteText) return;
+    const auto forward = forward_bookmarks();
+    for (auto anchor : anchors_[paragraph + 1]) {
+        anchor.offset += paragraphs_[paragraph].size();
+        anchors_[paragraph].push_back(std::move(anchor));
+    }
+    anchors_.erase(anchors_.begin() + next_paragraph);
+    remove_collapsed(forward);
     paragraphs_[paragraph] += paragraphs_[paragraph + 1];
     const auto& next_format_ids = char_format_ids_[paragraph + 1];
     char_format_ids_[paragraph].insert(char_format_ids_[paragraph].end(), next_format_ids.begin(), next_format_ids.end());
@@ -178,12 +313,17 @@ void Document::join(size_t paragraph) {
 Position Document::erase_before(Position position) {
     position = clamp(position);
     if (position.offset > 0) {
+        const auto forward = forward_bookmarks();
+        erase_anchors({position.paragraph, position.offset - 1});
+        remove_collapsed(forward);
         paragraphs_[position.paragraph].erase(position.offset - 1, 1);
         auto& format_ids = char_format_ids_[position.paragraph];
         format_ids.erase(format_ids.begin() + static_cast<std::ptrdiff_t>(position.offset) - 1);
         return {position.paragraph, position.offset - 1};
     }
     if (position.paragraph == 0) return position;
+    for (const auto& anchor : anchors_[position.paragraph])
+        if (anchor.kind == Anchor::NoteText) return position;
     size_t join_offset = paragraphs_[position.paragraph - 1].size();
     join(position.paragraph - 1);
     return {position.paragraph - 1, join_offset};
@@ -192,6 +332,9 @@ Position Document::erase_before(Position position) {
 Position Document::erase_at(Position position) {
     position = clamp(position);
     if (position.offset < paragraphs_[position.paragraph].size()) {
+        const auto forward = forward_bookmarks();
+        erase_anchors(position);
+        remove_collapsed(forward);
         paragraphs_[position.paragraph].erase(position.offset, 1);
         auto& format_ids = char_format_ids_[position.paragraph];
         format_ids.erase(format_ids.begin() + static_cast<std::ptrdiff_t>(position.offset));

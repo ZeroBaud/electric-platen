@@ -2,6 +2,7 @@
 // Editing commands on a document, with the cursor kept on the laid-out lines.
 // No terminal code here: the screen calls these.
 #include <optional>
+#include <functional>
 #include <string>
 
 #include "core/character.hpp"
@@ -21,6 +22,41 @@ public:
     Position cursor() const { return cursor_; }
     bool modified() const { return modified_; }
     const std::string& filename() const { return filename_; }
+
+    // History commands restore document bytes and the editing position.
+    void undo();
+    // Bring back the most recently undone step.
+    void redo();
+    // Whether history has an earlier state.
+    bool can_undo() const { return history_position_ > 0; }
+    // Whether history has a later state.
+    bool can_redo() const { return history_position_ < history_.size(); }
+    // Limits the memory used for undo by dropping the oldest steps. The newest
+    // step always stays, however large, so the last change can be undone.
+    void history_limit(size_t bytes);
+    // Program clipboard survives document changes and keeps character formatting.
+    void copy();
+    // Copy the selection and remove it as one step.
+    void cut();
+    // Replace the selection with the formatted clipboard.
+    void paste();
+    // Whether the program clipboard has contents.
+    bool can_paste() const { return !clipboard_.empty(); }
+    // Select every paragraph.
+    void select_all();
+    // Search options and text last until the editor is destroyed.
+    struct Search {
+        std::u32string text, replacement;
+        bool match_case = false, whole_word = false, up = false;
+    } search;
+    // Select a match, reporting a wrap separately from failure.
+    bool find_next(bool& wrapped);
+    // Replace a matching selection.
+    bool replace();
+    // Replace original nonoverlapping matches in one step.
+    size_t replace_all();
+    // Single-paragraph prefill, or empty for other selections.
+    std::u32string selected_text() const;
 
     // Editing. With a selection, each of these replaces or deletes it.
     void type(char32_t character);
@@ -68,7 +104,11 @@ public:
     void clear();
     void set_filename(const std::string& path) { filename_ = path; file_format_ = file_format_for(path); }
     std::string load(const std::string& path);                  // throws std::runtime_error
-    std::string save(const std::string& path, FileFormat file_format);   // throws std::runtime_error
+    // A missing confirmation callback refuses any potentially lossy write.
+    std::string save(const std::string& path, FileFormat file_format,
+                     const std::function<bool(const std::string&)>& confirm = {});   // throws std::runtime_error
+    // Imported limitations remain attached even after exporting plain text.
+    bool word_save_blocked() const { return !word_info_.not_understood.empty(); }
     FileFormat file_format() const { return file_format_; }
     static FileFormat file_format_for(const std::string& path);   // .DOC is Word; any other name plain text
 
@@ -79,6 +119,35 @@ public:
     size_t line() const { return layout_.line_of(cursor_); }
 
 private:
+    // Disjoint paragraph changes avoid retaining untouched paragraphs between matches.
+    struct ParagraphChange {
+        size_t paragraph;
+        ParagraphData before, after;
+    };
+    // A step owns only its changed paragraph range and both selection endpoints.
+    struct Step {
+        std::vector<ParagraphChange> separate;
+        size_t first = 0;
+        std::vector<ParagraphData> before, after;
+        Position cursor_before, cursor_after;
+        std::optional<Position> selection_before, selection_after;
+        size_t state_before = 0, state_after = 0;
+    };
+    // One entry point records every document mutation, including compound edits.
+    void change(const std::string& kind, const std::function<void()>& operation);
+    // Stop coalescing after cursor movement, saving or a different command.
+    void break_group() { group_.clear(); }
+    std::vector<Step> history_;
+    size_t history_position_ = 0, state_ = 0, saved_state_ = 0, next_state_ = 1;
+    // Four megabytes: many large edits, and still modest for a 386 with extended memory.
+    size_t history_limit_ = 4 * 1024 * 1024;
+    std::string group_;
+    bool changing_ = false;
+    std::vector<ParagraphData> clipboard_;
+    // Section bytes are independent of the source document after Copy.
+    std::vector<SectionProperties> clipboard_sections_;
+    // Complete note paragraphs belonging to references on the clipboard.
+    std::vector<std::vector<ParagraphData>> clipboard_notes_;
     void relayout();
     void moved();                  // cursor moved by a non-vertical command
     void vertical(long delta);     // move by lines, keeping the column

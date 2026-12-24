@@ -1,6 +1,8 @@
 #include "core/settings.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <sstream>
 
 namespace ep {
@@ -196,16 +198,16 @@ std::string_view color_part_name(ColorPart part) {
     // Stable names keep hand-written files independent of displayed labels.
     constexpr std::array<std::string_view, kColorPartCount> names = {
         "text", "frame", "ribbon", "ruler", "menu", "menu_highlight", "menu_letter", "status", "message",
-        "dialog", "field", "dialog_highlight", "auto_break", "user_break", "section_break",
+        "dialog", "field", "dialog_highlight", "highlighted_letter", "auto_break", "user_break", "section_break",
         "italic", "double_underline", "strike", "capitals_baseline", "hidden", "combination", "bold", "underline"
     };
     return names[static_cast<size_t>(part)];
 }
 std::string_view color_part_label(ColorPart part) {
-    // Keep each label short enough for the 44-column dialog.
+    // Keep each label short enough for the list beside the colour grid.
     constexpr std::array<std::string_view, kColorPartCount> labels = {
         "Document text", "Window frame", "Ribbon", "Ruler", "Menu bar", "Menu highlight", "Menu letter",
-        "Status bar", "Message bar", "Dialog boxes", "Dialog fields", "Dialog highlight",
+        "Status bar", "Message bar", "Dialog boxes", "Dialog fields", "Dialog highlight", "Highlighted letter",
         "Automatic page break", "User page break", "Section break", "Italic", "Double underline",
         "Strikethrough", "Small caps, raised/lowered", "Hidden", "Combinations", "Bold", "Underline"
     };
@@ -231,9 +233,9 @@ Palette color_scheme(ColorScheme scheme) {
     Palette palette{{{
         {White, Blue}, {White, Blue}, {Black, Cyan}, {Blue, White},
         {Black, White}, {White, Black}, {Red, White}, {Black, Cyan}, {Black, Cyan},
-        {Black, White}, {White, Blue}, {White, Black},
-        {Cyan, Blue}, {Yellow, Blue}, {Green, Blue}, {Yellow, Blue}, {Green, Blue},
-        {BrightRed, Blue}, {Cyan, Blue}, {DarkGrey, Blue}, {Magenta, Blue},
+        {Black, White}, {White, Blue}, {White, Black}, {BrightYellow, Black},
+        {Cyan, Blue}, {Yellow, Blue}, {BrightGreen, Blue}, {Yellow, Blue}, {BrightGreen, Blue},
+        {BrightRed, Blue}, {Cyan, Blue}, {DarkGrey, Blue}, {BrightMagenta, Blue},
         {Inherit, Blue}, {Inherit, Blue}
     }}, scheme == ColorScheme::BlackAndWhite};
 #if defined(__MSDOS__) || defined(__DJGPP__)
@@ -263,9 +265,17 @@ Palette color_scheme(ColorScheme scheme) {
     // DOS colour screens cannot underline; this default has not been run there.
     palette.parts[static_cast<size_t>(ColorPart::Underline)].foreground = BrightCyan;
 #endif
+    palette.parts[static_cast<size_t>(ColorPart::HighlightedLetter)] = {BrightYellow, Black};
     if (scheme == ColorScheme::Black)
         palette.parts[static_cast<size_t>(ColorPart::Hidden)].foreground = DarkGrey;
     return palette;
+}
+// Compare after terminal reduction so bright colours cannot disappear on eight-colour screens.
+PartColor shortcut_color(PartColor surface, Color letter, int available_colors) {
+    surface = display_color(surface, available_colors);
+    const auto reduced_letter = static_cast<Color>(static_cast<int>(letter) % available_colors);
+    if (reduced_letter != surface.background) surface.foreground = reduced_letter;
+    return surface;
 }
 // A reduced bright foreground may collide with its background on eight-colour screens.
 PartColor display_color(PartColor chosen, int available_colors) {
@@ -286,4 +296,45 @@ ColorPart formatting_part(const Palette& palette, ColorPart kind, bool bold, boo
         return ColorPart::Underline;
     return ColorPart::Text;
 }
-} // namespace ep
+// Visual order pairs each base colour with its brighter version, independent of saved numbers.
+Color color_grid_entry(int row, int column) {
+    const Color order[] = {Color::Black, Color::Blue, Color::Green, Color::Cyan,
+                           Color::Red, Color::Magenta, Color::Yellow, Color::White};
+    return static_cast<Color>(static_cast<int>(order[row]) + column * kBasicColorCount);
+}
+// Letter order follows the displayed VGA names rather than the saved enum order.
+std::optional<Color> color_from_letter(char letter, int available) {
+    const int position = letter >= 'a' && letter <= 'p' ? letter - 'a' : letter - 'A';
+    if (position < 0 || position >= available || position >= kColorCount) return std::nullopt;
+    return color_grid_entry(position % kBasicColorCount, position / kBasicColorCount);
+}
+// Convert a standard VGA channel to linear light for the relative-luminance ratio.
+static double linear_channel(int channel) {
+    const double scaled = channel / 255.0;
+    return scaled <= 0.04045 ? scaled / 12.92 : std::pow((scaled + 0.055) / 1.055, 2.4);
+}
+// Standard VGA RGB values follow the stored colour order, including brown (Yellow).
+bool hard_to_read(PartColor chosen) {
+    // Eight base and eight bright RGB triples are data, independent of terminal mappings.
+    constexpr int kVgaRgb[kColorCount][3] = {
+        {0,0,0}, {170,0,0}, {0,170,0}, {170,85,0}, {0,0,170}, {170,0,170}, {0,170,170}, {170,170,170},
+        {85,85,85}, {255,85,85}, {85,255,85}, {255,255,85}, {85,85,255}, {255,85,255}, {85,255,255}, {255,255,255}
+    };
+    // Many terminals draw green darker than VGA, making green on blue nearly disappear.
+    if ((chosen.foreground == Color::Green && chosen.background == Color::Blue) ||
+        (chosen.foreground == Color::Blue && chosen.background == Color::Green)) return true;
+    // The VGA table's yellow is brown. Most terminals draw a much lighter yellow, clear on blue.
+    if ((chosen.foreground == Color::Yellow && chosen.background == Color::Blue) ||
+        (chosen.foreground == Color::Blue && chosen.background == Color::Yellow)) return false;
+    // Callers resolve inheritance before comparing the two actual colours.
+    // Weight linear light by the standard relative-luminance channel sensitivities.
+    const auto luminance = [&](Color color) {
+        const auto& channels = kVgaRgb[static_cast<int>(color)];
+        return 0.2126 * linear_channel(channels[0]) + 0.7152 * linear_channel(channels[1]) +
+               0.0722 * linear_channel(channels[2]);
+    };
+    const double foreground = luminance(chosen.foreground);
+    const double background = luminance(chosen.background);
+    return (std::max(foreground, background) + 0.05) / (std::min(foreground, background) + 0.05) < 3.0;
+}
+}

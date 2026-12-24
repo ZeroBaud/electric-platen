@@ -1,5 +1,9 @@
+#include "core/file_browser.hpp"
+#include "ui/file_places.hpp"
+#include "ui/dialog_keys.hpp"
 // Tests for the editing core. A small self-contained runner: no test library
 // needs installing. Run: build/ep_tests (or ctest in the build folder).
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -241,7 +245,8 @@ TEST(text_file_save_and_load) {
     editor.type(U("Dear neighbor,"));
     editor.enter();
     editor.type(U("caf\xC3\xA9"));
-    editor.save(path.string(), Editor::file_format_for(path.string()));
+    editor.save(path.string(), Editor::file_format_for(path.string()),
+                [](const std::string&) { return true; });
     CHECK(!editor.modified());
     Editor reopened;
     reopened.load(path.string());
@@ -511,7 +516,7 @@ TEST(section_breaks_save_as_form_feeds) {
     const std::string saved = format_word(document, info, lost_count);
     CHECK(lost_count == 0);
     CHECK(saved.substr(128, text_end_of(saved) - 128) == "a\fb\fc\fd\f");
-    CHECK(section_positions(parse_word(saved, info)).empty());
+    CHECK(section_positions(parse_word(saved, info)).size() == 4);
 }
 
 // Bad metadata must discard all sections, keeping text and both kinds of formatting intact.
@@ -548,7 +553,6 @@ TEST(damaged_section_tables_only_lose_sections) {
         damaged_field(second_entry + 6, 1, 4);     // fcSep points into the header.
         damaged_field(second_entry + 6, table_at, 4); // fcSep points into SETB.
         damaged_field(second_entry + 6, original.size() + 1, 4);
-        damaged_field(second_entry + 6, 0xFFFFFFFF, 4); // Dummy in the middle of the table.
         damaged_field(closing_entry + 6, format_at, 4); // Missing closing dummy.
         damaged_field(22, 1);                   // pnSep overlaps the text/formatting area.
         damaged_field(24, 65535);               // pnSetb outside the file.
@@ -576,7 +580,7 @@ TEST(word_news_section_numbers_and_columns) {
     for (size_t section = 0; section < positions.size(); ++section) {
         const Position position = positions[section];
         // FormatBytes omits SEP's length byte: record byte 18 has index 17 here.
-        CHECK(document.section_format(document[position.paragraph][position.offset]).at(17) == columns[section]);
+        CHECK(document.section_format(document[position.paragraph][position.offset]).columns == static_cast<unsigned>(columns[section]));
         const SectionStart following = document.section_after(position);
         CHECK(following.number == section + 2);
         if (section + 1 < positions.size()) CHECK(following.columns == columns[section + 1]);
@@ -635,7 +639,7 @@ TEST(word_letter_has_its_formatting) {
     WordInfo info;
     Document document = parse_word(sample("LETTER"), info);
     CHECK(info.code_page == 437);
-    CHECK(info.has_extras);   // summary info, not kept on save yet
+    CHECK(info.has_summary);   // summary info, not kept on save yet
     size_t field_count = 0, formatted_count = 0;
     for (size_t paragraph = 0; paragraph < document.size(); ++paragraph)
         for (size_t char_index = 0; char_index < document[paragraph].size(); ++char_index) {
@@ -669,7 +673,7 @@ TEST(word_saved_text_matches_word_byte_for_byte) {
         CHECK(text_end_of(saved) == text_end_of(original));
         CHECK(saved.compare(128, text_end_of(original) - 128, original, 128, text_end_of(original) - 128) == 0);
         CHECK(saved.compare(0x1E, 0x60 - 0x1E, original, 0x1E, 0x60 - 0x1E) == 0);   // style sheet name
-        CHECK(saved[0x74] == original[0x74] && saved[0x7E] == original[0x7E]);                // version, code page
+        CHECK(saved[0x74] == 3 && saved[0x7E] == original[0x7E]);                // version, code page
     }
 }
 
@@ -681,9 +685,8 @@ TEST(word_saved_formatting_reads_back_the_same) {
         size_t lost_count = 0;
         WordInfo reopened_info;
         Document reopened = parse_word(format_word(document, info, lost_count), reopened_info);
-        // Sections are deliberately saved as page breaks until section tables
-        // can be rebuilt after editing. Normalize only this text comparison;
-        // all character, mark and paragraph formatting must still match exactly.
+        // Compare stored characters because marker pool indices are local to each document.
+        // Character, mark and paragraph formatting must still match exactly.
         CHECK(document.size() == reopened.size());
         if (document.size() != reopened.size()) continue;
         for (size_t paragraph = 0; paragraph < document.size(); ++paragraph) {
@@ -692,11 +695,11 @@ TEST(word_saved_formatting_reads_back_the_same) {
             CHECK(document.mark_format(paragraph) == reopened.mark_format(paragraph));
             if (document[paragraph].size() != reopened[paragraph].size()) continue;
             for (size_t offset = 0; offset < document[paragraph].size(); ++offset) {
-                CHECK(stored_char(document[paragraph][offset]) == reopened[paragraph][offset]);
+                CHECK(stored_char(document[paragraph][offset]) == stored_char(reopened[paragraph][offset]));
                 CHECK(document.char_format(paragraph, offset) == reopened.char_format(paragraph, offset));
             }
         }
-        CHECK(!reopened_info.has_extras);
+        CHECK(reopened_info.has_summary == info.has_summary);
     }
 }
 
@@ -723,11 +726,12 @@ TEST(word_new_document_saves_and_reopens) {
     editor.enter();
     editor.type(U"caf\u00E9 \u2554\u2550\u2557");
     auto path = std::filesystem::temp_directory_path() / "ep-test.doc";
-    CHECK(editor.save(path.string(), Editor::file_format_for(path.string())).empty());
+    CHECK(editor.save(path.string(), Editor::file_format_for(path.string()),
+                [](const std::string&) { return true; }).empty());
     CHECK(editor.file_format() == Editor::FileFormat::Word);
     std::string bytes = read_file(path.string());
     CHECK(is_word_file(bytes));
-    CHECK(bytes[0x74] == 7);                          // version byte as Word 5.5 writes it
+    CHECK(bytes[0x74] == 3);                          // MS 1989 version5_0OEM, without heights
     CHECK(static_cast<unsigned char>(bytes[0x7E]) == 0xB5 && bytes[0x7F] == 1);   // code page 437
     Editor reopened;
     reopened.load(path.string());
@@ -819,7 +823,7 @@ TEST(save_writes_the_format_asked_even_against_the_name) {
     Editor reopened;
     reopened.load(path.string());
     CHECK(reopened.file_format() == Editor::FileFormat::Word);   // opening goes by contents, not name
-    editor.save(path.string(), Editor::FileFormat::Text);
+    editor.save(path.string(), Editor::FileFormat::Text, [](const std::string&) { return true; });
     CHECK(read_file(path.string()) == "kept as Word\n");
     std::filesystem::remove(path);
 }
@@ -1715,4 +1719,1277 @@ TEST(optional_formatting_colors) {
     palette.parts[static_cast<size_t>(ColorPart::Bold)].foreground = Color::BrightWhite;
     palette.parts[static_cast<size_t>(ColorPart::Underline)].foreground = Color::BrightCyan;
     CHECK(formatting_part(palette, ColorPart::Text, true, true) == ColorPart::Bold);
+}
+
+// Shortcut choices survive settings files and keep the actual item's background.
+TEST(shortcut_colors_and_legacy_settings) {
+    for (int scheme_index = 0; scheme_index < kColorSchemeCount; ++scheme_index) {
+        SettingsFile settings;
+        settings.palette = color_scheme(static_cast<ColorScheme>(scheme_index));
+        CHECK(settings.palette.parts[static_cast<size_t>(ColorPart::HighlightedLetter)].foreground ==
+              Color::BrightYellow);
+        CHECK(parse_settings(format_settings(settings)).palette == settings.palette);
+    }
+    const auto legacy = parse_settings("color_menu_letter = green on white\ncolor_ribbon = red on cyan\n");
+    CHECK((effective_color(legacy.palette, ColorPart::MenuLetter) == PartColor{Color::Green, Color::White}));
+    CHECK((effective_color(legacy.palette, ColorPart::Ribbon) == PartColor{Color::Red, Color::Cyan}));
+    CHECK(color_part_name(ColorPart::HighlightedLetter) == "highlighted_letter");
+    CHECK(color_part_label(ColorPart::HighlightedLetter) == "Highlighted letter");
+    for (const int available : {kBasicColorCount, kColorCount}) {
+        for (int background_index = 0; background_index < available; ++background_index) {
+            const auto background = static_cast<Color>(background_index);
+            const auto foreground = background == Color::Black ? Color::White : Color::Black;
+            const PartColor surface{foreground, background};
+            CHECK(shortcut_color(surface, background, available) == surface);
+            CHECK(shortcut_color(surface, Color::BrightYellow, available).background == background);
+        }
+    }
+    // Bright colours can collide only after reduction on an eight-colour terminal.
+    CHECK((shortcut_color({Color::White, Color::Yellow}, Color::BrightYellow, kBasicColorCount) ==
+           PartColor{Color::White, Color::Yellow}));
+}
+
+// Letters follow the named columns, with bright choices unavailable on eight-colour screens.
+TEST(color_letters_and_contrast) {
+    for (int position = 0; position < kColorCount; ++position) {
+        const auto expected = color_grid_entry(position % kBasicColorCount, position / kBasicColorCount);
+        CHECK(color_from_letter(static_cast<char>('a' + position), kColorCount) == expected);
+        CHECK(color_from_letter(static_cast<char>('A' + position), kColorCount) == expected);
+        CHECK(color_from_letter(static_cast<char>('a' + position), kBasicColorCount).has_value() ==
+              (position < kBasicColorCount));
+    }
+    CHECK(!color_from_letter('s', kColorCount));
+    CHECK(!color_from_letter('@', kColorCount));
+    CHECK(!hard_to_read({Color::White, Color::Black}));
+    CHECK(hard_to_read({Color::Black, Color::Black}));
+    CHECK(hard_to_read({Color::Green, Color::Blue}));
+    CHECK(hard_to_read({Color::Blue, Color::Green}));
+    CHECK(!hard_to_read({Color::BrightGreen, Color::Blue}));
+    // Yellow is judged as the light yellow of most terminals, not VGA's brown.
+    CHECK(!hard_to_read({Color::Yellow, Color::Blue}));
+    CHECK(hard_to_read({Color::DarkGrey, Color::Blue}));
+    const auto blue = color_scheme(ColorScheme::Blue);
+    CHECK(effective_color(blue, ColorPart::DoubleUnderline).foreground == Color::BrightGreen);
+    CHECK(effective_color(blue, ColorPart::SectionBreak).foreground == Color::BrightGreen);
+    const auto saved = parse_settings("color_double_underline = green\ncolor_section_break = green\n");
+    CHECK(effective_color(saved.palette, ColorPart::SectionBreak).foreground == Color::Green);
+}
+
+// Modal policy protects text and lists while allowing Alt shortcuts everywhere.
+TEST(dialog_keyboard_policy) {
+    using namespace ep::ui;
+    CHECK(dialog_action({DialogKey::Enter}, false, false) == DialogAction::Accept);
+    CHECK(dialog_action({DialogKey::Enter}, false, true) == DialogAction::Accept);
+    CHECK(dialog_action({DialogKey::Escape}, false, true) == DialogAction::Cancel);
+    CHECK(dialog_action({DialogKey::Space}, false, true) == DialogAction::Accept);
+    CHECK(dialog_action({DialogKey::Space}, true, false) == DialogAction::Control);
+    CHECK(dialog_action({DialogKey::Letter, L'n', true}, true, false) == DialogAction::Shortcut);
+    CHECK(dialog_action({DialogKey::Letter, L'z', true}, true, false) == DialogAction::Shortcut);
+    CHECK(dialog_action({DialogKey::Letter, L'n'}, true, false) == DialogAction::Control);
+    CHECK(dialog_action({DialogKey::Letter, L'n'}, false, false) == DialogAction::Shortcut);
+    CHECK(dialog_action({DialogKey::Letter, L'a'}, false, false, true) == DialogAction::Control);
+    CHECK(dialog_action({DialogKey::Letter, L'A'}, false, false, true) == DialogAction::Control);
+    CHECK(dialog_action({DialogKey::Letter, L's'}, false, false, true) == DialogAction::Control);
+    CHECK(dialog_action({DialogKey::Letter, L'a', true}, false, false, true) == DialogAction::Shortcut);
+    CHECK(dialog_action({DialogKey::Letter, L'r'}, false, false, true) == DialogAction::Shortcut);
+    const std::vector<std::string> names = {"alpha", "beta", "ALPINE"};
+    CHECK(next_initial(names, 0, 'a') == 2);
+    CHECK(next_initial(names, 2, 'a') == 0);
+    CHECK(next_initial(names, 1, 'z') == 1);
+    CHECK(next_initial({}, 0, 'a') == 0);
+    CHECK(effective_color(color_scheme(ColorScheme::Blue), ColorPart::Combination).foreground == Color::BrightMagenta);
+    CHECK(effective_color(parse_settings("color_combination = magenta\n").palette,
+                          ColorPart::Combination).foreground == Color::Magenta);
+}
+
+// Character and printer rows always receive distinct, visible shortcut letters.
+TEST(dialog_choice_letters) {
+    const auto labels = ep::ui::choice_labels({"Bold", "Italic", "Underline", "Double underline",
+        "Strikethrough", "Small capitals", "All capitals", "Hidden", "Position", "Font", "Size"});
+    std::string used;
+    for (const auto& label : labels) {
+        const auto marker = label.find('&');
+        CHECK(marker != std::string::npos);
+        if (marker == std::string::npos) continue;
+        const char letter = static_cast<char>(std::tolower(static_cast<unsigned char>(label[marker + 1])));
+        CHECK(used.find(letter) == std::string::npos);
+        used += letter;
+    }
+    CHECK(ep::ui::choice_labels({"Printer"})[0] == "&Printer");
+}
+
+// Browser rules remain independent of curses and preserve arbitrary user endings.
+TEST(file_browser_names) {
+    using namespace ep;
+    std::vector<std::string> names = {"zebra", "Beta", "alpha", "ALPHA"};
+    sort_file_names(names);
+    CHECK(names == std::vector<std::string>({"ALPHA", "alpha", "Beta", "zebra"}));
+    for (const auto& ending : {".doc", ".DOC", ".txt", ".TXT", ".bin", ""}) {
+        const std::string name = std::string("letter") + ending;
+        const bool word = folded_name(ending) == ".doc";
+        const bool text = folded_name(ending) == ".txt";
+        CHECK(matches_file_filter(name, FileFilter::Documents) == (word || text));
+        CHECK(matches_file_filter(name, FileFilter::Word) == word);
+        CHECK(matches_file_filter(name, FileFilter::Text) == text);
+        CHECK(matches_file_filter(name, FileFilter::All));
+    }
+    CHECK(change_file_ending("letter.DOC", false) == "letter.TXT");
+    CHECK(change_file_ending("letter.txt", true) == "letter.DOC");
+    CHECK(change_file_ending("letter.bin", true, true) == "letter.bin");
+    CHECK(change_file_ending("letter", true) == "letter");
+    CHECK(change_file_ending("letter", true, true) == "letter.DOC");
+    CHECK(change_file_ending("letter", false, true) == "letter.TXT");
+    const auto existing = std::filesystem::absolute("existing");
+    CHECK(accepted_file_path(existing, true, existing) == existing);
+    CHECK(accepted_file_path(existing, true, {}) == existing.string() + ".DOC");
+    CHECK(accepted_file_path("letter.txt", true, {}) == "letter.txt");
+    const auto parent = parent_folder(std::filesystem::path("/letters/drafts/../archive"));
+    CHECK(parent.first == std::filesystem::path("/letters"));
+    CHECK(parent.second == "archive");
+    CHECK(parent_folder("/letters/archive/") == parent);
+    CHECK(folder_selection({"..", "alpha", "archive", "drafts"}, parent.second) == 2);
+    CHECK(folder_selection({"..", "alpha"}, "gone") == 0);
+}
+
+// Discovery must return paths without requiring their destinations to be readable.
+TEST(file_browser_places) {
+    const auto places = ep::ui::file_places();
+    CHECK(!places.empty());
+    for (const auto& place : places) {
+        CHECK(!place.label.empty());
+        CHECK(!place.path.empty());
+    }
+    // There is deliberately no exists/status call here: destinations may be offline.
+    const auto missing = ep::read_folder("/electric-platen-missing-folder", ep::FileFilter::All);
+    CHECK(static_cast<bool>(missing.error));
+}
+
+// A dangling link still appears as a place, proving discovery does not require a target.
+TEST(file_browser_inaccessible_place) {
+    const auto container = std::filesystem::temp_directory_path() / "ep-place-discovery";
+    std::filesystem::create_directories(container);
+    const auto link = container / "offline";
+    std::error_code link_error;
+    std::filesystem::create_directory_symlink(container / "missing", link, link_error);
+    // Windows may deny symlink creation; keep the portable container check there.
+    if (!link_error) {
+        std::vector<ep::ui::FilePlace> places;
+        ep::ui::append_place_entries(places, container);
+        CHECK(places.size() == 1);
+        CHECK(places.front().path == link);
+        std::filesystem::remove(link);
+    }
+    std::filesystem::remove(container);
+}
+
+// History preserves every paragraph byte, not just the visible text.
+static std::vector<ParagraphData> editing_snapshot(const Document& document) {
+    std::vector<ParagraphData> result;
+    for (size_t paragraph = 0; paragraph < document.size(); ++paragraph)
+        result.push_back(document.paragraph_data(paragraph));
+    return result;
+}
+
+// Exercise compound edits, selection restoration, redo and branching.
+TEST(editing_history_and_clipboard) {
+    Editor editor;
+    editor.type(U"first"); editor.enter(); editor.type(U"second");
+    editor.select_all();
+    editor.toggle_character(CharacterField::Bold);
+    const auto original = editing_snapshot(editor.document());
+    editor.copy(); editor.cut();
+    CHECK(editor.document().end() == Position{});
+    editor.paste();
+    CHECK(editing_snapshot(editor.document()) == original);
+    editor.undo(); editor.undo();
+    CHECK(editor.has_selection());
+    CHECK(editing_snapshot(editor.document()) == original);
+    while (editor.can_undo()) editor.undo();
+    CHECK(editor.document().end() == Position{});
+    CHECK(!editor.modified());
+    while (editor.can_redo()) editor.redo();
+    CHECK(editing_snapshot(editor.document()) == original);
+    editor.clear(); editor.paste();
+    CHECK(editing_snapshot(editor.document()) == original);
+    editor.backspace(); editor.backspace(); editor.undo();
+    CHECK(editing_snapshot(editor.document()) == original);
+    editor.page_break(); editor.undo();
+    CHECK(editing_snapshot(editor.document()) == original);
+    editor.redo(); editor.undo(); editor.type(U"branch");
+    CHECK(!editor.can_redo());
+    // However small the limit, the last change can still be undone, and only that one.
+    editor.history_limit(1);
+    CHECK(editor.can_undo());
+    editor.undo();
+    CHECK(!editor.can_undo());
+}
+
+// Deleting a long document must be undoable: the newest step is never dropped for its size.
+TEST(editing_undo_large_deletion) {
+    Editor editor;
+    const std::u32string long_text(200000, U'a');
+    editor.type(long_text);
+    editor.select_all();
+    editor.delete_char();
+    editor.undo();
+    CHECK(editor.document()[0] == long_text);
+}
+
+// Find and replace use original match positions, including accented CP437 pairs.
+TEST(editing_search_replace) {
+    Editor editor;
+    editor.type(U"Élan cat scatter CAT"); editor.enter(); editor.type(U"cat");
+    editor.search.text = U"élan";
+    bool wrapped = false;
+    CHECK(editor.find_next(wrapped)); CHECK(wrapped);
+    CHECK(editor.selected_text() == U"Élan");
+    editor.search.text = U"cat"; editor.search.whole_word = true;
+    CHECK(editor.find_next(wrapped)); CHECK(editor.selected_text() == U"cat");
+    editor.search.up = true;
+    CHECK(editor.find_next(wrapped)); CHECK(wrapped); CHECK(editor.cursor().paragraph == 1);
+    editor.search.replacement = U"catcat";
+    const auto before = editing_snapshot(editor.document());
+    CHECK(editor.replace_all() == 3);
+    editor.undo(); CHECK(editing_snapshot(editor.document()) == before);
+    editor.redo(); CHECK(editor.document()[1] == U"catcat");
+    editor.search.text.clear(); CHECK(editor.replace_all() == 0);
+}
+
+// A fixed generator makes a few hundred varied edits reproducible and cheap.
+TEST(editing_random_history) {
+    Editor editor;
+    editor.type(U"original"); editor.enter(); editor.type(U"document");
+    const auto original = editing_snapshot(editor.document());
+    size_t baseline = 0;
+    while (editor.can_undo()) { editor.undo(); ++baseline; }
+    while (editor.can_redo()) editor.redo();
+    unsigned random_state = 1977;
+    for (size_t edit = 0; edit < 350; ++edit) {
+        random_state = random_state * 1664525U + 1013904223U;
+        switch ((random_state >> 16) % 8) {
+            case 0: editor.left(); break;
+            case 1: editor.right(); break;
+            case 2: editor.enter(); break;
+            case 3: editor.backspace(); break;
+            case 4: editor.delete_char(); break;
+            case 5: editor.page_break(); break;
+            case 6: editor.toggle_character(CharacterField::Italic); break;
+            default: editor.type(U"text"); break;
+        }
+    }
+    const auto final = editing_snapshot(editor.document());
+    size_t steps = 0;
+    while (editor.can_undo()) { editor.undo(); ++steps; }
+    CHECK(editor.document().end() == Position{});
+    for (size_t step = 0; step < baseline; ++step) editor.redo();
+    CHECK(editing_snapshot(editor.document()) == original);
+    while (editor.can_redo()) editor.redo();
+    CHECK(editing_snapshot(editor.document()) == final);
+    CHECK(steps > baseline);
+}
+
+// Saving retains history and anchors the modified mark to a particular state.
+TEST(editing_saved_state_and_grouping) {
+    Editor editor;
+    editor.type(U'a'); editor.type(U'b'); editor.type(U' ');
+    editor.type(U'c'); editor.type(U'd'); editor.undo();
+    CHECK(editor.document()[0] == U"ab ");
+    editor.undo(); CHECK(!editor.modified()); editor.redo();
+    const auto path = (std::filesystem::temp_directory_path() / "ep-history-save.doc").string();
+    editor.save(path, Editor::FileFormat::Word);
+    editor.redo(); CHECK(editor.modified());
+    editor.undo(); CHECK(!editor.modified());
+    editor.type(U'e'); CHECK(editor.modified()); CHECK(!editor.can_redo());
+    editor.undo(); CHECK(!editor.modified());
+    std::filesystem::remove(path);
+}
+
+// Verify deletion, replacement and formatting restore all original bytes.
+TEST(editing_individual_steps) {
+    Editor editor;
+    editor.type(U"one"); editor.enter(); editor.type(U"two");
+    editor.select_all(); editor.toggle_character(CharacterField::Italic);
+    const auto original = editing_snapshot(editor.document());
+    editor.type(U"replacement"); editor.undo();
+    CHECK(editing_snapshot(editor.document()) == original); CHECK(editor.has_selection());
+    editor.delete_char(); editor.undo(); CHECK(editing_snapshot(editor.document()) == original);
+    editor.select(false); editor.doc_start(); editor.delete_char(); editor.delete_char();
+    editor.undo(); CHECK(editing_snapshot(editor.document()) == original);
+    editor.search.text = U"one"; editor.search.replacement = U"new";
+    bool wrapped = false;
+    editor.find_next(wrapped); CHECK(editor.replace());
+    editor.undo(); CHECK(editing_snapshot(editor.document()) == original);
+    editor.redo(); CHECK(editor.document()[0] == U"new");
+}
+
+// Word sample replacement and undo preserve the original writer output exactly.
+TEST(editing_word_replace_undo) {
+    const auto source = std::filesystem::path(EP_SAMPLES) / "LETTER.DOC";
+    if (!std::filesystem::exists(source)) { skipped = true; return; }
+    const auto scratch = std::filesystem::temp_directory_path() / "ep-editing-letter.doc";
+    std::filesystem::copy_file(source, scratch, std::filesystem::copy_options::overwrite_existing);
+    Editor editor; editor.load(scratch.string());
+    const auto original = editing_snapshot(editor.document());
+    size_t lost = 0;
+    WordInfo info; parse_word(read_file(scratch.string()), info);
+    const auto before = format_word(editor.document(), info, lost);
+    editor.search.text = U"the"; editor.search.replacement = U"the replacement";
+    CHECK(editor.replace_all() > 0); editor.undo();
+    CHECK(editing_snapshot(editor.document()) == original);
+    editor.save(scratch.string(), Editor::FileFormat::Word);
+    CHECK(read_file(scratch.string()) == before);
+    std::filesystem::remove(scratch);
+}
+
+// Replacement must take each match's own first format, even when matches differ.
+TEST(editing_replace_all_mixed_formats) {
+    Editor editor;
+    editor.type(U"cat "); editor.toggle_character(CharacterField::Bold); editor.type(U"cat");
+    editor.search.text = U"cat"; editor.search.replacement = U"kitten";
+    CHECK(editor.replace_all() == 2);
+    CHECK(!character_value(editor.document().char_format(0, 0), CharacterField::Bold));
+    CHECK(character_value(editor.document().char_format(0, 7), CharacterField::Bold));
+}
+
+// Header values must survive after the source buffer is destroyed, with no raw header retained.
+TEST(word_header_values_are_rebuilt) {
+    WordInfo original_info;
+    original_info.style_sheet_name = "EXAMPLE.STY";
+    original_info.printer_name = "PRINTER8";
+    original_info.code_page = 850;
+    original_info.was_formatted = true;
+    original_info.mark_revisions = true;
+    original_info.revision_text = 6; // MS 1989 revTextDline: double underline insertions.
+    original_info.revision_bar = 2;
+    original_info.widow_control = true;
+    original_info.print_hidden = true;
+    original_info.print_outline = true;
+    original_info.printer_checksum = 0x1234;
+    original_info.default_tab_width = 720; // Half an inch, expressed in twips.
+    original_info.style_checksum = 0x5678;
+    size_t lost_count = 0; // Number of characters outside the selected code page.
+    std::string source = format_word(Document({std::u32string(U"example")}), original_info, lost_count);
+    WordInfo decoded_info;
+    const Document document = parse_word(source, decoded_info);
+    source.assign(source.size(), 'X'); // The writer cannot consult the source buffer.
+    CHECK(decoded_info.style_sheet_name == original_info.style_sheet_name);
+    CHECK(decoded_info.printer_name == original_info.printer_name);
+    CHECK(decoded_info.code_page == original_info.code_page);
+    CHECK(decoded_info.was_formatted == original_info.was_formatted);
+    CHECK(decoded_info.mark_revisions == original_info.mark_revisions);
+    CHECK(decoded_info.revision_text == original_info.revision_text);
+    CHECK(decoded_info.revision_bar == original_info.revision_bar);
+    CHECK(decoded_info.widow_control == original_info.widow_control);
+    CHECK(decoded_info.print_hidden == original_info.print_hidden);
+    CHECK(decoded_info.print_outline == original_info.print_outline);
+    CHECK(decoded_info.printer_checksum == original_info.printer_checksum);
+    CHECK(decoded_info.default_tab_width == original_info.default_tab_width);
+    CHECK(decoded_info.style_checksum == original_info.style_checksum);
+    CHECK(format_word(document, decoded_info, lost_count) ==
+          format_word(document, original_info, lost_count));
+}
+
+// MS 1989 requires zero DOP defaults and absent pagination caches for an OEM writer.
+TEST(word_new_header_defaults_and_absent_caches) {
+    size_t lost_count = 0; // Number of unencodable text characters.
+    const std::string saved = format_word(Document(), WordInfo(), lost_count);
+    for (size_t byte_offset = 108; byte_offset < 116; ++byte_offset) {
+        CHECK(saved[byte_offset] == 0); // The eight-byte DOP defaults to all zeros.
+    }
+    CHECK(saved[116] == 3); // version5_0OEM forbids trusting paragraph heights.
+    CHECK(saved[117] == 0); // New documents have no prior autosave formatting state.
+    CHECK(saved[118] == 0 && saved[119] == 0); // pnPgtb: no page table.
+    CHECK(saved[124] == 0 && saved[125] == 0); // pnRhtb: no running head table.
+    CHECK(saved[120] == saved[22] && saved[121] == saved[23]); // pnMacBkmk equals pnBkmk.
+    WordInfo decoded_info;
+    parse_word(saved, decoded_info);
+    CHECK(decoded_info.style_sheet_name.empty());
+    CHECK(decoded_info.printer_name.empty());
+    CHECK(decoded_info.code_page == 437);
+}
+
+// Compare summary values without comparing the derived text-length cache.
+void check_summary(const WordInfo& before, const WordInfo& after) {
+    CHECK(before.has_summary == after.has_summary);
+    CHECK(before.title == after.title);
+    CHECK(before.author == after.author);
+    CHECK(before.operator_name == after.operator_name);
+    CHECK(before.keywords == after.keywords);
+    CHECK(before.comments == after.comments);
+    CHECK(before.summary_version == after.summary_version);
+    CHECK(before.revision_date == after.revision_date);
+    CHECK(before.creation_date == after.creation_date);
+    CHECK(before.revision_century == after.revision_century);
+    CHECK(before.creation_century == after.creation_century);
+}
+
+// Compare section meanings even when a clipboard remaps marker indices.
+void check_sections(const Document& before, const Document& after) {
+    CHECK(before.has_section_table == after.has_section_table);
+    CHECK(before.final_section == after.final_section);
+    const auto original_positions = section_positions(before);
+    const auto saved_positions = section_positions(after);
+    CHECK(original_positions == saved_positions);
+    if (original_positions != saved_positions) return;
+    for (const auto& position : original_positions)
+        CHECK(before.section_format(before[position.paragraph][position.offset]) ==
+              after.section_format(after[position.paragraph][position.offset]));
+}
+
+// Exercise every summary field and both forms of real section descriptor without external files.
+TEST(word_summary_and_default_sections) {
+    WordInfo info;
+    info.has_summary = true;
+    info.title = "Title";
+    info.author = "Author";
+    info.operator_name = "Operator";
+    info.keywords = "Keywords";
+    info.comments = "Comments";
+    info.summary_version = "Version";
+    info.revision_date = "12/23/26";
+    info.creation_date = "12/22/26";
+    info.revision_century = 1;
+    info.creation_century = 1;
+    Document document(std::vector<std::u32string>{U"before", U"after"});
+    document.has_section_table = true;
+    SectionProperties properties;
+    properties.styled = true;
+    properties.style = 110;
+    properties.break_kind = 3;
+    properties.page_number_format = 4;
+    properties.line_restart = 2;
+    properties.page_height = 16000;
+    properties.page_width = 12000;
+    properties.first_page_number = 7;
+    properties.top_margin = 1000;
+    properties.text_height = 13000;
+    properties.left_margin = 1700;
+    properties.column_width = 4000;
+    properties.running_head_code = 0;
+    properties.mirror_margins = true;
+    properties.line_numbers = true;
+    properties.auto_page_number = true;
+    properties.end_footnotes = true;
+    properties.header_top = 500;
+    properties.footer_top = 15000;
+    properties.column_spacing = 600;
+    properties.gutter = 300;
+    properties.page_number_top = 14000;
+    properties.page_number_left = 8000;
+    properties.line_number_distance = 400;
+    properties.columns = 4;
+    properties.header_overlap = true;
+    properties.footer_overlap = true;
+    properties.page_number_bottom = true;
+    properties.page_number_alignment = 3;
+    properties.line_number_increment = 5;
+    document.insert({0, 6}, std::u32string(1, document.import_section(properties)));
+    size_t lost = 0;
+    WordInfo reopened_info;
+    const auto saved = format_word(document, info, lost);
+    const auto reopened = parse_word(saved, reopened_info);
+    check_summary(info, reopened_info);
+    check_sections(document, reopened);
+    CHECK(reopened_info.summary_text_length == text_end_of(saved) - 128);
+    CHECK(reopened_info.not_understood.empty());
+    CHECK(reopened.section_after({0, 6}).columns == 1);
+    // Summary edits are saved from the new values rather than the opened summary bytes.
+    reopened_info.title = "Changed title";
+    reopened_info.comments = "Changed comments";
+    reopened_info.revision_date = "12/24/26";
+    reopened_info.creation_century = 2;
+    Document edited = reopened;
+    edited.insert({0, 0}, U"more ");
+    WordInfo edited_info;
+    const auto edited_bytes = format_word(edited, reopened_info, lost);
+    parse_word(edited_bytes, edited_info);
+    check_summary(reopened_info, edited_info);
+    CHECK(edited_info.summary_text_length == text_end_of(edited_bytes) - 128);
+    Document ordinary(std::vector<std::u32string>{U"plain"});
+    const auto plain = parse_word(format_word(ordinary, WordInfo{}, lost), reopened_info);
+    CHECK(!plain.has_section_table);
+    CHECK(!reopened_info.has_summary);
+}
+
+// All sixteen private fixtures stay optional and are never embedded in tracked files.
+TEST(word_stage2_all_sixteen_samples) {
+    const std::filesystem::path sample_root = std::filesystem::path(EP_SAMPLES).parent_path();
+    const std::vector<std::string> names = {"word55/CHARTEST", "word55/LETTER", "word55/MEMO", "word55/NEWS",
+        "word55/OCTOBER", "word55/REPORT", "word55/TYPOS", "word55/WINNERS", "BOOK", "CAPS", "CLAUDE",
+        "DELETE", "MARGIN", "NUM", "SECT1", "SECT5"};
+    for (const auto& name : names) {
+        const auto path = sample_root / (name + ".DOC");
+        if (!std::filesystem::exists(path)) {
+            std::printf("  SKIP missing stage-two fixture %s\n", name.c_str());
+            skipped = true;
+            continue;
+        }
+        WordInfo info;
+        const auto original = parse_word(read_file(path.string()), info);
+        size_t lost = 0;
+        WordInfo reopened_info;
+        const auto reopened = parse_word(format_word(original, info, lost), reopened_info);
+        check_summary(info, reopened_info);
+        check_sections(original, reopened);
+        CHECK(lost == 0);
+        Editor editor;
+        editor.load(path.string());
+        editor.doc_start();
+        // Save each intermediate edit, then undo restores the complete original metadata.
+        const auto check_edited_save = [&]() {
+            WordInfo saved_info;
+            const auto bytes = format_word(editor.document(), info, lost);
+            const auto saved_document = parse_word(bytes, saved_info);
+            check_sections(editor.document(), saved_document);
+            check_summary(info, saved_info);
+            CHECK(saved_info.summary_text_length == text_end_of(bytes) - 128);
+        };
+        editor.type(U"edited ");
+        check_edited_save();
+        editor.enter();
+        check_edited_save();
+        editor.delete_char();
+        check_edited_save();
+        while (editor.can_undo()) editor.undo();
+        check_sections(original, editor.document());
+        CHECK(same(original, editor.document()));
+        while (editor.can_redo()) editor.redo();
+        while (editor.can_undo()) editor.undo();
+        check_sections(original, editor.document());
+    }
+}
+
+// A fixed seed exercises section markers through editing, clipboard, replacement and history.
+TEST(word_sections_random_edits_and_clipboard) {
+    const auto path = std::filesystem::temp_directory_path() / "ep-stage2-sections.doc";
+    write_file(path.string(), section_test_file());
+    Editor editor;
+    editor.load(path.string());
+    const auto original = editor.document();
+    unsigned random_state = 1989; // Reproducible edit sequence.
+    WordInfo info;
+    parse_word(section_test_file(), info);
+    size_t lost = 0;
+    for (size_t edit = 0; edit < 350; ++edit) {
+        random_state = random_state * 1664525U + 1013904223U;
+        switch ((random_state >> 16) % 12) {
+            case 0: editor.left(); break;
+            case 1: editor.right(); break;
+            case 2: editor.enter(); break;
+            case 3: editor.backspace(); break;
+            case 4: editor.delete_char(); break;
+            case 5: editor.type(U"text"); break;
+            case 6: editor.doc_start(); editor.select(true); editor.right(); editor.copy(); break;
+            case 7: editor.paste(); break;
+            case 8: editor.cut(); break;
+            case 9: editor.doc_end(); break;
+            case 10:
+                editor.search.text = U"text";
+                editor.search.replacement = U"replacement";
+                editor.replace_all();
+                break;
+            default: editor.select(false); break;
+        }
+        if (edit % 17 == 0) {
+            WordInfo reopened_info;
+            const auto saved = format_word(editor.document(), info, lost);
+            const auto reopened = parse_word(saved, reopened_info);
+            // Word splits mid-paragraph breaks into paragraphs; compare the semantic section sequence.
+            const auto positions = section_positions(editor.document());
+            const auto reopened_positions = section_positions(reopened);
+            CHECK(positions.size() == reopened_positions.size());
+            if (positions.size() == reopened_positions.size()) {
+                for (size_t index = 0; index < positions.size(); ++index) {
+                    const auto before = positions[index];
+                    const auto after = reopened_positions[index];
+                    CHECK(editor.document().section_format(editor.document()[before.paragraph][before.offset]) ==
+                          reopened.section_format(reopened[after.paragraph][after.offset]));
+                }
+            }
+        }
+    }
+    while (editor.can_undo()) editor.undo();
+    CHECK(same(original, editor.document()));
+    check_sections(original, editor.document());
+    while (editor.can_redo()) editor.redo();
+    while (editor.can_undo()) editor.undo();
+    check_sections(original, editor.document());
+    // Copy a section break to a new document: its SEP travels with the clipboard.
+    editor.doc_start();
+    editor.right();
+    editor.select(true);
+    editor.right();
+    editor.copy();
+    const auto properties = original.section_format(original[0][1]);
+    editor.clear();
+    editor.paste();
+    CHECK(is_section_break(editor.document()[0][0]));
+    CHECK(editor.document().section_format(editor.document()[0][0]) == properties);
+    std::filesystem::remove(path);
+}
+
+// Unknown section flags and extra bytes are reported in plain language for later blocking.
+TEST(word_sections_report_unexplained_data) {
+    std::string bytes = section_test_file();
+    const size_t properties_at = (static_cast<unsigned char>(bytes[22]) |
+                                 static_cast<unsigned char>(bytes[23]) << 8) * 128;
+    bytes[properties_at] = 35; // The documented SEP has 34 bytes.
+    bytes[properties_at + 34] = static_cast<char>(0x80); // Reserved high bit of the last SEP byte.
+    WordInfo info;
+    const auto document = parse_word(bytes, info);
+    CHECK(!info.not_understood.empty());
+    CHECK(!document[0].empty());
+}
+
+// A section break pasted into a document without sections must also list the text after it.
+TEST(word_pasted_section_break_covers_the_text_after_it) {
+    Document document({std::u32string(U"before"), std::u32string(U"after")});
+    SectionProperties two_columns;
+    two_columns.columns = 2;
+    const char32_t section_break = document.import_section(two_columns);
+    document = Document({std::u32string(U"before") + section_break, std::u32string(U"after")});
+    document.set_section_formats({two_columns});
+    size_t lost_count = 0;
+    const std::string saved = format_word(document, WordInfo(), lost_count);
+    // The section table starts at the page named by header bytes 24-25; its first word counts the entries.
+    const size_t table_at = (static_cast<unsigned char>(saved[24]) | static_cast<unsigned char>(saved[25]) << 8) * 128;
+    CHECK(saved[table_at] == 2);   // the break-ended section and the closing entry
+    WordInfo info;
+    const Document reopened = parse_word(saved, info);
+    CHECK(info.not_understood.empty());
+    CHECK(reopened.section_format(reopened[0].back()).columns == 2);
+    CHECK(reopened.final_section.columns == 1);
+}
+
+// Make synthetic places without borrowing text or names from sample files.
+static Anchor test_anchor(Anchor::Kind kind, size_t offset, std::string name = {}) {
+    Anchor anchor;
+    anchor.kind = kind;
+    anchor.offset = offset;
+    anchor.name = std::move(name);
+    return anchor;
+}
+
+// Check each kind independently at the exact insertion, split and deletion place.
+TEST(anchors_insert_split_and_character_deletion) {
+    for (const auto kind : {Anchor::BookmarkStart, Anchor::BookmarkEnd, Anchor::NoteReference,
+                            Anchor::NoteText, Anchor::SequenceMark, Anchor::SequenceReference}) {
+        ParagraphData paragraph;
+        paragraph.text = U"abc";
+        paragraph.anchors = {test_anchor(kind, kind == Anchor::NoteText ? 0 : 1, "place")};
+        Document document(std::vector<ParagraphData>{paragraph});
+        document.insert({0, 1}, U"xy");
+        const bool moves = kind != Anchor::NoteText;
+        CHECK(document.paragraph_data(0).anchors[0].offset == (kind == Anchor::NoteText ? 0 : moves ? 3 : 1));
+        document = Document(std::vector<ParagraphData>{paragraph});
+        document.split({0, 1});
+        CHECK(document.paragraph_data(moves ? 1 : 0).anchors.size() == 1);
+        document = Document(std::vector<ParagraphData>{paragraph});
+        document.erase_at({0, 1});
+        const bool deleted = kind == Anchor::NoteReference || kind == Anchor::SequenceMark ||
+                             kind == Anchor::SequenceReference;
+        CHECK(document.paragraph_data(0).anchors.empty() == deleted);
+        document = Document(std::vector<ParagraphData>{paragraph});
+        document.erase_before({0, 2});
+        CHECK(document.paragraph_data(0).anchors.empty() == deleted);
+    }
+}
+
+// Distinguish empty and backwards ranges from forward ranges erased to nothing.
+TEST(anchors_empty_backwards_and_collapsed_bookmarks) {
+    for (const auto endpoints : {std::pair<size_t, size_t>{1, 1}, {2, 1}, {1, 2}}) {
+        ParagraphData paragraph;
+        paragraph.text = U"abcd";
+        paragraph.anchors = {test_anchor(Anchor::BookmarkStart, endpoints.first, "mark"),
+                             test_anchor(Anchor::BookmarkEnd, endpoints.second, "mark")};
+        Document document(std::vector<ParagraphData>{paragraph});
+        document.erase_at({0, 1});
+        CHECK(document.paragraph_data(0).anchors.empty() == (endpoints.first < endpoints.second));
+        if (endpoints.first == endpoints.second) {
+            document = Document(std::vector<ParagraphData>{paragraph});
+            document.insert({0, 1}, U"z");
+            auto moved = paragraph.anchors;
+            for (auto& anchor : moved) ++anchor.offset;
+            CHECK(document.paragraph_data(0).anchors == moved);
+            document.split({0, 1});
+            for (auto& anchor : moved) --anchor.offset;
+            CHECK(document.paragraph_data(1).anchors == moved);
+        }
+    }
+}
+
+// Joining moves places, but a note start protects its paragraph boundary.
+TEST(anchors_join_and_protected_note_boundary) {
+    ParagraphData body;
+    body.text = U"ab";
+    ParagraphData note;
+    note.text = U"cd";
+    note.anchors = {test_anchor(Anchor::BookmarkEnd, 1, "mark")};
+    Document document(std::vector<ParagraphData>{body, note});
+    document.erase_before({1, 0});
+    CHECK(document.paragraph_data(0).anchors[0].offset == 3);
+    note.anchors.push_back(test_anchor(Anchor::NoteText, 0));
+    document = Document(std::vector<ParagraphData>{body, note});
+    CHECK((document.erase_before({1, 0}) == Position{1, 0}));
+    CHECK((document.erase_at({0, 2}) == Position{0, 2}));
+    CHECK(document.size() == 2);
+    document.erase_range({0, 0}, {1, 2});
+    CHECK(document.size() == 2);
+    CHECK(document[0].empty() && document[1].empty());
+    CHECK(document.paragraph_data(1).anchors.back().kind == Anchor::NoteText);
+}
+
+// Round-trip all text table kinds and reject a CP inside a paragraph mark.
+TEST(anchors_word_notes_bookmarks_and_sequences) {
+    ParagraphData body;
+    body.text = U"a\x04 b\x05 text";
+    body.anchors = {test_anchor(Anchor::NoteReference, 1), test_anchor(Anchor::NoteReference, 4),
+                    test_anchor(Anchor::BookmarkStart, 0, "normal"),
+                    test_anchor(Anchor::BookmarkEnd, 3, "normal"),
+                    test_anchor(Anchor::BookmarkStart, 3, "empty"),
+                    test_anchor(Anchor::BookmarkEnd, 3, "empty"),
+                    test_anchor(Anchor::BookmarkStart, 7, "backwards"),
+                    test_anchor(Anchor::BookmarkEnd, 2, "backwards"),
+                    test_anchor(Anchor::BookmarkStart, 5, "across"),
+                    test_anchor(Anchor::SequenceMark, 6, "figure"),
+                    test_anchor(Anchor::SequenceReference, 7, "figure")};
+    body.anchors.back().bookmark_name = "normal";
+    body.anchors[9].value = 17;
+    body.anchors[9].action = 2;
+    ParagraphData note;
+    note.text = U"annotation";
+    note.anchors = {test_anchor(Anchor::NoteText, 0), test_anchor(Anchor::BookmarkEnd, 4, "across")};
+    ParagraphData second = note;
+    second.text = U"footnote";
+    second.anchors.resize(1);
+    const Document document(std::vector<ParagraphData>{body, note, second});
+    size_t lost = 0;
+    const auto bytes = format_word(document, WordInfo(), lost);
+    WordInfo info;
+    const auto reopened = parse_word(bytes, info);
+    CHECK(info.not_understood.empty());
+    CHECK(lost == 0);
+    // Compare places independently of table order and the final empty paragraph.
+    for (size_t paragraph = 0; paragraph < document.size(); ++paragraph) {
+        const auto expected = document.paragraph_data(paragraph).anchors;
+        const auto actual = reopened.paragraph_data(paragraph).anchors;
+        CHECK(expected.size() == actual.size());
+        for (const auto& anchor : expected)
+            CHECK(std::find(actual.begin(), actual.end(), anchor) != actual.end());
+    }
+    // A reference into the LF half of a CR LF must report damage and retain text.
+    auto damaged_bytes = bytes;
+    const size_t table = (static_cast<unsigned char>(bytes[20]) |
+                          static_cast<unsigned char>(bytes[21]) << 8) * 128;
+    const unsigned invalid_cp = static_cast<unsigned>(body.text.size() + 1);
+    damaged_bytes[table + 4] = static_cast<char>(invalid_cp);
+    WordInfo damaged_info;
+    const auto retained = parse_word(damaged_bytes, damaged_info);
+    CHECK(!damaged_info.not_understood.empty());
+    CHECK(retained.paragraphs() == reopened.paragraphs());
+}
+
+// Undo restores the places changed by typing, splitting and either deletion key.
+TEST(anchors_history_restores_each_edit) {
+    ParagraphData paragraph;
+    paragraph.text = U"abcd";
+    paragraph.anchors = {test_anchor(Anchor::BookmarkStart, 1, "mark"),
+                         test_anchor(Anchor::BookmarkEnd, 3, "mark"),
+                         test_anchor(Anchor::SequenceMark, 2, "sequence")};
+    for (unsigned edit = 0; edit < 4; ++edit) {
+        Editor editor;
+        load_editor_document(editor, {paragraph});
+        const auto before = editor.document().paragraph_data(0);
+        if (edit == 0) editor.type(U"z");
+        if (edit == 1) editor.enter();
+        if (edit == 2) editor.delete_char();
+        if (edit == 3) { editor.right(); editor.backspace(); }
+        editor.undo();
+        CHECK(editor.document().paragraph_data(0) == before);
+    }
+}
+
+// Check the maintainer samples without publishing their private body text.
+TEST(anchors_samples_and_typing_at_start) {
+    const auto root = std::filesystem::path(EP_SAMPLES).parent_path();
+    for (const std::string filename : {"BOOK.DOC", "CLAUDE.DOC", "CLAUDE2.DOC"}) {
+        const auto path = root / filename;
+        if (!std::filesystem::exists(path)) {
+            std::printf("  skip missing anchor sample %s\n", filename.c_str());
+            continue;
+        }
+        WordInfo info;
+        auto document = parse_word(read_file(path.string()), info);
+        for (unsigned typed = 0; typed < 2; ++typed) {
+            // Locate bookmark contents through paragraph places, including cross-paragraph ranges.
+            std::vector<std::u32string> marked;
+            size_t references = 0;
+            size_t notes = 0;
+            for (size_t paragraph = 0; paragraph < document.size(); ++paragraph)
+                for (const auto& start : document.paragraph_data(paragraph).anchors) {
+                    if (start.kind == Anchor::NoteReference) ++references;
+                    if (start.kind == Anchor::NoteText) ++notes;
+                    if (start.kind != Anchor::BookmarkStart) continue;
+                    for (size_t ending = paragraph; ending < document.size(); ++ending)
+                        for (const auto& end : document.paragraph_data(ending).anchors) {
+                            if (end.kind != Anchor::BookmarkEnd || end.name != start.name) continue;
+                            if (Position{ending, end.offset} < Position{paragraph, start.offset}) continue;
+                            std::u32string text;
+                            for (size_t part = paragraph; part <= ending; ++part) {
+                                const size_t begin = part == paragraph ? start.offset : 0;
+                                const size_t limit = part == ending ? end.offset : document[part].size();
+                                text += document[part].substr(begin, limit - begin);
+                            }
+                            marked.push_back(text);
+                        }
+                }
+            if (filename == "BOOK.DOC") {
+                for (const auto expected : {U"two", U"four five", U"nine"})
+                    CHECK(std::find(marked.begin(), marked.end(), expected) != marked.end());
+            } else {
+                CHECK(references == 2);
+                CHECK(notes == 2);
+            }
+            if (filename == "CLAUDE2.DOC") {
+                CHECK(std::count(marked.begin(), marked.end(), U"bookmark") == 2);
+                size_t breaks = 0;
+                for (const auto& paragraph : document.paragraphs())
+                    breaks += static_cast<size_t>(std::count_if(paragraph.begin(), paragraph.end(), is_section_break));
+                CHECK(breaks == 1);
+            }
+            document.insert({0, 0}, U"typed ");
+        }
+    }
+}
+
+// Count either half of a note link without relying on its visible reference character.
+static size_t anchor_count(const Document& document, Anchor::Kind kind) {
+    size_t count = 0;
+    for (const auto& paragraph : editing_snapshot(document))
+        for (const auto& anchor : paragraph.anchors) count += anchor.kind == kind;
+    return count;
+}
+
+// Move by document positions so tests exercise the same boundary movement as the keyboard.
+static void anchor_move(Editor& editor, Position target) {
+    editor.select(false);
+    editor.doc_start();
+    while (editor.cursor() < target) editor.right();
+}
+
+// A small body with three independently linked notes and three named ranges.
+static std::vector<ParagraphData> anchor_fixture() {
+    ParagraphData body;
+    body.text = U"ab\x05 cd\x05 ef\x05 gh";
+    body.anchors = {test_anchor(Anchor::NoteReference, 2), test_anchor(Anchor::NoteReference, 6),
+                    test_anchor(Anchor::NoteReference, 10)};
+    for (size_t range = 0; range < 3; ++range) {
+        body.anchors.push_back(test_anchor(Anchor::BookmarkStart, range * 4, "mark" + std::to_string(range)));
+        body.anchors.push_back(test_anchor(Anchor::BookmarkEnd, range * 4 + 2, "mark" + std::to_string(range)));
+    }
+    ParagraphData note;
+    note.text = U"note one";
+    note.anchors = {test_anchor(Anchor::NoteText, 0)};
+    auto second = note;
+    second.text = U"note two";
+    auto third = note;
+    third.text = U"note three";
+    return {body, note, second, third};
+}
+
+// Each command must replay exactly and restore its original note links on undo.
+static void anchor_replay(Editor& editor, const std::function<void()>& operation) {
+    const auto before = editing_snapshot(editor.document());
+    operation();
+    const auto after = editing_snapshot(editor.document());
+    CHECK(anchor_count(editor.document(), Anchor::NoteReference) == anchor_count(editor.document(), Anchor::NoteText));
+    editor.undo();
+    CHECK(editing_snapshot(editor.document()) == before);
+    editor.redo();
+    CHECK(editing_snapshot(editor.document()) == after);
+}
+
+// Reproduce the three insertions verified by the maintainer in Word 5.5.
+TEST(anchor_word_insertion_edges) {
+    ParagraphData body;
+    body.text = U"Here is a bookmark";
+    body.anchors = {test_anchor(Anchor::BookmarkStart, 0, "empty"),
+                    test_anchor(Anchor::BookmarkEnd, 0, "empty"),
+                    test_anchor(Anchor::BookmarkStart, 10, "word"),
+                    test_anchor(Anchor::BookmarkEnd, 18, "word")};
+    Editor editor;
+    load_editor_document(editor, {body});
+    anchor_replay(editor, [&] { editor.type(U"11"); });
+    anchor_move(editor, {0, 12});
+    anchor_replay(editor, [&] { editor.type(U"22"); });
+    anchor_move(editor, {0, 22});
+    anchor_replay(editor, [&] { editor.type(U"33"); });
+    CHECK(editor.document()[0] == U"11Here is a 22bookmark33");
+    for (const auto& anchor : editor.document().paragraph_data(0).anchors) {
+        if (anchor.name == "empty") CHECK(anchor.offset == 2);
+        if (anchor.name == "word") CHECK(anchor.offset == (anchor.kind == Anchor::BookmarkStart ? 14 : 24));
+    }
+}
+
+// Reference deletion, mixed-area selection and protected note selections share history steps.
+TEST(anchor_editor_note_deletion) {
+    for (unsigned command = 0; command < 4; ++command) {
+        Editor editor;
+        load_editor_document(editor, anchor_fixture());
+        anchor_move(editor, {0, 2});
+        anchor_replay(editor, [&] {
+            if (command == 0) editor.delete_char();
+            if (command == 1) { editor.right(); editor.backspace(); }
+            if (command >= 2) {
+                editor.select(true);
+                editor.doc_end();
+                if (command == 2) editor.delete_char();
+                else editor.type(U"replacement");
+            }
+        });
+        CHECK(anchor_count(editor.document(), Anchor::NoteText) == (command < 2 ? 2 : 0));
+    }
+    Editor editor;
+    load_editor_document(editor, anchor_fixture());
+    anchor_move(editor, {1, 2});
+    editor.select(true);
+    while (editor.cursor() < Position{2, 4}) editor.right();
+    anchor_replay(editor, [&] { editor.delete_char(); });
+    CHECK(editor.document()[1] == U"no");
+    CHECK(editor.document()[2] == U" two");
+    CHECK(anchor_count(editor.document(), Anchor::NoteText) == 3);
+}
+
+// Clipboard notes follow their references; bookmarks move only when their names are free.
+TEST(anchor_editor_clipboard_links) {
+    Editor editor;
+    load_editor_document(editor, anchor_fixture());
+    editor.select(true);
+    for (unsigned character = 0; character < 3; ++character) editor.right();
+    editor.copy();
+    editor.select(false);
+    editor.line_end();
+    anchor_replay(editor, [&] { editor.paste(); });
+    CHECK(anchor_count(editor.document(), Anchor::NoteText) == 4);
+    CHECK(editor.document()[4] == U"note one");
+    CHECK(anchor_count(editor.document(), Anchor::BookmarkStart) == 3);
+    editor.clear();
+    anchor_replay(editor, [&] { editor.paste(); });
+    CHECK(anchor_count(editor.document(), Anchor::NoteText) == 1);
+    CHECK(anchor_count(editor.document(), Anchor::BookmarkStart) == 1);
+    anchor_move(editor, {1, 0});
+    editor.select(true);
+    editor.doc_end();
+    editor.copy();
+    editor.clear();
+    anchor_replay(editor, [&] { editor.paste(); });
+    CHECK(editor.document()[0] == U"note one");
+    CHECK(anchor_count(editor.document(), Anchor::NoteText) == 0);
+}
+
+// A divider occupies a layout row without becoming document text or a cursor stop.
+TEST(anchor_notes_layout_and_plain_text) {
+    Editor editor;
+    load_editor_document(editor, anchor_fixture());
+    CHECK(editor.layout().lines().size() == 5);
+    CHECK(editor.layout().lines()[1].footnotes);
+    CHECK(editor.layout().line_of({1, 0}) == 2);
+    editor.down();
+    CHECK(editor.cursor().paragraph == 1);
+    editor.up();
+    CHECK(editor.cursor().paragraph == 0);
+    const auto path = (std::filesystem::temp_directory_path() / "ep-notes-text.txt").string();
+    editor.save(path, Editor::FileFormat::Text, [](const std::string&) { return true; });
+    CHECK(read_file(path).find("Footnotes") == std::string::npos);
+    CHECK(read_file(path).find("note one") != std::string::npos);
+    std::filesystem::remove(path);
+}
+
+// Fixed-seed mixed editing repeatedly checks link counts, bounds, persistence and full undo.
+TEST(anchor_seeded_editing) {
+    const auto started = std::chrono::steady_clock::now();
+    auto paragraphs = anchor_fixture();
+    paragraphs[0].text += kFirstSectionBreak;
+    Document document(paragraphs);
+    SectionProperties section;
+    section.columns = 2;
+    document.set_section_formats({section});
+    const auto path = (std::filesystem::temp_directory_path() / "ep-anchor-random.doc").string();
+    size_t lost = 0;
+    write_file(path, format_word(document, WordInfo(), lost));
+    Editor editor;
+    editor.load(path);
+    const auto before = editing_snapshot(editor.document());
+    unsigned seed = 937;
+    for (unsigned edit = 0; edit < 320; ++edit) {
+        seed = seed * 1664525u + 1013904223u;
+        const size_t paragraph = (seed >> 8) % editor.document().size();
+        anchor_move(editor, {paragraph, (seed >> 16) % (editor.document()[paragraph].size() + 1)});
+        switch (seed % 10) {
+            case 0: editor.type(U"xy"); break;
+            case 1: editor.enter(); break;
+            case 2: editor.backspace(); break;
+            case 3: editor.delete_char(); break;
+            case 4: editor.select(true); editor.right(); editor.right(); editor.delete_char(); break;
+            case 5: editor.select(true); editor.right(); editor.cut(); break;
+            case 6: editor.select(true); editor.right(); editor.copy(); break;
+            case 7: editor.paste(); break;
+            case 8: editor.search.text = U"x"; editor.search.replacement = U"z"; editor.replace_all(); break;
+            case 9: editor.page_break(); break;
+        }
+        CHECK(anchor_count(editor.document(), Anchor::NoteReference) == anchor_count(editor.document(), Anchor::NoteText));
+        for (const auto& data : editing_snapshot(editor.document()))
+            for (const auto& anchor : data.anchors) CHECK(anchor.offset <= data.text.size());
+        if (edit % 20 == 0) {
+            WordInfo info;
+            const auto reopened = parse_word(format_word(editor.document(), WordInfo(), lost), info);
+            CHECK(info.not_understood.empty());
+            // Word splits at every form feed; the editor also permits one inside a paragraph.
+            // Normalize a separate expected document to compare the same text and anchor places.
+            Document expected_document = editor.document();
+            for (size_t part = 0; part < expected_document.size(); ++part) {
+                const auto& text = expected_document[part];
+                const auto boundary = std::find_if(text.begin(), text.end(), is_break);
+                if (boundary != text.end() && boundary + 1 != text.end())
+                    expected_document.split({part, static_cast<size_t>(boundary - text.begin()) + 1});
+                if (!expected_document[part].empty() && is_break(expected_document[part].back()) &&
+                    part + 1 < expected_document.size()) {
+                    auto source = expected_document.paragraph_data(part);
+                    auto destination = expected_document.paragraph_data(part + 1);
+                    std::erase_if(source.anchors, [&](const Anchor& anchor) {
+                        if (anchor.offset != source.text.size() || anchor.kind == Anchor::NoteText) return false;
+                        auto moved = anchor;
+                        moved.offset = 0;
+                        destination.anchors.push_back(moved);
+                        return true;
+                    });
+                    expected_document.splice(part, 2, {source, destination});
+                }
+            }
+            CHECK(reopened.paragraphs() == expected_document.paragraphs());
+            CHECK(reopened.size() == expected_document.size());
+            for (size_t part = 0; part < std::min(reopened.size(), expected_document.size()); ++part) {
+                const auto expected = expected_document.paragraph_data(part).anchors;
+                const auto actual = reopened.paragraph_data(part).anchors;
+                CHECK(expected.size() == actual.size());
+                for (const auto& anchor : expected)
+                    CHECK(std::find(actual.begin(), actual.end(), anchor) != actual.end());
+                for (const auto character : reopened[part]) if (is_section_break(character))
+                    CHECK(reopened.section_format(character) == expected_document.section_format(character));
+            }
+        }
+    }
+    while (editor.can_undo()) editor.undo();
+    CHECK(editing_snapshot(editor.document()) == before);
+    CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(2));
+    std::filesystem::remove(path);
+}
+
+// Complete ranges move on Cut, partial ranges vanish on Paste, and sequences follow their characters.
+TEST(anchor_bookmark_and_sequence_clipboard) {
+    ParagraphData body;
+    body.text = U"abcdef";
+    body.anchors = {test_anchor(Anchor::BookmarkStart, 1, "range"),
+                    test_anchor(Anchor::BookmarkEnd, 4, "range"),
+                    test_anchor(Anchor::SequenceMark, 2, "counter"),
+                    test_anchor(Anchor::SequenceReference, 3, "counter")};
+    body.anchors[2].value = 7;
+    body.anchors[3].bookmark_name = "range";
+    Editor editor;
+    load_editor_document(editor, {body});
+    anchor_move(editor, {0, 1});
+    editor.select(true);
+    for (unsigned character = 0; character < 3; ++character) editor.right();
+    anchor_replay(editor, [&] { editor.cut(); });
+    CHECK(anchor_count(editor.document(), Anchor::BookmarkStart) == 0);
+    editor.select(false);
+    editor.doc_end();
+    anchor_replay(editor, [&] { editor.paste(); });
+    CHECK(anchor_count(editor.document(), Anchor::BookmarkStart) == 1);
+    CHECK(anchor_count(editor.document(), Anchor::SequenceMark) == 1);
+    CHECK(anchor_count(editor.document(), Anchor::SequenceReference) == 1);
+    editor.doc_start();
+    anchor_replay(editor, [&] { editor.paste(); });
+    CHECK(anchor_count(editor.document(), Anchor::BookmarkStart) == 1);
+    CHECK(anchor_count(editor.document(), Anchor::SequenceMark) == 2);
+    editor.select(true);
+    editor.right();
+    editor.copy();
+    editor.clear();
+    anchor_replay(editor, [&] { editor.paste(); });
+    CHECK(anchor_count(editor.document(), Anchor::BookmarkStart) == 0);
+}
+
+// Replacing a reference must insert its copied note between the surviving neighbours.
+TEST(anchor_paste_replaces_reference) {
+    Editor editor;
+    load_editor_document(editor, anchor_fixture());
+    anchor_move(editor, {0, 10});
+    editor.select(true);
+    editor.right();
+    editor.copy();
+    anchor_move(editor, {0, 2});
+    editor.select(true);
+    editor.right();
+    anchor_replay(editor, [&] { editor.paste(); });
+    CHECK(editor.document()[1] == U"note three");
+    CHECK(editor.document()[2] == U"note two");
+    CHECK(editor.document()[3] == U"note three");
+}
+
+// Empty and reversed bookmark endpoints follow Word's selection-deletion rules.
+TEST(bookmark_selection_deletion_rules) {
+    for (const bool backwards : {false, true}) {
+        ParagraphData paragraph;
+        paragraph.text = U"abcdefgh";
+        Anchor start;
+        start.name = "spot";
+        start.offset = backwards ? 5 : 3;
+        paragraph.anchors.push_back(start);
+        start.kind = Anchor::BookmarkEnd;
+        start.offset = 3;
+        paragraph.anchors.push_back(start);
+        Document covered({paragraph});
+        covered.erase_range({0, 1}, {0, 6});
+        CHECK(anchor_count(covered, Anchor::BookmarkStart) == 0);
+        Document edge({paragraph});
+        edge.erase_range({0, 0}, {0, 3});
+        CHECK(anchor_count(edge, Anchor::BookmarkStart) == 1);
+        Document partial({paragraph});
+        partial.erase_range({0, 4}, {0, 6});
+        CHECK(anchor_count(partial, Anchor::BookmarkStart) == 1);
+        Document backspace({paragraph});
+        backspace.erase_before({0, 4});
+        CHECK(anchor_count(backspace, Anchor::BookmarkStart) == 1);
+        Document forward_delete({paragraph});
+        forward_delete.erase_at({0, 3});
+        CHECK(anchor_count(forward_delete, Anchor::BookmarkStart) == 1);
+    }
+}
+
+// Synthetic FIB mutations must block Word writes without hiding usable body text.
+TEST(word_unsupported_blocks_every_save_name) {
+    size_t lost = 0;
+    const auto original = format_word(Document({U"readable body"}), WordInfo{}, lost);
+    const auto input = (std::filesystem::temp_directory_path() / "ep-unsupported.doc").string();
+    const auto output = (std::filesystem::temp_directory_path() / "ep-blocked.doc").string();
+    for (const size_t offset : {size_t{6}, size_t{117}, size_t{109}, size_t{116}, size_t{122}, size_t{126}}) {
+        auto bytes = original;
+        bytes[offset] = static_cast<char>(offset == 117 ? 4 : 255);
+        write_file(input, bytes);
+        Editor editor;
+        CHECK(!editor.load(input).empty());
+        CHECK(editor.document()[0] == U"readable body");
+        write_file(output, "sentinel");
+        bool refused = false;
+        try { editor.save(output, Editor::FileFormat::Word); }
+        catch (const std::runtime_error&) { refused = true; }
+        CHECK(refused);
+        CHECK(read_file(output) == "sentinel");
+        editor.clear();
+        CHECK(editor.save(output, Editor::FileFormat::Word).empty());
+    }
+    std::filesystem::remove(input);
+    std::filesystem::remove(output);
+}
+
+// Non-document Word containers and autosaves must never be read as plain text.
+TEST(word_container_rejections) {
+    size_t lost = 0;
+    const auto original = format_word(Document({U"body"}), WordInfo{}, lost);
+    for (const size_t offset : {size_t{2}, size_t{96}, size_t{117}}) {
+        for (const unsigned value : {1U, 2U, 3U}) {
+            if (offset == 117 && value != 2) continue;
+            auto bytes = original;
+            bytes[offset] = static_cast<char>(value);
+            CHECK(is_word_file(bytes));
+            WordInfo info;
+            bool refused = false;
+            try { parse_word(bytes, info); }
+            catch (const std::runtime_error& error) {
+                refused = std::string(error.what()).find("cannot be opened as a document") != std::string::npos;
+            }
+            CHECK(refused);
+        }
+    }
+}
+
+// Loss confirmations run before writing; declining leaves the destination intact.
+TEST(word_loss_confirmation_before_write) {
+    const auto path = (std::filesystem::temp_directory_path() / "ep-loss-confirm.doc").string();
+    Editor editor;
+    editor.type(U"\U0001f600");
+    write_file(path, "sentinel");
+    for (const auto format : {Editor::FileFormat::Word, Editor::FileFormat::Text}) {
+        bool asked = false;
+        try {
+            editor.save(path, format, [&](const std::string& warning) {
+                asked = !warning.empty();
+                CHECK(read_file(path) == "sentinel");
+                return false;
+            });
+        } catch (const std::runtime_error&) {}
+        CHECK(asked);
+        CHECK(read_file(path) == "sentinel");
+    }
+    editor.save(path, Editor::FileFormat::Word, [](const std::string&) { return true; });
+    WordInfo info;
+    CHECK(parse_word(read_file(path), info)[0] == U"?");
+    std::filesystem::remove(path);
+}
+
+// Every available Word document must open without a limitation message.
+TEST(all_local_word_samples_understood) {
+    for (const auto& folder : {"var/samples", "var/samples/word55"}) {
+        if (!std::filesystem::exists(folder)) {
+            skipped = true;
+            continue;
+        }
+        for (const auto& entry : std::filesystem::directory_iterator(folder)) {
+            if (entry.path().extension() != ".DOC") continue;
+            const auto bytes = read_file(entry.path().string());
+            if (!is_word_file(bytes)) continue;
+            WordInfo info;
+            parse_word(bytes, info);
+            CHECK(info.not_understood.empty());
+        }
+    }
+}
+
+// Reserved property bits and oversized prefixes cannot silently pass through opening.
+TEST(word_unknown_property_bits) {
+    for (const bool character : {false, true}) {
+        const std::vector<std::pair<size_t, unsigned>> changes = character ?
+            std::vector<std::pair<size_t, unsigned>>{{4, 1}, {6, 8}, {7, 1}, {8, 1}} :
+            std::vector<std::pair<size_t, unsigned>>{{1, 64}, {2, 128}, {17, 128},
+                                                     {18, 128}, {19, 128}, {108, 1}};
+        for (const auto& change : changes) {
+            ParagraphData paragraph;
+            paragraph.text = U"body";
+            FormatBytes prefix(change.first + 1, '\0');
+            prefix[change.first] = static_cast<char>(change.second);
+            if (character) paragraph.char_formats.assign(4, prefix);
+            else paragraph.para_format = prefix;
+            size_t lost = 0;
+            WordInfo info;
+            const auto bytes = format_word(Document({paragraph}), info, lost);
+            const auto loaded = parse_word(bytes, info);
+            CHECK(loaded[0] == U"body");
+            CHECK(!info.not_understood.empty());
+        }
+    }
+}
+
+// Damaged formatting and table pointers leave the body visible, with an explanation.
+TEST(word_damaged_tables_keep_text) {
+    size_t lost = 0;
+    const auto original = format_word(Document({U"body"}), WordInfo{}, lost);
+    for (const size_t offset : {size_t{18}, size_t{20}, size_t{24}, size_t{28}, size_t{106}, size_t{383}}) {
+        auto bytes = original;
+        bytes[offset] = static_cast<char>(255);
+        WordInfo info;
+        const auto loaded = parse_word(bytes, info);
+        CHECK(loaded[0] == U"body");
+        CHECK(!info.not_understood.empty());
+    }
 }

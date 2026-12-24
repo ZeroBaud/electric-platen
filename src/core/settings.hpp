@@ -44,7 +44,7 @@ constexpr int kColorSchemeCount = 3;
 // Every independently editable part of the screen, in dialog order.
 enum class ColorPart {
     Text, Frame, Ribbon, Ruler, Menu, MenuHighlight, MenuLetter, Status, Message,
-    Dialog, Field, DialogHighlight, AutoBreak, UserBreak, SectionBreak,
+    Dialog, Field, DialogHighlight, HighlightedLetter, AutoBreak, UserBreak, SectionBreak,
     Italic, DoubleUnderline, Strike, CapitalsBaseline, Hidden, Combination, Bold, Underline, Count
 };
 // One foreground and background choice; document decorations inherit its background.
@@ -81,6 +81,8 @@ std::string_view color_part_label(ColorPart part);
 bool text_color_only(ColorPart part);
 // Resolve an inherited background for display and validation.
 PartColor effective_color(const Palette& palette, ColorPart part);
+// Choose a shortcut foreground on its actual surface, falling back when it would disappear.
+PartColor shortcut_color(PartColor surface, Color letter, int available_colors);
 // Reduce colours for display only and repair collisions after reduction.
 PartColor display_color(PartColor chosen, int available_colors);
 // Choose a formatting surface; existing formatting kinds take precedence.
@@ -100,4 +102,10 @@ SettingsFile parse_settings(std::string_view bytes);
 // Update known lines and append missing names, keeping unknown lines in place.
 std::string format_settings(const SettingsFile& settings);
 
+// Return the colour in a grid row, with bright variants in the second column.
+Color color_grid_entry(int row, int column);
+// Translate either case of A to P, respecting the terminal's colour count.
+std::optional<Color> color_from_letter(char letter, int available);
+// Warn about low VGA luminance contrast and unreliable green/blue combinations.
+bool hard_to_read(PartColor chosen);
 }  // namespace ep

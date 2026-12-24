@@ -24,6 +24,7 @@ struct Line {
     bool last;         // last line of its paragraph
     size_t page_number = 1; // cached page for frequent screen queries
     size_t page_line = 1;   // cached body line; rules do not consume one
+    bool footnotes = false; // Display-only divider before the first note; never a cursor position.
     bool automatic_page = false; // draw a boundary only when text fills a page
 };
 

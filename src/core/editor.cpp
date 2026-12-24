@@ -32,6 +32,7 @@ FormatBytes Editor::current_format() const {
 }
 
 void Editor::format_character(CharacterField field, int value) {
+    if (!changing_) { change("format", [&] { format_character(field, value); }); return; }
     if (has_selection()) {
         document_.format_range(*selection_start_, cursor_, [&](const FormatBytes& format) {
             return character_change(format, field, value);
@@ -66,7 +67,23 @@ bool Editor::erase_selection() {
         selection_start_.reset();
         return false;
     }
-    cursor_ = document_.erase_range(*selection_start_, cursor_);
+    Position first = std::min(*selection_start_, cursor_);
+    Position last = std::max(*selection_start_, cursor_);
+    for (size_t paragraph = first.paragraph + 1; paragraph <= last.paragraph; ++paragraph) {
+        const auto data = document_.paragraph_data(paragraph);
+        if (std::any_of(data.anchors.begin(), data.anchors.end(), [](const Anchor& anchor) {
+                return anchor.kind == Anchor::NoteText;
+            })) {
+            // A body selection stops before the notes; selections within notes may cross notes.
+            bool in_notes = false;
+            for (size_t earlier = 0; earlier <= first.paragraph; ++earlier)
+                for (const auto& anchor : document_.anchors(earlier))
+                    in_notes = in_notes || anchor.kind == Anchor::NoteText;
+            if (!in_notes) last = {paragraph - 1, document_[paragraph - 1].size()};
+            break;
+        }
+    }
+    cursor_ = document_.erase_range(first, last);
     selection_start_.reset();
     modified_ = true;
     relayout();
@@ -89,6 +106,13 @@ void Editor::type(char32_t character) {
 }
 
 void Editor::type(std::u32string_view text) {
+    if (!changing_) {
+        // The next word begins a new typing unit, but its preceding spaces stay together.
+        if (!text.empty() && text.front() != U' ' && cursor_.offset &&
+            document_[cursor_.paragraph][cursor_.offset - 1] == U' ') break_group();
+        if (has_selection()) break_group();
+        change("typing", [&] { type(text); }); return;
+    }
     if (text.empty()) return;
     const FormatBytes format = current_format();
     erase_selection();
@@ -100,6 +124,7 @@ void Editor::type(std::u32string_view text) {
 }
 
 void Editor::enter() {
+    if (!changing_) { change("enter", [&] { enter(); }); return; }
     const FormatBytes format = current_format();
     erase_selection();
     cursor_ = document_.split(cursor_);
@@ -113,11 +138,13 @@ void Editor::enter() {
 
 // Word stores a page break as the end of its paragraph.
 void Editor::page_break() {
+    if (!changing_) { change("break", [&] { page_break(); }); return; }
     type(U'\f');
     enter();
 }
 
 void Editor::backspace() {
+    if (!changing_) { change("backspace", [&] { backspace(); }); return; }
     if (erase_selection()) return;
     pending_format_.reset();
     // The paragraph boundary created by a break is part of that single edit unit.
@@ -134,6 +161,7 @@ void Editor::backspace() {
 }
 
 void Editor::delete_char() {
+    if (!changing_) { change("delete", [&] { delete_char(); }); return; }
     if (erase_selection()) return;
     pending_format_.reset();
     size_t paragraphs_before = document_.size();
@@ -150,6 +178,7 @@ void Editor::delete_char() {
 }
 
 void Editor::left() {
+    break_group();
     pending_format_.reset();
     if (cursor_.offset > 0) --cursor_.offset;
     else if (cursor_.paragraph > 0) cursor_ = {cursor_.paragraph - 1, document_[cursor_.paragraph - 1].size()};
@@ -157,6 +186,7 @@ void Editor::left() {
 }
 
 void Editor::right() {
+    break_group();
     pending_format_.reset();
     if (cursor_.offset < document_[cursor_.paragraph].size()) ++cursor_.offset;
     else if (cursor_.paragraph + 1 < document_.size()) cursor_ = {cursor_.paragraph + 1, 0};
@@ -164,10 +194,13 @@ void Editor::right() {
 }
 
 void Editor::vertical(long delta) {
+    break_group();
     pending_format_.reset();
     long target_line = static_cast<long>(line()) + delta;
     long last_line = static_cast<long>(layout_.lines().size()) - 1;
     target_line = std::clamp(target_line, 0L, last_line);
+    if (layout_.lines()[static_cast<size_t>(target_line)].footnotes)
+        target_line += delta < 0 ? -1 : 1;
     cursor_ = layout_.position_at(static_cast<size_t>(target_line), goal_column_);
 }
 
@@ -177,12 +210,14 @@ void Editor::page_up(size_t rows) { vertical(-static_cast<long>(std::max<size_t>
 void Editor::page_down(size_t rows) { vertical(static_cast<long>(std::max<size_t>(rows, 1))); }
 
 void Editor::line_start() {
+    break_group();
     pending_format_.reset();
     cursor_ = layout_.position_at(line(), 0);
     moved();
 }
 
 void Editor::line_end() {
+    break_group();
     pending_format_.reset();
     const Line& current_line = layout_.lines()[line()];
     const size_t text_end = current_line.start + current_line.length;
@@ -198,12 +233,14 @@ void Editor::line_end() {
 }
 
 void Editor::doc_start() {
+    break_group();
     pending_format_.reset();
     cursor_ = {0, 0};
     moved();
 }
 
 void Editor::doc_end() {
+    break_group();
     pending_format_.reset();
     cursor_ = document_.end();
     moved();
@@ -212,6 +249,7 @@ void Editor::doc_end() {
 void Editor::clear() {
     selection_start_.reset();
     pending_format_.reset();
+    history_.clear(); history_position_ = state_ = saved_state_ = 0; break_group();
     document_ = Document();
     cursor_ = {};
     goal_column_ = 0;
@@ -235,6 +273,7 @@ std::string Editor::load(const std::string& path) {
     Document loaded = file_format == FileFormat::Word ? parse_word(bytes, word_info) : parse_text(bytes);
     selection_start_.reset();
     pending_format_.reset();
+    history_.clear(); history_position_ = state_ = saved_state_ = 0; break_group();
     document_ = std::move(loaded);
     file_format_ = file_format;
     word_info_ = std::move(word_info);
@@ -243,21 +282,38 @@ std::string Editor::load(const std::string& path) {
     modified_ = false;
     filename_ = path;
     relayout();
-    return word_info_.has_extras ? "Page setup, summary and footnotes in this file are not kept when saving yet" : "";
+    std::string warning;
+    for (const auto& item : word_info_.not_understood) {
+        if (!warning.empty()) warning += "\n";
+        warning += item;
+    }
+    return warning;
 }
 
-std::string Editor::save(const std::string& path, FileFormat file_format) {
+std::string Editor::save(const std::string& path, FileFormat file_format,
+                         const std::function<bool(const std::string&)>& confirm) {
     std::string note;
     if (file_format == FileFormat::Word) {
+        if (!word_info_.not_understood.empty())
+            throw std::runtime_error("Cannot save as Word: " + word_info_.not_understood.front() +
+                                     " Save as plain text instead.");
         size_t lost_count = 0;
-        write_file(path, format_word(document_, word_info_, lost_count));
+        const auto bytes = format_word(document_, word_info_, lost_count);
+        if (lost_count && (!confirm || !confirm(std::to_string(lost_count) +
+                " characters cannot be written in the document code page. Replace them with ?")))
+            throw std::runtime_error("Save cancelled; no file was written.");
+        write_file(path, bytes);
         if (lost_count) note = std::to_string(lost_count) + " characters not in code page " +
                                  std::to_string(word_info_.code_page) +
                          " were saved as ?";
     } else {
+        if (file_format_ == FileFormat::Word && (!confirm || !confirm(
+                "Plain text loses formatting, sections, notes' links, bookmarks and summary. Save anyway?")))
+            throw std::runtime_error("Save cancelled; no file was written.");
         write_text_file(path, document_);
     }
     file_format_ = file_format;
+    saved_state_ = state_; break_group();
     modified_ = false;
     filename_ = path;
     return note;

@@ -28,7 +28,11 @@ Version 0.0.4. Early days: editing, character formatting and files work; printin
 - Shift selection, Format Character, live font/size and style indicators,
   and printer font descriptions (default TTY).
 - Opens and saves Word for DOS documents (up to Word 5.5), keeping their
-  character and paragraph formatting.
+  character and paragraph formatting. Header names, document options, checksums,
+  code page, sections, summary and the formatted-before-autosave flag are decoded and rebuilt.
+  Footnotes, annotations, bookmarks and sequences keep their links through edits.
+  Unsupported content is listed on opening and blocks Word saving under every name.
+  Plain-text export and code-page character replacement require confirmation.
 - Opens and saves plain text, in UTF-8 or DOS code pages 437 and 850.
 - Works in any terminal of at least 80 columns by 25 rows, including over SSH.
 
@@ -69,13 +73,39 @@ build/ep --version
 | Ctrl+U, Ctrl+D, Ctrl+K | Toggle underline, double underline, strikethrough |
 | F1 | About |
 
-**Save** keeps a file's format. **Save As** asks for Word document or plain
-text: it picks Word for names ending `.DOC` and plain text otherwise, and
-you can change it.
+Editing commands use Ctrl+Z (Undo), Ctrl+Y (Redo), Ctrl+X (Cut), Ctrl+C (Copy),
+Ctrl+V (Paste), Ctrl+A (Select All), Ctrl+F (Search) and F3 (Find Next).
+Replace is in Edit; Ctrl+H is available only on native Windows and DOS ports,
+since terminals send Backspace for that key. Ctrl+N, Ctrl+O and Ctrl+S create,
+open and save; Ctrl+Q exits. Menus show the active bindings at the right.
+
+Undo keeps changed paragraphs, including their opaque formatting bytes, within
+a 4 MB history budget; the newest change can always be undone.
+Typing and repeated deletion are grouped;
+movement and other edits start a new step. Saving keeps history and marks the
+saved state; New and Open clear history. The program clipboard survives both.
+Search stays within paragraphs, wraps at either end and supports case and whole
+word options, including CP437 accented letters. Replace takes the first matched
+character's formatting. Replace All is one undo step and never searches its own
+replacement text. Search options and texts last until exit.
+
+
+Dialogs share these keys: Tab and Shift+Tab wrap through enabled controls; arrows
+move within choices or between buttons. Space changes the focused control or
+presses its button. Enter presses the focused button, otherwise OK; Esc cancels.
+Underlined letters work with Alt anywhere, or alone outside text fields and lists.
+Checkbox letters also toggle; choice and field letters focus. Unused Alt letters
+do nothing. In Open, letters in the file list find the next matching name, wrapping.
+OK and Cancel have no letters. Colors keeps its foreground/background letters.
+
+**Save** keeps a file's format. **Save As** offers Word document or plain text.
+DOC and TXT endings select their format; changing the type changes those endings.
+A name without an ending receives the chosen ending, except when keeping its existing name.
+New documents start as Word documents.
 
 Use **Format > Character** (Alt+O, C, or Esc and the menu arrows) to format
 selected text, or set the format for the next text typed. Tab moves between
-fields; Left/Right or Space changes a value; Enter applies; Esc cancels.
+fields using the common dialog keys.
 Only fields changed in the dialog affect a selection. Formatting shortcuts
 turn an attribute off if the whole selection has it, otherwise on for all.
 Without a selection they affect the text typed next. Ctrl+I remains Tab.
@@ -91,16 +121,15 @@ Automatic page boundaries are solid lines labelled "page N". User page
 breaks are solid lines labelled "page break". Section breaks are
 double lines, with the next section's number and column count in the centre
 (or "End of section N" at the end of the document). Selected breaks appear
-in reverse video. Section information is read from Word files; saving writes
-section breaks as page breaks, without keeping section properties.
+in reverse video. Section information is read and saved with its breaks, including after editing.
 
 Other special characters are shown as symbols: tab →, new line ↓, column
 break ║, fields such as the date •.
 
 **View** toggles Ruler (R), Ribbon (B) and Status Bar (S); an asterisk marks
 those shown. **Preferences** (E) groups check boxes for non-printing symbols,
-menu, borders, message bar, scroll bars and status line numbers. Tab moves,
-Space or an underlined letter changes a box, Enter accepts, and Esc cancels.
+menu, borders, message bar, scroll bars and status line numbers, using the common
+dialog keys.
 Show All checks or clears Tabs, Paragraph Marks and Spaces together. Display
 symbols never affect wrapping or pagination. Hidden menus still open with Alt+letter, Esc or F10;
 messages appear until the next key even with the message bar hidden.
@@ -113,10 +142,13 @@ Preferences save immediately as `name = on` or `name = off` in `ep.ini`, with
 Windows uses `%APPDATA%\Electric Platen\ep.ini`; DOS keeps it beside the program.
 Missing files and invalid values use defaults: ribbon, status bar, tabs and
 screen furniture on; ruler and the other non-printing symbols off.
-Colors shows all schemes, a scrolling part list, sixteen swatches (eight on an eight-colour screen) and a screen
-preview.
-Tab and Shift+Tab move focus; arrows change colours or schemes immediately. In the
-part list, arrows, page keys, Home/End and initial letters select a part.
+Colors shows schemes, a scrolling part list and a lettered colour grid beside it.
+The selected part stays highlighted. A titled sample shows that part and names its colours.
+Tab visits Scheme, Part, OK, Cancel and Reset; the dialog opens on Part.
+Arrows, page keys and Home/End move the part; Left/Right changes the focused scheme.
+Bold and Underline offer s for Same as document text. Eight-colour screens offer
+A-H only; monochrome screens show names without blocks. Low contrast warns
+"Hard to read" without blocking OK.
 OK applies and saves colours even if Preferences is then cancelled; Cancel or Esc
 discards the colour draft. Reset this part restores its last chosen scheme. Colours save as `color_ribbon = black
 on cyan` or
@@ -130,6 +162,14 @@ keep their attributes. Existing formatting colours take priority over these two;
 bold takes priority over underline when both have colours. DOS defaults underline
 to bright cyan because colour text screens cannot underline (not yet run on DOS).
 
+Shortcut letters use Menu letter colour and underline, retaining the item's
+background. Highlighted letter defaults to bright yellow in all three schemes
+and is saved as `color_highlighted_letter`. A letter matching its background
+uses the item's text colour instead. Black and White and terminals without
+colour use bold and underline. Disabled items have no shortcut emphasis.
+In Colors, a-p sets foreground and Shift+letter sets background wherever focus is.
+R or Alt+R resets the part; Scheme and Part are reached with Tab. Alt+colour letters do nothing.
+
 Save errors appear on screen and editing continues. Customize (shortcut keys)
 remains planned.
 
@@ -141,6 +181,14 @@ typing format. Backspace and Delete remove it as one character. ncurses does not
 provide a distinct Ctrl+Enter key here, so no shortcut is assigned.
 Word files keep inserted breaks. Plain text writes character 12, but opening
 plain text still drops it.
+
+Open and Save As have scrolling folders on the left and files on the right,
+with File type below. Alt+N, Alt+D, Alt+F and Alt+T focus the name, folders,
+files and type. Enter opens a folder or accepts a file; moving through the files
+fills in the name. Open filters documents, Word, text or all files without
+restricting typed names. Its filter lasts until exit. Save As lists the chosen
+format. Jump targets are discovered without accessing their destinations.
+The boxes grow on larger screens; long names and paths show truncation marks.
 
 Open remembers the last folder browsed in Open or Save As, including cancelled
 dialogs, for the current run only. A startup file or a typed file path also sets

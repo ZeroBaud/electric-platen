@@ -42,11 +42,68 @@ constexpr bool is_break(char32_t character) { return character == kPageBreak || 
 // The character as files store it: both kinds of break are 12.
 constexpr char32_t stored_char(char32_t character) { return is_break(character) ? kPageBreak : character; }
 
+// Decoded section properties (SEP); omitted FSEP suffix fields use defaults.
+// Base geometry: Write reference pp. 113-114; single column: WINNERS sample.
+struct SectionProperties {
+    bool styled = false; // fStyled: use the division style.
+    unsigned style = 0; // stc: division style code.
+    unsigned break_kind = 0; // bkc: how the next section starts.
+    unsigned page_number_format = 0; // nfcPgn: printed number style.
+    unsigned line_restart = 0; // lnc: line numbering restart policy.
+    uint16_t page_height = 15840; // yaPage: measurement in twips.
+    uint16_t page_width = 12240; // xaPage: measurement in twips.
+    uint16_t first_page_number = 65535; // pgnStart: first page number, FFFF continues numbering.
+    uint16_t top_margin = 1440; // yaTop: measurement in twips.
+    uint16_t text_height = 12960; // dyaText: measurement in twips.
+    uint16_t left_margin = 1800; // xaLeft: measurement in twips.
+    uint16_t column_width = 8640; // dxaText: measurement in twips.
+    unsigned running_head_code = 0; // rhc: reserved running head code.
+    bool mirror_margins = false; // fMirrorMargins: swap margins on even pages.
+    bool line_numbers = false; // fLnn: print line numbers.
+    bool auto_page_number = false; // fAutoPgn: print page numbers.
+    bool end_footnotes = false; // fEndFtns: footnotes at section end.
+    unsigned columns = 1; // cColumns: newspaper column count; omitted means one.
+    uint16_t header_top = 0; // yaRH1: distance in twips.
+    uint16_t footer_top = 0; // yaRH2: distance in twips.
+    uint16_t column_spacing = 0; // dxaColumns: distance in twips.
+    uint16_t gutter = 0; // dxaGutter: distance in twips.
+    uint16_t page_number_top = 0; // yaPgn: distance in twips.
+    uint16_t page_number_left = 0; // xaPgn: distance in twips.
+    uint16_t line_number_distance = 0; // dxaLnn: distance in twips.
+    unsigned line_number_increment = 0; // nLnnMod: line number interval.
+    bool header_overlap = false; // fHardMargTop: allow header overlap.
+    bool footer_overlap = false; // fHardMargBottom: allow footer overlap.
+    bool page_number_bottom = false; // Word 5.5: place page number at bottom.
+    unsigned page_number_alignment = 0; // Word 5.5: edge, right, centre, or left margin.
+    // Compare meanings independently of the stored prefix length.
+    bool operator==(const SectionProperties&) const = default;
+};
+
 // The section that starts after a section break.
 struct SectionStart {
     size_t number;      // counting from 1
     int columns;        // newspaper columns
     bool is_empty;      // the document ends here: nothing follows the break
+};
+
+// A named place in paragraph text, including Word bookmark and note links.
+struct Anchor {
+    // The role this place has in Word's text tables.
+    enum Kind {
+        BookmarkStart, // First place in a named range.
+        BookmarkEnd, // Place following the range's last character.
+        NoteReference, // Reference character in body text.
+        NoteText, // First paragraph of a note, always at offset zero.
+        SequenceMark, // Character carrying a SQD numbering action.
+        SequenceReference // Character referring to a sequence through a bookmark.
+    };
+    Kind kind = BookmarkStart; // Which table owns this place.
+    size_t offset = 0; // Characters before this place in its paragraph.
+    std::string name; // Bookmark or sequence name.
+    unsigned value = 0; // SQD cached sequence value.
+    unsigned action = 0; // SQD numbering action.
+    std::string bookmark_name; // SQR bookmark being referred to.
+    bool operator==(const Anchor&) const = default;
 };
 
 // A paragraph as read from a file, before it goes into a Document.
@@ -55,6 +112,9 @@ struct ParagraphData {
     std::vector<FormatBytes> char_formats;   // one per character of text (may be empty: all default)
     FormatBytes mark_format;                 // character formatting of the paragraph mark
     FormatBytes para_format;                 // formatting of the paragraph itself
+    std::vector<Anchor> anchors{}; // Places carried with text through history and clipboard.
+    // Equal only if the text and every formatting byte are the same.
+    bool operator==(const ParagraphData&) const = default;
 };
 
 class Document {
@@ -67,6 +127,13 @@ public:
     size_t size() const { return paragraphs_.size(); }
     const std::u32string& operator[](size_t index) const { return paragraphs_[index]; }
 
+    // Bookmark ends, note and sequence marks in one paragraph, without copying its text.
+    const std::vector<Anchor>& anchors(size_t paragraph) const { return anchors_[paragraph]; }
+    // Export one paragraph without losing opaque formatting bytes.
+    ParagraphData paragraph_data(size_t paragraph) const;
+    // Replace complete paragraphs for history and formatted clipboard insertion.
+    void splice(size_t first, size_t count, const std::vector<ParagraphData>& replacement);
+
     // Formatting
     const FormatBytes& char_format(size_t paragraph, size_t offset) const {
         return char_formats_[char_format_ids_[paragraph][offset]];
@@ -75,11 +142,16 @@ public:
     const FormatBytes& para_format(size_t paragraph) const { return para_formats_[para_format_ids_[paragraph]]; }
 
     // Sections. A section's formatting belongs to the break that ends it, as in
-    // Word: the bytes are the file's "SEP" (section properties).
+    // Word: these are the file's "SEP" (section properties).
     // Keep the imported properties indexed by the internal section markers.
-    void set_section_formats(std::vector<FormatBytes> formats) { section_formats_ = std::move(formats); }
+    void set_section_formats(std::vector<SectionProperties> formats) { section_formats_ = std::move(formats); }
+    // Intern copied section properties and return a valid marker in this document.
+    char32_t import_section(const SectionProperties& properties);
     // Find the properties for a marker; unknown markers use defaults.
-    const FormatBytes& section_format(char32_t section_break) const;
+    const SectionProperties& section_format(char32_t section_break) const;
+    bool has_section_table = false; // Whether SETB existed, even without explicit breaks.
+    bool has_final_section = false; // An imported last section had its own properties.
+    SectionProperties final_section; // SEP for text after the last explicit section break.
     // What starts after the section break at `position`.
     SectionStart section_after(Position position) const;
 
@@ -112,13 +184,20 @@ private:
     // Many characters share the same formatting, so each different one is kept
     // once in char_formats_ or para_formats_, and characters and paragraphs
     // hold its index there (its "id").
+    std::vector<std::vector<Anchor>> anchors_; // One collection of places per paragraph.
+    // Remove character-owned places and move the remaining places after deletion.
+    void erase_anchors(Position position);
+    // Remove formerly forward bookmarks that deletion has collapsed.
+    void remove_collapsed(const std::vector<std::string>& names);
+    // Names of bookmarks whose start currently precedes their end.
+    std::vector<std::string> forward_bookmarks() const;
     std::vector<std::u32string> paragraphs_;
     std::vector<std::vector<uint32_t>> char_format_ids_;   // [paragraph][character], into char_formats_
     std::vector<uint32_t> mark_format_ids_;                // [paragraph], into char_formats_
     std::vector<uint32_t> para_format_ids_;                // [paragraph], into para_formats_
     std::vector<FormatBytes> char_formats_{FormatBytes()};   // index 0 is the default
     std::vector<FormatBytes> para_formats_{FormatBytes()};   // index 0 is the default
-    std::vector<FormatBytes> section_formats_;               // see kFirstSectionBreak
+    std::vector<SectionProperties> section_formats_;               // see kFirstSectionBreak
 };
 
 }  // namespace ep

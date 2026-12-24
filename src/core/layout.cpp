@@ -74,7 +74,15 @@ std::vector<Line> wrap(const std::u32string& text, size_t paragraph, size_t widt
 void Layout::build(const Document& doc, const PageSetup& page) {
     lines_.clear();
     body_lines_ = std::max(page.body_lines(), 1);
+    bool notes_started = false;
     for (size_t paragraph_index = 0; paragraph_index < doc.size(); ++paragraph_index) {
+        for (const auto& anchor : doc.anchors(paragraph_index))
+            if (!notes_started && anchor.kind == Anchor::NoteText) {
+                Line divider{paragraph_index, 0, 0, false};
+                divider.footnotes = true;
+                lines_.push_back(divider);
+                notes_started = true;
+            }
         auto paragraph_lines = wrap(doc[paragraph_index], paragraph_index,
                                     static_cast<size_t>(std::max(page.columns, 1)));
         lines_.insert(lines_.end(), paragraph_lines.begin(), paragraph_lines.end());
@@ -92,6 +100,7 @@ void Layout::build(const Document& doc, const PageSetup& page) {
         }
         line.page_number = page_number;
         line.page_line = std::min(used_lines + 1, static_cast<size_t>(body_lines_));
+        if (line.footnotes) continue;
         if (explicit_break) {
             // Sections start a new page for now; same-page sections await page formatting.
             ++page_number;
@@ -143,6 +152,7 @@ size_t Layout::column_of(Position position) const {
 
 Position Layout::position_at(size_t line, size_t column) const {
     line = std::min(line, lines_.size() - 1);
+    if (lines_[line].footnotes && line + 1 < lines_.size()) ++line;
     const Line& target_line = lines_[line];
     // A wrapped line's end belongs to the next line: stop one short of it.
     size_t last_column = target_line.last || target_line.length == 0 ? target_line.length : target_line.length - 1;

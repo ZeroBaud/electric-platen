@@ -58,7 +58,8 @@ Modelled on Word for DOS 5.5:
 - Pull-down menus: Alt plus a letter opens one; Esc or F10 selects the
   menu bar, for terminals that don't pass on Alt or function keys. Commands not built yet are shown greyed out, so the
   menus already have their final shape.
-- Dialog boxes for Open (with a file list), Save As, Exit and About.
+- Dialog boxes share a screen-independent key policy and one button-row renderer.
+  The common keyboard rules are described in [Use](../README.md#use).
 - Automatic page boundaries are solid rules labelled "page N" near the
   right end. User page breaks are solid rules labelled "page break".
   Section breaks are double rules, centred around "Section 2: 4 columns"
@@ -77,8 +78,14 @@ Modelled on Word for DOS 5.5:
   the file location and saves through `write_file`. Unknown lines survive for
   future settings; failed saves leave live choices active.
 - Preferences > Colors edits every screen part in a nested draft with a live
-  screen preview, scrolling part list and fixed-order swatches. Tab follows the layout;
-  inherited backgrounds are skipped. Reset restores only the current part from the
+  sample of the selected part below a lettered colour grid beside the part list.
+  Tab visits Scheme, Part and the three buttons, opening on Part. Colour letters
+  apply immediately; uppercase chooses background where the part has one.
+  Bold and Underline offer s for inheritance. The list retains its selection bar.
+  Core contrast warnings use standard VGA relative luminance below 3:1, plus
+  green/blue pairs because terminals often draw green darker. Yellow/blue is exempt:
+  VGA yellow is brown, but most terminals draw it much lighter.
+  Reset restores only the current part from the
   last chosen scheme. Colors OK saves independently of Preferences cancellation.
   Preview and swatch pairs are private and fit an eight-colour terminal's 64 pairs;
   monochrome terminals show colour names. Blue is the default (ribbon black on cyan, ruler blue on white);
@@ -98,10 +105,20 @@ both optional colours apply, bold wins. Terminal attributes remain attached.
 DOS uses bright cyan for underline, behind the settings-path platform check;
 this default has not been run there. DOS bold brightens text, so an already bright
 formatting colour cannot also visibly brighten for bold.
-Blue changes only strikethrough from red to bright red and hidden from black to
+Blue uses bright green for double underline and section breaks, and bright magenta
+for combinations.
+Blue changes strikethrough from red to bright red and hidden from black to
 dark grey. Black changes only hidden from blue to dark grey. Other defaults stay
 as before, apart from the DOS underline default. Preview rules use the editor's
 CP437 solid and double line characters.
+
+Shortcut letters use Menu letter colour and underline, retaining the item's
+background. Highlighted letter defaults to bright yellow in all three schemes
+and is saved as `color_highlighted_letter`. A letter matching its background
+uses the item's text colour instead. Black and White and terminals without
+colour use bold and underline. Disabled items have no shortcut emphasis.
+In Colors, a-p sets foreground and Shift+letter sets background wherever focus is.
+R or Alt+R resets the part; Scheme and Part are reached with Tab. Alt+colour letters do nothing.
 
 - Only the style is copied: no Microsoft names, text or artwork.
 
@@ -117,18 +134,19 @@ Write: a header, the text, then 128-byte pages of character and paragraph
 formatting. The sources, and every place where they disagree with real Word
 5.5 files, are in [reference/word-doc-format](reference/word-doc-format/README.md).
 Currently kept: text, character formatting, paragraph formatting, the header's
-style-sheet name, printer name and code page. Not kept yet: page setup,
-summary information, footnotes and bookmarks. Section breaks and column counts
-are read for display; saving writes those breaks as character 12 (page breaks),
-without section properties or a section table. Those tables contain text positions
+style-sheet name, printer name, code page, DOP options and checksums, and
+fAsvFormatted. The input header is not retained; saves rebuild it with version 3
+and no pagination caches. Section properties and summary fields are decoded and rebuilt too.
+Not kept yet: footnote links and bookmarks. Those tables contain text positions
 that must be rebuilt after editing; the user is warned when a file has them.
 
 **Plain text.** Read as UTF-8, or as DOS code page 437 when not valid UTF-8.
 Written as UTF-8.
 
 **Choosing the format.** Opening goes by the file's contents. Save keeps the
-document's format. Save As suggests Word for names ending `.DOC` and plain
-text otherwise, and the user can change it.
+document's format. Save As recognises DOC and TXT endings and changes those
+endings when the format changes. Missing endings are added on acceptance, except
+when saving under the document's existing name. New documents start as Word.
 
 User page breaks start the following text on line 1 of the next numbered page.
 The break rule belongs to the page it ends and does not consume a body line.
@@ -138,6 +156,14 @@ typing format. Backspace and Delete remove it as one character. ncurses does not
 provide a distinct Ctrl+Enter key here, so no shortcut is assigned.
 Word files keep inserted breaks. Plain text writes character 12, but opening
 plain text still drops it.
+
+Open and Save As have scrolling folders on the left and files on the right,
+with File type below. Alt+N, Alt+D, Alt+F and Alt+T focus the name, folders,
+files and type. Enter opens a folder or accepts a file; moving through the files
+fills in the name. Open filters documents, Word, text or all files without
+restricting typed names. Its filter lasts until exit. Save As lists the chosen
+format. Jump targets are discovered without accessing their destinations.
+The boxes grow on larger screens; long names and paths show truncation marks.
 
 Open remembers the last folder browsed in Open or Save As, including cancelled
 dialogs, for the current run only. A startup file or a typed file path also sets
@@ -149,9 +175,26 @@ folder.
 5.5 download, which are not included in this repository
 ([how to get them](../tests/samples/word55/README.md)). Saving an unchanged
 sample reproduces Word's text byte for byte and reads back with identical
-character and paragraph formatting; section identity and properties are not saved.
+character and paragraph formatting; section identity and properties also survive saving.
 Whether Word itself opens Electric Platen's files has not been
 tested.
+
+Editing commands use Ctrl+Z (Undo), Ctrl+Y (Redo), Ctrl+X (Cut), Ctrl+C (Copy),
+Ctrl+V (Paste), Ctrl+A (Select All), Ctrl+F (Search) and F3 (Find Next).
+Replace is in Edit; Ctrl+H is available only on native Windows and DOS ports,
+since terminals send Backspace for that key. Ctrl+N, Ctrl+O and Ctrl+S create,
+open and save; Ctrl+Q exits. Menus show the active bindings at the right.
+
+Undo keeps changed paragraphs, including their opaque formatting bytes, within
+a 4 MB history budget; the newest change can always be undone.
+Typing and repeated deletion are grouped;
+movement and other edits start a new step. Saving keeps history and marks the
+saved state; New and Open clear history. The program clipboard survives both.
+Search stays within paragraphs, wraps at either end and supports case and whole
+word options, including CP437 accented letters. Replace takes the first matched
+character's formatting. Replace All is one undo step and never searches its own
+replacement text. Search options and texts last until exit.
+
 
 ## Printing
 
@@ -298,14 +341,34 @@ Next:
 6. More printers, starting with Epson FX.
 7. Markdown.
 8. Save as PDF.
-9. Comfort: undo, search and replace, copy and paste, word count, spelling.
+9. Comfort: word count and spelling.
 10. Later: headers, footers and page numbers; paragraph formatting on screen
     (indents, centring); page setup and summary information in Word files;
     Windows and DOS builds.
 
+**Done: open and save Word 5.5 files without losing anything**, checked in
+Word 5.5 with files saved unchanged and after an edit. Everything in the file is read into the document,
+kept right while editing, and written from the document: the file that was
+opened is never copied. What is known and still open is in
+[COVERAGE.md](reference/word-doc-format/COVERAGE.md).
+
 To do (not yet placed in the order above):
 
-- Shortcut key customisation (Customize), reached from Preferences.
+- Insert > Break: one box for page, section and column breaks, in place of
+  Insert > Page Break. A section starts on the next page, the same page, an
+  even page or an odd page; that choice is grey unless Section is chosen.
+  Built together with section options and page formatting.
+- Edit > Go To, and File > Close.
+- Insert > Page Numbers, File and Picture (pictures and page formatting: below).
+- The View menu in Word's order: Layout first, then Ribbon, Ruler and Status
+  Bar, then Preferences.
+- Several documents open at once, with a Window menu, Close All and Save All.
+- Later: Repeat, Glossary, Outline, Footnotes, Bookmark, Index and Contents,
+  Borders, Position, Styles, Thesaurus, Hyphenate, Sort, Line Draw, Renumber,
+  Macros, and perhaps Print Merge. Not planned: File Management, Print Queue
+  and DOS Commands.
+- Shortcut key customisation (Customize), reached from Preferences and from
+  the Utilities menu.
 - Ctrl+I for italic where the system can tell it from Tab (Windows and DOS).
   In a terminal the two are the same key, so Ctrl+T stays.
 - Tapping Alt by itself selects the menu bar, as in Word, on Windows and DOS.
@@ -315,9 +378,6 @@ To do (not yet placed in the order above):
 - Tab stops on the ruler, for the paragraph the cursor is in, and a way to
   set, move and clear them: Format > Tabs, and with the keyboard on the ruler
   itself. Kept in Word files.
-- Open and Save As: a separate box on the left for choosing the drive and
-  folder, with the list of files on the right, instead of mixing folders in
-  with the files.
 - Pictures. Word 5.5 keeps only a link in the text (`.G.`, then the file
   name, width, height and kind). Aim for something better than Word's plain
   link line; how it should look and work is still to be decided.
