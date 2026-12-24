@@ -211,7 +211,7 @@ void paragraphs(const std::string& folder) {
         Paragraph(U"1.\tA hanging indent keeps the number out in the margin and lines the words up under each other, however many lines "
                   U"they need.").indent(kInch / 2, 0, -kInch / 2).tabs({{kInch / 2}}).space(120, 0),
         heading(U"Spacing"),
-        Paragraph(words).lines(480), 
+        Paragraph(words).lines(480),
         heading(U"Borders"),
         Paragraph(U"A single box").box(0).space(0, 120), Paragraph(U"A double box").box(2).align(Paragraph::Center).space(0, 120),
         Paragraph(U"Lines above and below only").rules(4 | 8, 0).space(0, 120), Paragraph(U"A line at the left").rules(1, 0),

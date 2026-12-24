@@ -16,6 +16,9 @@
 
 namespace ep {
 
+// What Insert > Break can put in. The section kinds have the numbers Word stores (bkc, MS 1989).
+enum class BreakKind { SamePage = 0, NextPage = 2, OddPage = 3, EvenPage = 4, Page, Column };
+
 class Editor {
 public:
     Editor() { relayout(); }
@@ -74,6 +77,10 @@ public:
     void enter();
     // Insert a formatted page break and move to the following paragraph.
     void page_break();
+    // Insert any kind of break. A section break divides the cursor's section in two.
+    void insert_break(BreakKind kind);
+    // Whether the cursor is in the text of a footnote, where breaks and other notes can't go.
+    bool in_note() const;
     void backspace();
     void delete_char();            // the Delete key: the character at the cursor
 
@@ -177,7 +184,24 @@ private:
         Position cursor_before, cursor_after;
         std::optional<Position> selection_before, selection_after;
         size_t state_before = 0, state_after = 0;
+        // The last section has no break to keep its properties in, so they are kept here if they changed.
+        struct LastSection {
+            SectionProperties properties;
+            bool has_table = false, has_own = false;
+            bool operator==(const LastSection&) const = default;
+        };
+        std::optional<LastSection> section_before, section_after;
     };
+    Step::LastSection last_section() const {
+        return {document_.final_section, document_.has_section_table, document_.has_final_section};
+    }
+    void set_last_section(const Step::LastSection& section) {
+        document_.final_section = section.properties;
+        document_.has_section_table = section.has_table;
+        document_.has_final_section = section.has_own;
+    }
+    // The section properties of a document that has none of its own.
+    SectionProperties plain_section() const;
     // One entry point records every document mutation, including compound edits.
     void change(const std::string& kind, const std::function<void()>& operation);
     // Whether typing at the cursor only makes the last typing step longer.

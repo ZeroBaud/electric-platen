@@ -24,7 +24,7 @@ Version 0.2.0. Early days: editing and files work; printing is next.
 ## Features
 
 - Pull-down menus, a font and size ribbon, scroll bars and dialog boxes.
-- Word wrap, page breaks, selection, undo and redo, cut, copy and paste,
+- Word wrap, page, column and section breaks, selection, undo and redo, cut, copy and paste,
   search and replace.
 - Draft and Layout views, switched with Ctrl+L. Draft is one long column at
   the section's width. Layout shows the page as it prints, with columns side

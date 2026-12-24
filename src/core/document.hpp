@@ -198,6 +198,10 @@ public:
     char32_t import_section(const SectionProperties& properties);
     // Find the properties for a marker; unknown markers use defaults.
     const SectionProperties& section_format(char32_t section_break) const;
+    // The section break that ends the section at a position; none in the last section.
+    std::optional<Position> section_break_from(Position position) const;
+    // Give the section that ends at this break other properties.
+    void replace_section_break(Position position, const SectionProperties& properties);
     bool has_section_table = false; // Whether SETB existed, even without explicit breaks.
     bool has_final_section = false; // An imported last section had its own properties.
     SectionProperties final_section; // SEP for text after the last explicit section break.

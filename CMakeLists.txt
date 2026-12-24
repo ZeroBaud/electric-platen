@@ -24,6 +24,7 @@ add_library(ep_core STATIC
   src/core/layout.cpp
   src/core/page_view.cpp
   src/core/editing.cpp
+  src/core/inserting.cpp
   src/core/editor.cpp
   src/core/textio.cpp
   src/core/codepage.cpp
@@ -63,6 +64,7 @@ add_library(ep_ui STATIC
   src/ui/menu.cpp
   src/ui/dialogs.cpp
   src/ui/drop_list.cpp
+  src/ui/break_dialog.cpp
   src/ui/color_dialog.cpp
   src/ui/file_dialog.cpp
   src/ui/file_mouse.cpp
@@ -87,6 +89,9 @@ target_link_libraries(make_demos PRIVATE ep_core)
 add_executable(demo_tests tests/demo_tests.cpp)
 target_link_libraries(demo_tests PRIVATE ep_core)
 add_test(NAME demos COMMAND demo_tests)
+add_executable(insert_tests tests/insert_tests.cpp)
+target_link_libraries(insert_tests PRIVATE ep_core)
+add_test(NAME insert COMMAND insert_tests)
 if(EP_DOS)
   add_executable(dos_screen_tests tests/dos_screen_tests.cpp src/ui/colors.cpp src/ui/tui.cpp src/ui/mouse.cpp)
   target_include_directories(dos_screen_tests PRIVATE src ${CURSES_INCLUDE_DIRS})

@@ -117,6 +117,11 @@ void Editor::change(const std::string& kind, const std::function<void()>& operat
         (cursor_.offset + 1 == cursor_text.size() && is_break(cursor_text[cursor_.offset]));
     if (kind == "delete" && last + 1 < original_size && (has_selection() || deletes_end)) ++last;
     if (kind == "replace all") { first = 0; last = original_size - 1; }
+    // Dividing a section also changes the break that ends it, however far on that is.
+    const bool sections = kind == "section break";
+    if (sections)
+        if (const auto ending = document_.section_break_from(has_selection() ? std::max(*selection_start_, cursor_) : cursor_))
+            last = std::max(last, ending->paragraph);
     // References can remove distant note paragraphs; capture them before trimming the step.
     bool whole = kind == "paste";
     // Typing at the cursor removes nothing, and one deleted character removes at
@@ -135,6 +140,7 @@ void Editor::change(const std::string& kind, const std::function<void()>& operat
     step.cursor_before = cursor_;
     step.selection_before = selection_start_;
     step.state_before = state_;
+    const auto section_before = sections ? last_section() : Step::LastSection{};
     // Private temporary names identify surviving references even when identical characters are deleted.
     // The names never reach history, the clipboard or a saved document.
     std::vector<std::string> reference_names, note_names;
@@ -210,7 +216,11 @@ void Editor::change(const std::string& kind, const std::function<void()>& operat
     while (!step.before.empty() && !step.after.empty() && step.before.front() == step.after.front()) {
         step.before.erase(step.before.begin()); step.after.erase(step.after.begin()); ++step.first;
     }
-    if (step.before.empty() && step.after.empty()) { break_group(); modified_ = state_ != saved_state_; return; }
+    if (sections && last_section() != section_before) {
+        step.section_before = section_before;
+        step.section_after = last_section();
+    }
+    if (step.before.empty() && step.after.empty() && !step.section_after) { break_group(); modified_ = state_ != saved_state_; return; }
     while (history_.size() > history_position_) {
         history_bytes_ -= history_.back().bytes;
         history_.pop_back();
@@ -269,6 +279,7 @@ void Editor::undo() {
     if (step.separate.empty()) document_.restore(step.first, step.after.size(), step.before);
     else for (const auto& paragraph : step.separate)
         document_.restore(paragraph.paragraph, 1, {paragraph.before});
+    if (step.section_before) set_last_section(*step.section_before);
     cursor_ = step.cursor_before; selection_start_ = step.selection_before; state_ = step.state_before;
     pending_format_.reset(); modified_ = state_ != saved_state_; relayout(); moved();
 }
@@ -281,6 +292,7 @@ void Editor::redo() {
     if (step.separate.empty()) document_.restore(step.first, step.before.size(), step.after);
     else for (const auto& paragraph : step.separate)
         document_.restore(paragraph.paragraph, 1, {paragraph.after});
+    if (step.section_after) set_last_section(*step.section_after);
     cursor_ = step.cursor_after; selection_start_ = step.selection_after; state_ = step.state_after;
     pending_format_.reset(); modified_ = state_ != saved_state_; relayout(); moved();
 }

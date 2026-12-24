@@ -130,6 +130,21 @@ Position Document::clamp(Position position) const {
 }
 
 // Reuse section properties when pasting a break from another document.
+std::optional<Position> Document::section_break_from(Position position) const {
+    for (size_t paragraph = position.paragraph; paragraph < size(); ++paragraph) {
+        if (!section_breaks(paragraph)) continue;
+        const auto& text = paragraphs_[paragraph];
+        for (size_t offset = paragraph == position.paragraph ? position.offset : 0; offset < text.size(); ++offset)
+            if (is_section_break(text[offset])) return Position{paragraph, offset};
+    }
+    return std::nullopt;
+}
+
+void Document::replace_section_break(Position position, const SectionProperties& properties) {
+    paragraphs_[position.paragraph][position.offset] = import_section(properties);
+    touch(position.paragraph);
+}
+
 char32_t Document::import_section(const SectionProperties& properties) {
     const auto found = std::find(section_formats_.begin(), section_formats_.end(), properties);
     if (found != section_formats_.end()) return kFirstSectionBreak + (found - section_formats_.begin());

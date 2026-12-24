@@ -370,10 +370,7 @@ opened is never copied. What is known and still open is in
 
 To do (not yet placed in the order above):
 
-- Insert > Break: one box for page, section and column breaks, in place of
-  Insert > Page Break. A section starts on the next page, the same page, an
-  even page or an odd page; that choice is grey unless Section is chosen.
-  Built together with section options and page formatting.
+- Built: Insert > Break, one box for page, column and section breaks.
 - Edit > Go To, and File > Close.
 - Insert > Page Numbers, File and Picture (pictures and page formatting: below).
 - The View menu in Word's order: Layout first, then Ribbon, Ruler and Status
