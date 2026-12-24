@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "core/file_browser.hpp"
+#include "core/picture_file.hpp"
 #include "core/utf8.hpp"
 
 namespace ep {
@@ -203,15 +204,10 @@ bool Screen::picture_file_found(const std::string& name) {
     picture_looked_up_ = wanted;
     picture_found_ = false;
     std::error_code error;
-    auto folder = containing_folder(editor_.filename());
-    if (folder.empty()) folder = ".";
+    const auto path = picture_link_path(name, editor_.filename());
     // DOS file names match without ASCII letter case. Picture bytes are never opened.
-    const auto folded_name = [](std::string text) {
-        for (auto& character : text) character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
-        return text;
-    };
-    for (std::filesystem::directory_iterator entry(folder, error), end; !error && entry != end; entry.increment(error))
-        if (folded_name(entry->path().filename().string()) == folded_name(name)) picture_found_ = true;
+    for (std::filesystem::directory_iterator entry(containing_folder(path), error), end; !error && entry != end; entry.increment(error))
+        if (folded_name(entry->path().filename().string()) == folded_name(path.filename().string())) picture_found_ = true;
     return picture_found_;
 }
 

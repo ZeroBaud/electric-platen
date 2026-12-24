@@ -744,7 +744,7 @@ Position Layout::position_at(size_t line, size_t column) const {
     while ((lines_[line].footnotes || lines_[line].blank) && line + 1 < lines_.size()) ++line;
     while (line && (lines_[line].footnotes || lines_[line].blank)) --line;
     const Line& target_line = this->line(line);
-    if (target_line.picture_row) return {target_line.paragraph, column > target_line.picture_width / 2 ? target_line.length : 0};
+    if (target_line.picture_row) return {target_line.paragraph, column > target_line.origin + target_line.picture_width / 2 ? target_line.length : 0};
     // A wrapped line's end belongs to the next line: stop one short of it.
     size_t last_column = target_line.last || target_line.length == 0 ? target_line.length : target_line.length - 1;
     size_t relative = 0;

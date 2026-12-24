@@ -178,6 +178,15 @@ with the closing form feed, and an empty paragraph between it and the notes, eve
 back equal. All 13 samples with sections have that form feed. Our reader keeps it, its formats
 and those of the empty paragraph beside the text; the writer always puts it back.
 
+### Picture links
+
+Seen in Word 5.5 itself, run in DOSBox-X on 2026-12-24. Its Picture box wrote
+`.G.C:\TYPEWRTR.SCR;6";4.188";Capture`: only `.G.` is hidden, inches have up to three
+decimals, and the paragraph is centered. Offered one file of each sort, the box named the
+kinds `Capture`, `PCX`, `TIFF`, `Lotus PIC` and `Postscript` by itself, and let the user
+choose between `HPGL`, `Postscript` and `print file` for a plotter file. Whether it knows
+more kinds is not known.
+
 ### Remaining implementation
 
 Header names, document options, code page, fAsvFormatted, summary fields and section properties are decoded

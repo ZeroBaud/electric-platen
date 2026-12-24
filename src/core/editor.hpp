@@ -162,6 +162,9 @@ public:
     // Insert > File: put everything in another file at the cursor, as one change. Returns what
     // the user should know, or nothing. Throws if the file can't be read, or can't be kept whole.
     std::string insert_file(const std::string& path);
+    // Insert > Picture: a link to a picture file in a paragraph of its own, sized in twips.
+    // The kind is one of picture_kinds(). Throws when the name or size can't be written.
+    void insert_picture(const std::string& name, const std::string& kind, int width, int height);
     // All bookmarks, in the order of the text.
     std::vector<Bookmark> bookmarks() const;
     // Name the selection, or the cursor's place. True if a bookmark of that name moved here.

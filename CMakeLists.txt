@@ -28,6 +28,7 @@ add_library(ep_core STATIC
   src/core/page_view.cpp
   src/core/editing.cpp
   src/core/inserting.cpp
+  src/core/picture_file.cpp
   src/core/editor.cpp
   src/core/textio.cpp
   src/core/codepage.cpp
@@ -74,6 +75,7 @@ add_library(ep_ui STATIC
   src/ui/dialogs.cpp
   src/ui/drop_list.cpp
   src/ui/bookmark_dialog.cpp
+  src/ui/picture_dialog.cpp
   src/ui/break_dialog.cpp
   src/ui/color_dialog.cpp
   src/ui/file_dialog.cpp

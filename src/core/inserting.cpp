@@ -6,6 +6,9 @@
 #include <vector>
 
 #include "core/editor.hpp"
+#include "core/formatting.hpp"
+#include "core/picture_file.hpp"
+#include "core/utf8.hpp"
 
 namespace ep {
 
@@ -85,6 +88,42 @@ std::string Editor::insert_file(const std::string& path) {
     if (!sheet.empty() && sheet != word_info_.style_sheet_name)
         return "The file uses styles from " + sheet + ". Here they follow this document's styles.";
     return {};
+}
+
+void Editor::insert_picture(const std::string& name, const std::string& kind, int width, int height) {
+    const Position place = selection() ? selection()->first : cursor_;
+    if (in_note(place.paragraph)) throw std::invalid_argument("A picture can't go inside a footnote. Move the cursor to the text first.");
+    if (name.empty() || name.find(';') != std::string::npos || std::any_of(name.begin(), name.end(), [](unsigned char letter) { return letter < ' '; }))
+        throw std::invalid_argument("Word can't link to a file with a ; in its name. Rename the file first.");
+    if (std::find(picture_kinds().begin(), picture_kinds().end(), kind) == picture_kinds().end())
+        throw std::invalid_argument("Choose what kind of picture this is.");
+    if (width <= 0 || height <= 0) throw std::invalid_argument("The picture needs a width and a height.");
+    // Word writes inches with up to three decimals, such as 4.188".
+    const auto inches = [](int twips) {
+        const int thousandths = std::max(1, (twips * 1000 + 720) / 1440);
+        std::string text = std::to_string(thousandths / 1000), fraction = std::to_string(1000 + thousandths % 1000).substr(1);
+        while (!fraction.empty() && fraction.back() == '0') fraction.pop_back();
+        return text + (fraction.empty() ? "" : "." + fraction) + "\"";
+    };
+    const std::u32string introducer = U".G.";
+    ParagraphData picture;
+    picture.text = introducer + from_utf8(name + ";" + inches(width) + ";" + inches(height) + ";" + kind);
+    picture.char_formats.assign(picture.text.size(), FormatBytes());
+    // Word hides only the introducer. That tells a link from text that happens to look like one.
+    for (size_t offset = 0; offset < introducer.size(); ++offset)
+        picture.char_formats[offset] = character_change(FormatBytes(), CharacterField::Hidden, 1);
+    constexpr int centered = 1;
+    picture.para_format = paragraph_change(FormatBytes(), ParagraphField::Alignment, centered);
+    break_group();
+    change("picture", [&] {
+        erase_selection();
+        // A picture has a paragraph of its own; text around the cursor goes before and after it.
+        if (cursor_.offset) enter();
+        enter();
+        document_.splice(cursor_.paragraph - 1, 1, {picture});
+        relayout();
+        moved();
+    });
 }
 
 size_t Editor::notes_before(Position position) const {

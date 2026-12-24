@@ -116,7 +116,7 @@ std::vector<ui::Menu> menus(const ViewSettings& settings, const Editor& editor) 
             {"Page N&umbers...", PAGE_NUMBERS, "Prints a number on every page", false},
             {"", 0, ""},
             {"&Annotation", ANNOTATION, "Adds a remark for others to read", false},
-            {"&Picture...", PICTURE, "Shows a picture from a file", false},
+            {"&Picture...", PICTURE, "Puts a link to a picture here"},
             {"&Index...", INDEX, "Collects marked words with their pages", false},
             {"Table of &Contents...", CONTENTS, "Collects the headings with their pages", false},
         }},
@@ -254,6 +254,7 @@ void Screen::command(int id) {
             }
             break;
         case INSERT_FILE: do_insert_file(); break;
+        case PICTURE: picture_dialog(); break;
         case BOOKMARK: {
             const auto done = ui::bookmark_dialog(redraw(), editor_);
             if (!done.empty()) message(done);

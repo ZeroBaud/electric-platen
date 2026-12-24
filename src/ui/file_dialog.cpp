@@ -102,10 +102,9 @@ static MouseRect file_name_area(int top, int left, int width, const std::u32stri
 }
 
 // Keep the options area independent of either list's height or contents.
-static std::vector<MouseRect> file_type_area(int row, int left, int type, bool saving, bool focused) {
+static std::vector<MouseRect> file_type_area(int row, int left, int type, bool saving,
+                                             const std::vector<std::string>& labels, bool focused) {
     draw_label(row, left+3, saving ? "Save as" : "Show", attribute(DIALOG));
-    const std::vector<std::string> labels = saving ? std::vector<std::string>{"Word", "Text"} :
-        std::vector<std::string>{"Documents", "Word", "Text", "All files"};
     std::vector<MouseRect> areas;
     int column = left+12;
     for (int choice = 0; choice < static_cast<int>(labels.size()); ++choice) {
@@ -145,14 +144,14 @@ static bool change_file_type(int status, wint_t key, DialogInput input, int coun
 std::optional<std::string> file_dialog(const Redraw& redraw, const std::string& title,
                                        const std::string& initial, FormatChoice* format,
                                        std::string* last_folder, const std::string& starting_folder) {
-    const std::string accept_label = format ? "Save" : title == "Insert File" ? "Insert" : "Open"; // The button that finishes.
+    const bool pictures = title == "Insert Picture";
+    const std::string accept_label = format ? "Save" : pictures || title == "Insert File" ? "Insert" : "Open"; // The button that finishes.
     // Open's filter is session state, while Save As belongs to the current document.
-    static int open_filter = 0;
-    const std::vector<std::string> open_types = {
-        "Documents (.DOC, .TXT)", "Word documents (.DOC)", "Text files (.TXT)", "All files"};
-    const std::vector<std::string> save_types = {"Word document (.DOC)", "Plain text (.TXT)"};
-    const auto& types = format ? save_types : open_types;
-    int& type = format ? format->chosen : open_filter;
+    static int open_filter = 0, picture_filter = 0;
+    const std::vector<std::string> types = format ? std::vector<std::string>{"Word", "Text"} :
+        pictures ? std::vector<std::string>{"Pictures", "All files"} :
+        std::vector<std::string>{"Documents", "Word", "Text", "All files"};
+    int& type = format ? format->chosen : pictures ? picture_filter : open_filter;
     // Resolve just the selected folder; places remain untouched until explicitly opened.
     fs::path dir = last_folder ? fs::path(*last_folder) : fs::current_path();
     if (read_folder(dir, FileFilter::All).error)
@@ -175,6 +174,7 @@ std::optional<std::string> file_dialog(const Redraw& redraw, const std::string& 
     // Read into a draft so a failed destination never destroys the current listing.
     auto navigate = [&](const fs::path& destination, const std::string& highlight = "") {
         const auto filter = format ? (type == 0 ? FileFilter::Word : FileFilter::Text)
+                                   : pictures ? (type == 0 ? FileFilter::Pictures : FileFilter::All)
                                    : static_cast<FileFilter>(type);
         const auto contents = read_folder(destination, filter);
         if (contents.error) {
@@ -245,7 +245,7 @@ std::optional<std::string> file_dialog(const Redraw& redraw, const std::string& 
                        files, file_selected, file_scroll, focus == FilesFocus, &metadata);
         attrset(attribute(DIALOG));
         text(top+5, left+width-26, "Size   Changed");
-        const auto type_areas = file_type_area(top + list_height + 8, left, type, format != nullptr, focus == TypeFocus);
+        const auto type_areas = file_type_area(top + list_height + 8, left, type, format != nullptr, types, focus == TypeFocus);
         attrset(attribute(DIALOG));
         text(top + height - 4, left + 2, clipped_file_label(error_message, width - 4));
         attrset(attribute(EDGE_DARK));

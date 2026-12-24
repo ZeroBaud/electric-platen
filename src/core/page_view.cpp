@@ -5,6 +5,8 @@
 #include <limits>
 #include <tuple>
 #include "core/character.hpp"
+#include "core/formatting.hpp"
+#include "core/picture_file.hpp"
 #include "core/worddoc.hpp"
 
 namespace ep {
@@ -27,7 +29,8 @@ std::optional<PicturePlace> picture_place(const Document& document, size_t parag
             start = offset + 1;
         }
     }
-    if (parts.size() != 4 || parts[0].empty() || parts[3] != U"Capture") return {};
+    if (parts.size() != 4 || parts[0].empty() ||
+        std::find(picture_kinds().begin(), picture_kinds().end(), to_utf8(parts[3])) == picture_kinds().end()) return {};
     // Measurements are decimal inches terminated by a literal inch mark. They are
     // kept as whole thousandths, finer than Word's own 1440ths; later digits are dropped.
     const auto thousandths = [](const std::u32string& value) -> int {
@@ -95,16 +98,20 @@ std::vector<Line> Layout::picture_lines(const Document& doc, size_t paragraph_in
     const size_t box_width = std::min(static_cast<size_t>(available),
         std::max(minimum_width, static_cast<size_t>(wanted_width)));
     const size_t box_height = std::max<size_t>(5, static_cast<size_t>((height + divisor / 2) / divisor));
+    // The box stands where its paragraph's alignment puts it; 1 is centered and 2 is right.
+    const int alignment = paragraph_value(doc.para_format(paragraph_index), ParagraphField::Alignment);
+    const size_t slack = static_cast<size_t>(available) - box_width;
+    const size_t box_left = static_cast<size_t>(left) + (alignment == 1 ? slack / 2 : alignment == 2 ? slack : 0);
     std::vector<Line> box;
     for (size_t row = 0; row < box_height; ++row) {
         Line line{paragraph_index, 0, row ? 0 : picture.end, false};
         line.picture_row = row + 1;
         line.picture_height = box_height;
         line.picture_width = box_width;
-        line.origin = static_cast<size_t>(left);
+        line.origin = box_left;
         line.blank = row != 0;
         if (!row) {
-            line.columns.assign(picture.end + 1, static_cast<size_t>(left));
+            line.columns.assign(picture.end + 1, box_left);
             line.columns.back() += box_width;
         }
         box.push_back(std::move(line));

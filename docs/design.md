@@ -464,7 +464,10 @@ To do (not yet placed in the order above):
   rules for names, so ours are cautious: letters, digits and _, starting with a letter, at most
   31 characters. Names that differ only in capitals count as the same.
 - Edit > Go To, and File > Close.
-- Insert > Page Numbers and Picture (pictures and page formatting: below).
+- Built: Insert > Picture. It writes the link Word writes, in a centered paragraph of its own. The
+  kind and shape come from the file's first bytes. A file below the document's folder gets a short
+  name, so both can move together. To do: change the size of a picture that is already there.
+- Insert > Page Numbers.
 - The View menu in Word's order: Layout first, then Ribbon, Ruler and Status
   Bar, then Preferences.
 - Several documents open at once, with a Window menu, Close All and Save All.

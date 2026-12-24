@@ -159,6 +159,7 @@ private:
     void do_open();
     // Puts a chosen file into the text at the cursor.
     void do_insert_file();
+    void picture_dialog();
     bool do_save(bool ask_name); // true if saved
     void about();
     void character_dialog();     // Format > Character

@@ -10,6 +10,8 @@
 
 #include "core/character.hpp"
 #include "core/editor.hpp"
+#include "core/formatting.hpp"
+#include "core/picture_file.hpp"
 #include "core/worddoc.hpp"
 
 using namespace ep;
@@ -375,6 +377,71 @@ void bookmarks() {
     require(bookmark_name_problem("Part_2").empty(), "accepts letters, digits and _");
 }
 
+void pictures() {
+    const auto kind_of = [](const std::string& bytes) { return recognize_picture(bytes).kind; };
+    // First bytes of files that Word 5.5 named itself when it was offered them.
+    std::string pcx(128, '\0');
+    pcx[0] = 10; pcx[2] = 1; pcx[8] = 63; pcx[9] = 1; pcx[10] = static_cast<char>(199);
+    const auto capture = [&] { auto bytes = pcx; bytes[0] = static_cast<char>(205); return bytes; }();
+    require(kind_of(pcx) == "PCX" && kind_of(capture) == "Capture", "tells PCX files from Word's captures");
+    require(recognize_picture(pcx).across == 320 && recognize_picture(pcx).down == 200, "reads a PCX file's size");
+    const auto postscript = recognize_picture("%!PS-Adobe-2.0 EPSF-1.2\r\n%%BoundingBox: -10 0 134 72\r\n");
+    require(postscript.kind == "Postscript" && postscript.across == 144 && postscript.down == 72, "reads a PostScript box");
+    require(recognize_picture("%!PS\n%%BoundingBox: (atend)\n").across == 0, "a box given later is unknown");
+    const std::string tiff("II*\0\10\0\0\0\2\0\0\1\3\0\1\0\0\0\100\1\0\0\1\1\3\0\1\0\0\0\310\0\0\0", 34);
+    require(kind_of(tiff) == "TIFF" && recognize_picture(tiff).across == 320 && recognize_picture(tiff).down == 200, "reads a TIFF file's size");
+    require(kind_of(std::string("\1\0\0\0\1\0\10\0", 8)) == "Lotus PIC", "knows Lotus pictures");
+    for (const auto& whole : {pcx, capture, tiff})
+        for (size_t length = 0; length < whole.size(); ++length) recognize_picture(whole.substr(0, length)); // Cut files are safe.
+    require(kind_of("").empty() && kind_of("IN;SP1;").empty() && kind_of("hello").empty(), "does not guess at the rest");
+
+    require(picture_link_name("/docs/A.PCX", "/docs/NEWS.DOC") == "A.PCX", "a file beside the document has a short name");
+    require(picture_link_name("/docs/pics/A.PCX", "/docs/NEWS.DOC") == "pics\\A.PCX", "a file below it has a DOS path");
+    require(picture_link_path("pics\\A.PCX", "/docs/NEWS.DOC") == std::filesystem::path("/docs/pics/A.PCX"), "and is found again");
+
+    Editor editor;
+    editor.type(U"Before the picture.");
+    editor.enter();
+    const auto before = contents(editor.document());
+    editor.insert_picture("C:\\TYPEWRTR.SCR", "Capture", 6 * 1440, 6031);
+    // Word 5.5 wrote exactly this text, with .G. hidden, when it inserted the same file.
+    require(editor.document()[1] == U".G.C:\\TYPEWRTR.SCR;6\";4.188\";Capture", "writes the link as Word does");
+    require(editor.document().size() == 3 && editor.cursor() == Position{2, 0}, "the cursor goes behind the picture");
+    for (size_t offset = 0; offset < 5; ++offset)
+        require(character_value(editor.document().char_format(1, offset), CharacterField::Hidden) == (offset < 3), "hides the introducer only");
+    require(paragraph_value(editor.document().para_format(1), ParagraphField::Alignment) == 1, "the picture is centered");
+    editor.insert_picture("SMALL.PCX", "PCX", 3 * 1440, 1440);
+    const auto& box = editor.layout().lines()[editor.layout().line_of({2, 0})];
+    require(box.picture_width == 30 && box.origin == 17 && box.columns.front() == 17, "a small picture stands in the middle");
+    editor.undo();
+    const auto after = contents(editor.document());
+    editor.undo(); require(contents(editor.document()) == before, "a picture undoes in one step");
+    editor.redo(); require(contents(editor.document()) == after, "and comes back");
+    for (const auto& kind : picture_kinds()) {
+        editor.insert_picture("A.X", kind, 1440, 1);
+        require(picture_place(editor.document(), editor.cursor().paragraph - 1).has_value(), "shows a box for every kind");
+    }
+    const std::string path = "insert-picture.doc";
+    editor.save(path, Editor::FileFormat::Word);
+    Editor loaded; loaded.load(path); std::remove(path.c_str());
+    require(contents(loaded.document()) == contents(editor.document()), "pictures are saved");
+
+    Editor middle;
+    middle.type(U"onetwo");
+    middle.place_cursor({0, 3});
+    middle.insert_picture("A.PCX", "PCX", 1440, 1440);
+    require(middle.document().size() == 3 && middle.document()[0] == U"one" && middle.document()[2] == U"two", "text around the cursor is kept");
+    for (const auto& bad : {std::pair{"", "PCX"}, std::pair{"a;b.pcx", "PCX"}, std::pair{"a.pcx", "GIF"}}) {
+        bool refused = false;
+        try { middle.insert_picture(bad.first, bad.second, 1440, 1440); } catch (const std::invalid_argument&) { refused = true; }
+        require(refused && middle.document().size() == 3, "a link Word can't read is refused");
+    }
+    middle.insert_note();
+    bool refused = false;
+    try { middle.insert_picture("a.pcx", "PCX", 1440, 1440); } catch (const std::invalid_argument&) { refused = true; }
+    require(refused, "no picture inside a footnote");
+}
+
 void random_breaks() {
     std::mt19937 random(1961);
     const BreakKind kinds[] = {BreakKind::SamePage, BreakKind::NextPage, BreakKind::OddPage, BreakKind::EvenPage, BreakKind::Page, BreakKind::Column};
@@ -415,7 +482,7 @@ void random_breaks() {
 
 int main() {
     try {
-        sections(); numbering_goes_on(); columns_and_pages(); footnotes(); note_numbers(); inserted_files(); pasted_sections(); bookmarks(); random_breaks();
+        sections(); numbering_goes_on(); columns_and_pages(); footnotes(); note_numbers(); inserted_files(); pasted_sections(); bookmarks(); pictures(); random_breaks();
         std::cout << "Insert menu passed, " << checks << " checks\n";
         return 0;
     } catch (const std::exception& error) { std::cerr << "Insert menu: " << error.what() << "\n"; return 1; }
