@@ -247,6 +247,33 @@ Color scheme_shade(const Palette& palette, Color shade) {
     }
 }
 
+Color paragraph_shade_color(const Palette& palette, unsigned percent) {
+    // Two steps are enough to tell light from heavy shading and keep text readable.
+    constexpr unsigned heavy_percent = 30;
+    const double share = percent > heavy_percent ? .32 : .18;
+    const auto page = effective_color(palette, ColorPart::Text);
+    const auto back = exact_color(page.background);
+    const auto wanted = blend(back, exact_color(page.foreground), share);
+    const int page_entry = shade_index(back, 256);
+    int nearest = page_entry;
+    long best_distance = 1000000;
+    // Entries below 16 can be redefined by the user, so they are never used.
+    for (int candidate = 16; candidate < 256; ++candidate) {
+        const auto tried = terminal_rgb(candidate);
+        if (tried == terminal_rgb(page_entry)) continue;
+        long distance = 0;
+        for (int shift : {16, 8, 0}) {
+            const long difference = channel(wanted, shift) - channel(tried, shift);
+            distance += difference * difference;
+        }
+        if (distance < best_distance) {
+            nearest = candidate;
+            best_distance = distance;
+        }
+    }
+    return terminal_rgb(nearest);
+}
+
 // Shadows mix the covered ink into its own background before dimming both.
 PartColor shadow_colors(PartColor covered, bool dark_page) {
     const double depth=dark_page?.62:.38;

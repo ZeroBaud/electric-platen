@@ -328,7 +328,7 @@ int Screen::run() {
 
 // Keep screen dimensions out of the editor and avoid duplicated row arithmetic.
 ui::ViewGeometry Screen::geometry() const {
-    return ui::view_geometry(settings_.view, LINES, COLS, editor_.page().columns);
+    return ui::view_geometry(settings_.view, LINES, COLS, editor_.layout().widest_columns());
 }
 
 void Screen::draw_base() {
@@ -399,18 +399,14 @@ void Screen::draw_base() {
     }
     if (settings.ruler) {
         // Measure the actual page without implying editable tab stops or alignment controls.
-        std::u32string ruler(static_cast<size_t>(editor_.page().columns), U'·');
-        for (size_t column = 1; column < ruler.size(); ++column) {
-            if (column % 10 == 0) ruler[column] = static_cast<char32_t>(U'0' + (column/10)%10);
-            else if (column % 5 == 0) ruler[column] = U'┴';
-        }
+        const auto ruler = ruler_text(layout.columns_for(editor_.cursor().paragraph));
         ui::fill(view.ruler_row, view.text_left, 1, width, ui::RULER);
         attrset(ui::attribute(ui::RULER));
         if (first_column_ < ruler.size())
             ui::text(view.ruler_row, view.text_left, to_utf8(ruler.substr(first_column_)), width);
     }
     const auto& document = editor_.document();
-    const size_t page_width = static_cast<size_t>(editor_.page().columns);
+    const size_t page_width = static_cast<size_t>(editor_.layout().widest_columns());
     // Rules have no formatting of their own; the colour says which kind it is.
     constexpr char32_t kSingleLine = U'\u2500'; // CP437 horizontal line for page breaks
     constexpr char32_t kDoubleLine = U'\u2550'; // CP437 double line for section breaks
@@ -431,7 +427,50 @@ void Screen::draw_base() {
             continue;
         }
         const Line& line = layout.lines()[row.index];
-        if (line.blank) continue;
+        const auto decoration = paragraph_layout(document.para_format(line.paragraph));
+        const int section_width = layout.columns_for(line.paragraph);
+        constexpr int twips_per_cell = 144; // Ten fixed screen cells per inch.
+        const int border_left = std::clamp((decoration.left + twips_per_cell/2)/twips_per_cell, 0, section_width-1);
+        const int border_right = std::max(border_left + 1, section_width - (decoration.right + twips_per_cell/2)/twips_per_cell);
+        // Side strokes occupy the neighbouring cells, never the wrapping area.
+        // Clip decorations with the same document origin as their text.
+        const auto stroke = [&](int column, ui::Symbol glyph) {
+            const int visible = column - static_cast<int>(first_column_);
+            if (visible >= -1 && visible < width)
+                ui::text(view.text_top + window_row, view.text_left + visible, ui::symbol(glyph), 1);
+        };
+        const bool doubled = decoration.border_style == ParagraphLayout::DoubleLine;
+        const bool solid = decoration.border_style == ParagraphLayout::SolidBlock;
+        const auto horizontal = doubled ? ui::Symbol::BorderDouble :
+            solid ? (line.border_rule == ParagraphLayout::BorderAbove ? ui::Symbol::HalfLower : ui::Symbol::HalfUpper) : ui::Symbol::BorderSingle;
+        const auto vertical = doubled ? ui::Symbol::BorderDoubleSide :
+            solid ? ui::Symbol::BorderBlock : ui::Symbol::BorderSide;
+        attrset(ui::border_attribute(decoration.border_color) | (decoration.border_style == ParagraphLayout::BoldLine ? A_BOLD : A_NORMAL));
+        if (line.border_rule)
+            for (int column = border_left; column < border_right; ++column) stroke(column, horizontal);
+        const bool left_side = !line.outside && (decoration.border_sides & ParagraphLayout::BorderLeft);
+        const bool right_side = !line.outside && (decoration.border_sides & ParagraphLayout::BorderRight);
+        if (left_side) stroke(border_left - 1, vertical);
+        if (right_side) stroke(border_right, vertical);
+        if (line.border_rule && !solid) {
+            const bool above = line.border_rule == ParagraphLayout::BorderAbove;
+            if (left_side)
+                stroke(border_left - 1, doubled ? (above ? ui::Symbol::BorderDoubleTopLeft : ui::Symbol::BorderDoubleBottomLeft) :
+                    (above ? ui::Symbol::BorderTopLeft : ui::Symbol::BorderBottomLeft));
+            if (right_side)
+                stroke(border_right, doubled ? (above ? ui::Symbol::BorderDoubleTopRight : ui::Symbol::BorderDoubleBottomRight) :
+                    (above ? ui::Symbol::BorderTopRight : ui::Symbol::BorderBottomRight));
+        }
+        // Apply surface colour after text so its selection and emphasis survive.
+        const auto shade_row = [&] {
+            if (line.outside) return;
+            // Side strokes stand one cell outside the text; shade only as far as they do.
+            const int first = std::max(border_left - (left_side ? 1 : 0), static_cast<int>(first_column_));
+            const int last = std::min(border_right + (right_side ? 1 : 0), static_cast<int>(first_column_) + width);
+            if (last > first) ui::paragraph_shade(view.text_top + window_row,
+                view.text_left + first - static_cast<int>(first_column_), last - first, decoration.shading);
+        };
+        if (line.blank) { shade_row(); continue; }
         if (line.footnotes) {
             draw_rule(window_row,
                       rule_with_label(kSingleLine, "Footnotes", page_width,
@@ -487,6 +526,7 @@ void Screen::draw_base() {
                      view.text_left + static_cast<int>(mark_column - first_column_),
                      settings.paragraph_marks ? "¶" : " ", 1);
         }
+        shade_row();
     }
 
     // Scroll bars: right border (vertical) and bottom border (horizontal).

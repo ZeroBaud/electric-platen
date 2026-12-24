@@ -104,6 +104,9 @@ double color_contrast(Color first, Color second);
 std::array<PartColor,5> scheme_tints(const Palette& palette);
 // Darken covered cells without losing the underlying surface or text.
 PartColor shadow_colors(PartColor covered, bool dark_page);
+// Background for a shaded paragraph: a step from the page toward its text, and
+// always a different one of the 256 fixed shades than the page itself.
+Color paragraph_shade_color(const Palette& palette, unsigned percent);
 // Derive furniture from the same bases as editable surfaces.
 Color scheme_shade(const Palette& palette, Color shade);
 // Return a complete, visible starting palette.

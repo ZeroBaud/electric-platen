@@ -19,6 +19,12 @@ struct PageSetup {
 
 // Screen geometry decoded independently of file reading and writing.
 struct ParagraphLayout {
+    // MS 1989 Appendix PAP names these btcNone, btcBox and btcLines.
+    enum BorderType { NoBorder = 0, BoxBorder = 1, SideBorders = 2 };
+    // PAP bscSingle, bscBold, bscDouble and bscThick.
+    enum BorderStyle { SingleLine = 0, BoldLine = 1, DoubleLine = 2, SolidBlock = 3 };
+    // PAP byte 17 assigns successive low bits to the four sides.
+    enum BorderSide { BorderLeft = 1, BorderRight = 2, BorderAbove = 4, BorderBelow = 8 };
     enum Alignment { Left, Centre, Right, Justified };
     Alignment alignment = Left; // Placement inside the paragraph boundaries.
     int left = 0; // Left boundary distance in twips.
@@ -27,6 +33,12 @@ struct ParagraphLayout {
     int spacing = 0; // Signed line distance; zero uses the single-line screen base.
     int before = 0; // Blank distance before the paragraph in twips.
     int after = 0; // Blank distance after the paragraph in twips.
+    unsigned border_type = 0; // Stored border kind: none, box, or selected sides.
+    unsigned border_style = 0; // Single, bold, double, or solid block.
+    unsigned border_sides = 0; // Left, right, above and below in the low four bits.
+    unsigned border_color = 0; // Original colour identity; display may approximate it.
+    unsigned shading = 0; // Stored shading percentage, independent of external styles.
+    unsigned shading_color = 0; // Original shading colour is retained without alteration.
     bool styled = false; // External styles cannot yet supply screen geometry.
     unsigned style = 0; // Style identity retained even when geometry is unavailable.
 };
@@ -44,6 +56,8 @@ struct Line {
     bool blank = false; // Spacing consumes a body line but cannot hold the cursor.
     size_t origin = 0; // Screen column of the first character, including alignment.
     std::vector<size_t> columns{}; // Justified character boundaries; empty means consecutive cells.
+    bool outside = false; // Space after the paragraph, beyond its borders and shading.
+    unsigned border_rule = 0; // Above or below border row; blank keeps it off cursor paths.
     bool automatic_page = false; // draw a boundary only when text fills a page
 };
 
@@ -53,6 +67,10 @@ public:
 
     const std::vector<Line>& lines() const { return lines_; }
     int body_lines() const { return body_lines_; }
+    // Stable canvas geometry keeps section changes from shifting the viewport.
+    int widest_columns() const { return widest_columns_; }
+    // The ruler follows the cursor's section, using cached paragraph geometry.
+    int columns_for(size_t paragraph) const { return paragraph_columns_[paragraph]; }
 
     size_t line_of(Position position) const;           // line holding a position
     // Shared forward mapping, also usable for a wrapped line's end boundary.
@@ -66,6 +84,9 @@ public:
 private:
     std::vector<Line> lines_;
     int body_lines_ = 54;
+    int widest_columns_ = 65; // Widest section, independent of cursor position.
+    std::vector<int> paragraph_columns_; // Constant-time section width for screen drawing.
+    std::vector<int> paragraph_heights_; // Section text height for long-column page counting.
 };
 
 // How a character is drawn on screen. Word's control characters get symbols

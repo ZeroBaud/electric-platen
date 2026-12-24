@@ -39,6 +39,17 @@ ParagraphLayout paragraph_layout(const FormatBytes& bytes) {
     result.spacing = signed_word(spacing_word);
     result.before = word(before_word);
     result.after = word(after_word);
+    // MS 1989 Appendix PAP, bytes 16–19 and btc/bsc definitions:
+    // rhc occupies four bits; border kind and style occupy two each.
+    constexpr size_t border_byte = 16, sides_byte = 17, shade_byte = 18, position_byte = 19;
+    constexpr unsigned kind_shift = 4, style_shift_bits = 6, two_bits = 3;
+    constexpr unsigned side_mask = 15, color_shift = 4, color_mask = 7, percent_mask = 127;
+    result.border_type = (byte(border_byte) >> kind_shift) & two_bits;
+    result.border_style = (byte(border_byte) >> style_shift_bits) & two_bits;
+    result.border_sides = result.border_type == ParagraphLayout::BoxBorder ? side_mask : result.border_type == ParagraphLayout::SideBorders ? byte(sides_byte) & side_mask : 0;
+    result.border_color = (byte(sides_byte) >> color_shift) & color_mask;
+    result.shading = byte(shade_byte) & percent_mask;
+    result.shading_color = (byte(position_byte) >> color_shift) & color_mask;
     return result;
 }
 
@@ -123,8 +134,37 @@ std::vector<Line> wrap(const std::u32string& text, size_t paragraph, size_t widt
 }
 
 void Layout::build(const Document& doc, const PageSetup& page) {
+    constexpr int twips_per_column = 144; // Ten fixed screen cells per inch.
+    constexpr int twips_per_line = 240; // Six fixed screen rows per inch.
     lines_.clear();
     body_lines_ = std::max(page.body_lines(), 1);
+    paragraph_columns_.assign(doc.size(), std::max(page.columns, 1));
+    paragraph_heights_.assign(doc.size(), body_lines_);
+    // A section's ending marker owns its properties. Walk backwards once so
+    // paragraphs before each marker inherit those values without repeated scans.
+    SectionProperties section = doc.final_section;
+    bool have_section = doc.has_section_table || doc.has_final_section;
+    for (size_t remaining = doc.size(); remaining > 0; --remaining) {
+        const size_t paragraph = remaining - 1;
+        for (auto character = doc[paragraph].rbegin(); character != doc[paragraph].rend(); ++character)
+            if (is_section_break(*character)) { section = doc.section_format(*character); have_section = true; }
+        if (have_section) {
+            paragraph_columns_[paragraph] = std::max(1, cells(section.column_width, twips_per_column)); // Ten cells per inch.
+            paragraph_heights_[paragraph] = std::max(1, cells(section.text_height, twips_per_line)); // Six lines per inch.
+        }
+    }
+    widest_columns_ = *std::max_element(paragraph_columns_.begin(), paragraph_columns_.end());
+    // Compare stored decoration and geometry only; joining equal neighbours is
+    // a screen convention because Appendix PAP does not specify joining rules.
+    const auto joined = [&](size_t first, size_t second) {
+        const auto before = paragraph_layout(doc.para_format(first));
+        const auto after = paragraph_layout(doc.para_format(second));
+        return before.border_type == ParagraphLayout::BoxBorder && after.border_type == ParagraphLayout::BoxBorder &&
+            before.border_style == after.border_style && before.border_color == after.border_color &&
+            before.left == after.left && before.right == after.right &&
+            paragraph_columns_[first] == paragraph_columns_[second] &&
+            std::none_of(doc[first].begin(), doc[first].end(), is_break);
+    };
     bool notes_started = false;
     for (size_t paragraph_index = 0; paragraph_index < doc.size(); ++paragraph_index) {
         for (const auto& anchor : doc.anchors(paragraph_index))
@@ -135,10 +175,15 @@ void Layout::build(const Document& doc, const PageSetup& page) {
                 notes_started = true;
             }
         auto properties = paragraph_layout(doc.para_format(paragraph_index));
-        if (properties.styled) properties = ParagraphLayout{};
-        constexpr int twips_per_column = 144; // Fixed ten characters per inch.
-        constexpr int twips_per_line = 240; // Fixed six screen lines per inch.
-        const int page_width = std::max(page.columns, 1);
+
+        // External styles still cannot supply geometry. Stored decoration is
+        // independent and remains available to the screen renderer.
+        if (properties.styled) {
+            properties.left = properties.right = properties.first = 0;
+            properties.spacing = properties.before = properties.after = 0;
+            properties.alignment = ParagraphLayout::Left;
+        }
+        const int page_width = paragraph_columns_[paragraph_index];
         const int left = std::clamp(cells(properties.left, twips_per_column), 0, page_width - 1);
         const int right = std::clamp(cells(properties.right, twips_per_column), 0, page_width - left - 1);
         const int first_left = std::clamp(left + cells(properties.first, twips_per_column), 0, page_width - right - 1);
@@ -152,6 +197,16 @@ void Layout::build(const Document& doc, const PageSetup& page) {
                 lines_.push_back(std::move(blank));
             }
         };
+        // Border rows consume page space but use the existing non-cursor path.
+        const auto border_row = [&](unsigned side, size_t offset) {
+            Line border{paragraph_index, offset, 0, false};
+            border.blank = true;
+            border.border_rule = side;
+            lines_.push_back(std::move(border));
+        };
+        constexpr unsigned above_side = ParagraphLayout::BorderAbove, below_side = ParagraphLayout::BorderBelow;
+        if ((properties.border_sides & above_side) && !(paragraph_index && joined(paragraph_index - 1, paragraph_index)))
+            border_row(above_side, 0);
         blanks(cells(properties.before, twips_per_line), 0);
         for (size_t line_index = 0; line_index < paragraph_lines.size(); ++line_index) {
             auto& line = paragraph_lines[line_index];
@@ -191,16 +246,21 @@ void Layout::build(const Document& doc, const PageSetup& page) {
                 blanks(std::max(0, cells(properties.spacing, twips_per_line) - 1),
                        line_index + 1 < paragraph_lines.size() ? paragraph_lines[line_index + 1].start : doc[paragraph_index].size());
         }
+        if ((properties.border_sides & below_side) && !(paragraph_index + 1 < doc.size() && joined(paragraph_index, paragraph_index + 1)))
+            border_row(below_side, doc[paragraph_index].size());
         // Keep trailing spacing before the following paragraph, never a cursor stop.
+        const size_t first_outside = lines_.size();
         blanks(cells(properties.after, twips_per_line), doc[paragraph_index].size());
+        for (size_t index = first_outside; index < lines_.size(); ++index) lines_[index].outside = true;
     }
     size_t page_number = 1;
     size_t used_lines = 0;
     for (auto& line : lines_) {
+        body_lines_ = paragraph_heights_[line.paragraph];
         const auto& text = doc[line.paragraph];
         const bool explicit_break = !line.blank && line.length == 1 && is_break(text[line.start]);
         // A rule after a full page still belongs to that page, without using a line.
-        if (!explicit_break && used_lines == static_cast<size_t>(body_lines_)) {
+        if (!explicit_break && used_lines >= static_cast<size_t>(body_lines_)) {
             ++page_number;
             used_lines = 0;
             line.automatic_page = true;

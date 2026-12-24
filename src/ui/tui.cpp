@@ -817,6 +817,50 @@ void fill(int row, int column, int height, int width, Pair pair) {
     attrset(A_NORMAL);
 }
 
+// MS 1989 Appendix CHP clr definitions also define PAP border colours.
+int border_attribute(unsigned color) {
+    if (!usable_colors() || monochrome_theme()) return attribute(TEXT);
+    constexpr short border_pairs = 240; // Eight private pairs for stored border inks.
+    // COLOR_PAIR holds eight bits, so a higher pair would wrap to another one;
+    // below them lie the normal pairs and their shadowed copies.
+    static_assert(border_pairs + 8 <= 256);
+    static_assert(border_pairs >= 2 * (kTintPair + static_cast<short>(Tint::Count)));
+    constexpr Color inks[] = {Color::Black, Color::Red, Color::Green, Color::Blue,
+        Color::Magenta, Color::Magenta, Color::Yellow, Color::White};
+    const auto page = effective_color(active_palette, ColorPart::Text);
+    auto ink = inks[color & 7]; // PAP bclr is a three-bit colour index.
+    if (color_contrast(ink, page.background) < 3.0) ink = page.foreground;
+    const short pair = border_pairs + static_cast<short>(color & 7);
+    if (pair >= COLOR_PAIRS) return attribute(TEXT);
+    install_pair(pair, {ink, page.background});
+    return COLOR_PAIR(pair);
+}
+
+// Derive a quiet page shade through the scheme's existing colour mixer.
+void paragraph_shade(int row, int left, int width, unsigned percent) {
+    if (!percent || !usable_colors() || COLORS < 256 || monochrome_theme()) return;
+    // Beyond every other pair, with room for the shadows cast on those.
+    constexpr short shade_pairs = 2048;
+    const auto page = effective_color(active_palette, ColorPart::Text);
+    const auto surface = paragraph_shade_color(active_palette, percent);
+    for (int column = left; column < left + width; ++column) {
+        cchar_t cell{};
+        wchar_t characters[CCHARW_MAX]{};
+        attr_t attributes = 0;
+        short pair = 0;
+        if (mvin_wch(row, column, &cell) == ERR) continue;
+        getcchar(&cell, characters, &attributes, &pair, nullptr);
+        short foreground = 0, background = 0;
+        const short derived = shade_pairs + pair;
+        if (derived >= COLOR_PAIRS || pair_content(pair, &foreground, &background) == ERR) continue;
+        auto ink = terminal_rgb(foreground);
+        if (color_contrast(ink, surface) < 4.5) ink = page.foreground;
+        install_pair(derived, {ink, surface});
+        setcchar(&cell, characters, attributes, derived, nullptr);
+        mvadd_wch(row, column, &cell);
+    }
+}
+
 // Change attributes only: covered letters remain recognisable beneath the shadow.
 void shadow(int top, int left, int height, int width) {
     const auto darken = [](int row, int column) {

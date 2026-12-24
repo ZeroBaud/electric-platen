@@ -16,7 +16,7 @@ Pg1 Li1 Co15                <F1=Help>                Electric Platen
 Esc or F10 for menus. Alt+letter opens a menu.
 ```
 
-Version 0.0.9. Early days: editing, character formatting and files work; printing is next.
+Version 0.0.10. Early days: editing, character formatting and files work; printing is next.
 
 ## Features
 
@@ -133,7 +133,9 @@ dialog keys.
 Show All checks or clears Tabs, Paragraph Marks and Spaces together. Display
 symbols never affect wrapping or pagination. Hidden menus still open with Alt+letter, Esc or F10;
 messages appear until the next key even with the message bar hidden.
-The ruler measures the page's text width at ten columns per inch;
+The ruler measures the cursor section’s column width at ten cells per inch;
+normal view wraps each section at that width and shows stored borders and shading.
+Its page count follows one long column, rather than printed multicolumn pages;
 paragraph indents and alignment appear in the text; tab stops remain planned.
 
 Preferences save immediately as `name = on` or `name = off` in `ep.ini`, with

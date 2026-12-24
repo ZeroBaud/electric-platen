@@ -3151,6 +3151,20 @@ TEST(platen_replaces_earlier_blue_defaults) {
     CHECK(!(parse_settings(saved + "color_italic = bright red\n").palette == color_scheme(ColorScheme::Platen)));
 }
 
+// Shading must show on every page colour, and its text must stay readable.
+TEST(paragraph_shading_is_visible_and_readable) {
+    for (int scheme = 0; scheme < kColorSchemeCount; ++scheme) {
+        const auto palette = terminal_palette(color_scheme(static_cast<ColorScheme>(scheme)));
+        const auto page = effective_color(palette, ColorPart::Text);
+        const auto entry = [](Color color) { return terminal_rgb(shade_index(color, 256)); };
+        for (unsigned percent : {10u, 80u}) {
+            const auto shaded = paragraph_shade_color(palette, percent);
+            CHECK(!(shaded == entry(page.background)));
+            CHECK(color_contrast(entry(page.foreground), shaded) >= (percent == 10 ? 3.0 : 2.0));
+        }
+    }
+}
+
 // White fields must stay white on a white page, not take a tinted neighbour.
 TEST(light_scheme_fields_stay_neutral) {
     for (int scheme = 0; scheme < kColorSchemeCount; ++scheme) {
@@ -3267,4 +3281,68 @@ TEST(scheme_shadow_rules) {
     const auto shaded=shadow_colors(covered,true);
     CHECK(shaded.foreground==rgb_color(70,70,70));
     CHECK(shaded.background==rgb_color(38,38,38));
+}
+
+// Stored decoration remains visible without needing an external style sheet.
+TEST(normal_view_stored_borders_and_shading) {
+    auto paragraph = screen_paragraph(U"Invented banner", 0);
+    paragraph.para_format.resize(20, '\0');
+    paragraph.para_format[0] = 1; // Stored prefix belongs to an external style.
+    paragraph.para_format[18] = 50; // PAP byte 18: half shading.
+    for (unsigned style = 0; style < 4; ++style) {
+        paragraph.para_format[16] = static_cast<char>(16 | (style << 6)); // Box and bsc style.
+        Document document(std::vector<ParagraphData>{paragraph, paragraph});
+        Layout layout;
+        layout.build(document, {});
+        const auto decoded = paragraph_layout(paragraph.para_format);
+        CHECK(decoded.border_sides == 15 && decoded.border_style == style);
+        CHECK(decoded.shading == 50 && decoded.styled);
+        CHECK(layout.lines().size() == 4); // One joined box, two text rows.
+        CHECK(layout.lines().front().border_rule == 4);
+        CHECK(layout.lines().back().border_rule == 8);
+        CHECK(layout.line_of({0,0}) == 1);
+        CHECK(layout.position_at(0,0) == Position(0,0));
+        CHECK(layout.position_at(3,0) == Position(1,0));
+    }
+    for (unsigned side = 1; side <= 8; side <<= 1) {
+        paragraph.para_format[16] = 32; // PAP btcLines selects individual sides.
+        paragraph.para_format[17] = static_cast<char>(side | 80); // Border colour five.
+        const auto decoded = paragraph_layout(paragraph.para_format);
+        CHECK(decoded.border_sides == side && decoded.border_color == 5);
+        Layout layout;
+        layout.build(Document(std::vector<ParagraphData>{paragraph}), {});
+        CHECK(layout.lines().size() == (side >= 4 ? 2 : 1));
+    }
+    CHECK(paragraph_layout(FormatBytes(17, '\0')).shading == 0);
+}
+
+// Section widths are already single-column widths, regardless of column count.
+TEST(normal_view_section_geometry) {
+    Document document({U"abcdefghijklmno", std::u32string(1,kFirstSectionBreak), U"abcdefghijklmnop"});
+    SectionProperties narrow;
+    narrow.column_width = 720; // Five cells, even in a four-column section.
+    narrow.columns = 4;
+    narrow.text_height = 480; // Two body lines.
+    document.set_section_formats({narrow});
+    document.has_section_table = true;
+    document.final_section.column_width = 1440; // Ten cells in the final section.
+    Layout layout;
+    layout.build(document, {});
+    CHECK(layout.columns_for(0) == 5 && layout.columns_for(2) == 10);
+    CHECK(layout.widest_columns() == 10);
+    CHECK(layout.lines()[0].length == 5);
+    CHECK(layout.column_of({2,0}) == 0);
+    CHECK(layout.position_at(layout.line_of({2,0}),0) == Position(2,0));
+    CHECK(layout.pages() >= 2);
+    document.final_section.column_width = 0;
+    document.final_section.text_height = 0;
+    layout.build(document, {});
+    CHECK(layout.columns_for(2) == 1);
+    document.final_section.column_width = 65535;
+    layout.build(document, {});
+    CHECK(layout.widest_columns() == 455);
+    layout.build(Document({U"Invented plain paragraph"}), {});
+    CHECK(layout.widest_columns() == 65);
+    CHECK(layout.lines().size() == 1);
+    CHECK(ruler_text(5) == U"[....]");
 }

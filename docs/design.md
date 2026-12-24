@@ -381,8 +381,11 @@ To do (not yet placed in the order above):
 - Tab stops on the ruler, for the paragraph the cursor is in, and a way to
   set, move and clear them: Format > Tabs, and with the keyboard on the ruler
   itself. Kept in Word files.
-- Two views, after the colour schemes and before the mouse. **Draft**: one long
-  column at each section's true width, as in Word, with borders and shading.
+- A start-up screen, after Draft view: the name typed on a sheet of paper
+  behind the platen, about three seconds. Any key skips it and does nothing else;
+  not shown when a file is named; can be turned off in Preferences.
+- Two views, after the colour schemes and before the mouse. **Draft** (built): one long
+  column at each section's true width, with stored borders and shading; page counts follow that long column.
   **Layout**: the whole page, columns side by side, scaled to the window.
   A document opens in Draft; one key switches, and the choice is remembered.
 - Pictures. Word 5.5 keeps only a link in the text (`.G.`, then the file
