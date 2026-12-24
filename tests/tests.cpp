@@ -4005,3 +4005,30 @@ TEST(sixteen_screen_colors_serve_every_scheme) {
         }
     }
 }
+
+// Word gives 102 as the length of 108 bytes of paragraph properties; the last 6 say where a
+// positioned paragraph or picture stands. Up to 0.3.0 they were lost.
+TEST(word_files_keep_positions) {
+    std::string positioned(108, '\0');
+    positioned[0] = 60; positioned[2] = 30; positioned[11] = 0; positioned[10] = static_cast<char>(240);
+    positioned.replace(102, 6, "\xAE\xFF\xB7\xFF\xA3\xFF", 6); // right, bottom, as wide as the picture
+    const std::string standard("\xB0\xFF\xBA\xFF\xA6\xFF", 6);
+    std::vector<ParagraphData> paragraphs(4);
+    const std::vector<FormatBytes> formats = {positioned, {}, positioned.substr(0, 102), positioned};
+    for (size_t index = 0; index < paragraphs.size(); ++index) {
+        paragraphs[index].text = U"Words";
+        paragraphs[index].char_formats.resize(5);
+        paragraphs[index].para_format = formats[index];
+    }
+    WordInfo info;
+    size_t unencodable = 0;
+    const auto bytes = format_word(Document(paragraphs), info, unencodable);
+    const auto read = parse_word(bytes, info);
+    CHECK(info.not_understood.empty());
+    CHECK(read.para_format(0) == FormatBytes(positioned) && read.para_format(3) == FormatBytes(positioned));
+    CHECK(read.para_format(1).empty());
+    CHECK(read.para_format(2) == FormatBytes(positioned.substr(0, 102) + standard)); // never someone else's bytes
+    // The length in the file is Word's.
+    const size_t at = bytes.find(positioned);
+    CHECK(at != std::string::npos && static_cast<unsigned char>(bytes[at - 1]) == 102);
+}
