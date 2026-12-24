@@ -18,6 +18,7 @@ enum Command {
     // Editing commands and remaining menu placeholders
     REDO, SELECT_ALL, FIND_NEXT, PRINT, PRINT_PREVIEW, UNDO, CUT, COPY, PASTE, SEARCH, REPLACE, PAGE_BREAK,
     CHARACTER, PARAGRAPH, MARGINS, SPELLING, WORD_COUNT, LAYOUT, FONT, FONT_SIZE,
+    TABS, BORDERS, SECTION, HEADER_FOOTER, POSITION,
 };
 
 // One editable binding table supplies dispatch and menu labels.

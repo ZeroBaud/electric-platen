@@ -24,6 +24,8 @@ public:
     ~Screen();
 
 private:
+    // Edit selected paragraph properties in one reversible operation.
+    void paragraph_dialog();
     // Apply the Preferences draft only on OK and save accepted changes.
     void preferences_dialog();
     // Save through the safe writer, reporting failure without losing the live choices.

@@ -18,6 +18,8 @@ endif()
 add_library(ep_core STATIC
   src/core/settings.cpp
   src/core/character.cpp
+  src/core/formatting.cpp
+  src/core/paragraph_flow.cpp
   src/core/printer.cpp
   src/core/utf8.cpp
   src/core/document.cpp
@@ -57,6 +59,8 @@ add_library(ep_ui STATIC
   src/ui/page_drawing.cpp
   src/ui/bars_drawing.cpp
   src/ui/commands.cpp
+  src/ui/form_dialog.cpp
+  src/ui/format_paragraph.cpp
   # Menus, boxes and drawing, which know nothing of the document
   src/ui/tui.cpp
   src/ui/colors.cpp
@@ -117,5 +121,13 @@ add_test(NAME core COMMAND ep_tests)
 add_executable(page_view_tests tests/page_view_tests.cpp)
 target_link_libraries(page_view_tests PRIVATE ep_core)
 add_test(NAME page_view COMMAND page_view_tests)
+add_executable(format_tests tests/format_tests.cpp)
+target_link_libraries(format_tests PRIVATE ep_core)
+if(EP_DOS)
+  target_compile_definitions(format_tests PRIVATE EP_FORMAT_SAMPLES="samples")
+else()
+  target_compile_definitions(format_tests PRIVATE EP_FORMAT_SAMPLES="${CMAKE_SOURCE_DIR}/var/samples/word55")
+endif()
+add_test(NAME format COMMAND format_tests)
 
 file(COPY printers DESTINATION "${CMAKE_BINARY_DIR}")

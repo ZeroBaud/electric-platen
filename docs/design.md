@@ -146,6 +146,31 @@ carries its formatting exactly as Word for DOS stores it, so formatting read
 from a file survives editing and saving. Character formatting can also be
 changed through Format Character.
 
+Format Paragraph edits direct paragraph alignment, left/right/first-line indents,
+line spacing, space before/after, keep together and keep with next. Its reusable
+form combines editable measurements with the existing drop lists and shared
+dialog keys, mouse routing and buttons. It fits 80x25. The form shows inches
+with an integer decimal conversion that round-trips every twip; cm and pt are
+accepted too. Mixed fields start empty; untouched and cleared fields make no
+request. Both touched selection endpoints count, even at offset zero. A whole
+accepted form is one undo step; unchanged forms make no history entry.
+
+Paragraph edits intern only changed property bytes, preserving unrelated bits
+and tails. Their storage evidence and prefix expansion rules are recorded in
+[the format coverage](reference/word-doc-format/COVERAGE.md#paragraph-editing).
+Styled paragraphs are refused atomically until external styles can be resolved.
+The side-by-side flag is preserved but its editing and display are unfinished;
+the dialog says it is unavailable. The remaining Format dialogs stay grey.
+
+Both views use their existing fixed-cell approximation for indents, alignment
+and spacing. Keep flags mark paragraph boundaries in cached wrapped lines.
+Pagination looks ahead at most one body/column height; a chain larger than that
+can split, and explicit breaks override keeps. Layout avoids balancing columns
+when that would separate a kept group. Editing a following paragraph or widening
+a page-number field invalidates earlier keep decisions within the same bound.
+Ordinary typing still rebuilds only its changed paragraph; movement and scrolling
+do not inspect document text for keep properties. Actual 386 timing remains untested.
+
 **Word for DOS (`.DOC`).** Word 1.0 to 5.5 share one layout with Microsoft
 Write: a header, the text, then 128-byte pages of character and paragraph
 formatting. The sources, and every place where they disagree with real Word
@@ -411,8 +436,10 @@ To do (not yet placed in the order above):
 - Speed on a 386, until every key is as fast as Word 5.5 or faster, timed the same way: scrolling first, then
   Enter in long documents, and a more compact way to hold text in memory. No new
   feature may make typing or scrolling slower.
-- The rest of the Format menu: what we want, not only what Word 5.5 had. This
-  comes next, before printing.
+- The rest of the Format menu comes before printing. Paragraph's direct controls
+  are built as described above; side by side remains unfinished. Tabs, Borders,
+  Margins, Section, Header/Footer and Position are still greyed out. Styles are
+  outside this work.
 - Pictures, after printing, sharing the work done for print preview. Word 5.5
   keeps only a link in the text (`.G.`, then the file name, width, height and
   kind). Until then the picture's place shows a named box. Blocks of character

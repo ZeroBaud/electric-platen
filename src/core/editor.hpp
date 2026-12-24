@@ -9,6 +9,7 @@
 #include <string>
 
 #include "core/character.hpp"
+#include "core/formatting.hpp"
 #include "core/document.hpp"
 #include "core/layout.hpp"
 #include "core/page_view.hpp"
@@ -107,6 +108,13 @@ public:
     // Turns an on/off attribute off if the whole selection has it, otherwise on
     // for all of it. With no selection, flips it for the text typed next.
     void toggle_character(CharacterField field);
+
+    // Inclusive paragraph endpoints: even a selected endpoint touches its paragraph.
+    std::pair<size_t, size_t> paragraph_targets() const;
+    // Common values for a dialog; mixed fields have no value.
+    ParagraphPatch paragraph_values() const;
+    // Apply only supplied fields to touched paragraphs as one history step.
+    void format_paragraph(const ParagraphPatch& patch);
 
     // Place a pointer-selected position, clamping untrusted screen coordinates.
     void place_cursor(Position position, bool extend = false);

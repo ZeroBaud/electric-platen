@@ -175,6 +175,13 @@ void Document::store_paragraph(size_t paragraph, StoredParagraph& copy) const {
     copy.para_format_id = para_format_ids_[paragraph];
     copy.anchors = anchors_[paragraph];
 }
+
+// A format-only edit invalidates just this paragraph's existing layout stamp.
+void Document::set_para_format(size_t paragraph, const FormatBytes& format) {
+    if (para_format(paragraph) == format) return;
+    para_format_ids_[paragraph] = find_or_add(para_formats_, format);
+    touch(paragraph);
+}
 StoredParagraph Document::stored_paragraph(size_t paragraph) const {
     return {paragraphs_[paragraph], char_format_ids_[paragraph], mark_format_ids_[paragraph],
             para_format_ids_[paragraph], anchors_[paragraph]};

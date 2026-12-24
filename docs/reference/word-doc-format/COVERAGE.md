@@ -59,6 +59,45 @@ printer files (3) and autosaved documents (byte 0x75 bit 1).
 
 ## Implementation status
 
+### Paragraph editing
+
+Format Paragraph changes these established PAP properties, retaining all other
+bytes and bits. Offsets omit the FPROP length byte:
+
+| Property | Storage | Source and sample check |
+|---|---|---|
+| Alignment | byte 1, low two bits | MS 1989 PAP/jc definitions; MEMO/REPORT alignment records |
+| Keep together / with next | byte 1, masks 04 / 08 | MS 1989 PAP fKeep/fKeepFollow; NEWS/REPORT have 04; no with-next sample found |
+| Right / left / first-line indent | words 4 / 6 / 8 | MS 1989 PAP; REPORT contains positive and hanging indents; first-line word is signed |
+| Line spacing | word 10 | MS 1989 PAP: unsigned twips, FFB0 means Auto; MEMO/WINNERS contain 00F0, NEWS/REPORT also contain FFB0 |
+| Space before / after | words 12 / 14 | MS 1989 PAP; NEWS contains nonzero distances |
+
+The checked Microsoft sample identities are in the existing
+[SHA256 manifest](../../../tests/samples/word55/SHA256SUMS).
+`format_tests` checks these records, all prefix lengths 0–108, untouched bits
+including side by side, and complete paragraph bytes after saving edited samples.
+Untouched prefixes retain their exact length. Changed prefixes grow only through
+the edited field. Direct Standard properties use the sampled unstyled identity
+`3C`, Standard character variant `1E`, 240-twip single spacing and zero other
+measurements (Write chapter 8, printed pp. 112–113). Write's default byte 0 of
+`3D` has the styled bit set; it is deliberately **not** used for a new direct
+format. Existing identity and variant bytes are preserved. Inferring the direct
+Standard base for omitted fields is an interpretation of that documentation
+and the explicit Word records; it has not been checked by opening newly edited
+files in Word. External style resolution is not inferred: styled targets refuse
+the whole edit rather than clearing their style flag or silently ignoring it.
+
+MS 1989 also names fSideBySide (byte 1, mask 10). Its bit is preserved, but
+side-by-side editing and rendering are not implemented. The document establishes
+the bit, not sufficient layout behavior for this implementation; no matching
+sample was found in the checked paragraph records. No replacement behavior is
+invented. Keep-with-next behavior follows the editor's bounded pagination policy;
+its on-disk bit is documented, rather than sample-proven. Distances on screen
+remain rounded to fixed cells. These are editor layout choices, not new byte
+interpretations. No new reserved or undocumented field is written.
+
+### Remaining implementation
+
 Header names, document options, code page, fAsvFormatted, summary fields and section properties are decoded
 as values and rebuilt from the document; saves use version 3 and omit pagination caches.
 Footnotes, annotations, bookmarks and sequences are decoded as paragraph anchors and rebuilt after editing.

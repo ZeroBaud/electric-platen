@@ -70,6 +70,8 @@ struct PicturePlace {
 std::optional<PicturePlace> picture_place(const Document& document, size_t paragraph);
 
 struct Line {
+    // Boundary flags make keep pagination local; ordinary lines have neither bit.
+    enum Keep { KeepParagraph = 1, KeepFollowing = 2 };
     size_t paragraph;       // paragraph it comes from
     size_t start;      // first character
     size_t length;     // characters, including spaces it ends with
@@ -89,6 +91,7 @@ struct Line {
     size_t page_used = 0; // Lines used on the page before this one; lets page counting resume here.
     size_t page_rules = 0; // Automatic page boundaries up to and including the one above this line.
     bool break_rule = false; // A page or section break drawn as a rule: what follows starts a new page.
+    unsigned char keep = 0; // First/last paragraph row carries the applicable Keep flags.
 };
 
 // Geometry needed to snake text through a printed section.
@@ -121,6 +124,8 @@ public:
     size_t revision() const { return revision_; }
     // Earliest line replaced by the most recent build.
     size_t changed_from() const { return changed_from_; }
+    // Minimum rows kept together here, bounded by one body or column height.
+    size_t keep_requirement(size_t line, size_t height) const;
     // Section geometry is cached only when Layout view asks for it.
     const SectionGeometry& section_for(size_t paragraph) const { return sections_[paragraph]; }
     // Bring the Layout-only paragraph caches near the cursor before the next Enter.
@@ -188,6 +193,10 @@ private:
         const PicturePlace& picture, int left, int right) const;
     // Append one paragraph's lines, with its borders and spacing, without page numbers.
     void append_paragraph(const Document& doc, size_t paragraph_index, std::vector<Line>& lines) const;
+    // Existing wrapping remains independent of the paragraph boundary keep policy.
+    void append_paragraph_body(const Document& doc, size_t paragraph_index, std::vector<Line>& lines) const;
+    // A following edit can move the preceding keep chain; inspect at most one page.
+    size_t keep_restart(size_t line) const;
     // Whether two neighbouring boxed paragraphs share one box.
     bool joined(const Document& doc, size_t first, size_t second) const;
     // Work out each section's width and height for all paragraphs.

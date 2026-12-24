@@ -33,6 +33,7 @@ Version 0.2.0. Early days: editing and files work; printing is next.
   raised or lowered text. The screen uses fixed-size cells to approximate it.
 - Shows stored paragraph indents, alignment, spacing, borders and shading.
   Tab inserts a real tab; stored tab stops are used and shown on the ruler.
+- Changes paragraph alignment, indents, spacing and page breaks.
 - Date, page and time fields show their values. A linked picture gets a box
   with its name; the picture itself is not shown yet.
 - Opens and saves Word for DOS files up to Word 5.5, keeping character and
@@ -74,6 +75,7 @@ cmake -S . -B build
 cmake --build build
 build/ep_tests          # run the core tests
 build/ep demos/NEWSLET.DOC   # open a demo document
+ctest --test-dir build --output-on-failure  # all test programs, including Format
 ```
 
 ### Cross-building for DOS
@@ -141,6 +143,11 @@ Content it cannot save safely is listed on opening and blocks Word saving.
 
 Use **Format > Character** (Alt+O, C) to format selected text or the next text
 you type. Only fields you change affect the selection.
+**Format > Paragraph** (Alt+O, P) sets alignment, indents, spacing and what stays
+together on a page, for every paragraph the selection touches. Sizes can be typed in
+inches, `cm`, `pt` or `lines`. A field that is empty differs between the paragraphs, and
+stays as it is unless you fill it in. Paragraphs formatted by a Word style sheet can't be
+changed yet.
 **File > Printer Setup** chooses a font description, not a working printer.
 See [Fonts](docs/design.md#fonts).
 

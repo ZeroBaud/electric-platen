@@ -174,8 +174,8 @@ bool Layout::hint_page_fields(const Document& document, size_t index, size_t pag
     lines_.replace(first, after - first, std::move(rebuilt));
     renumbered_ = renumbered_ - after + end;
     changed_until_ = changed_until_ > after ? changed_until_ - after + end : end;
-    numbered_ = first;
-    changed_from_ = first;
+    changed_from_ = keep_restart(first);
+    numbered_ = changed_from_;
     ++revision_;
     return true;
 }
@@ -229,12 +229,20 @@ ViewPage PageView::compose(const Document& document, const Layout& layout) const
         bool section_end = false, page_end = false;
         size_t consumed = 0, occupied = 0;
         bool forced_column = false;
+        bool kept = false; // Keep groups use full-height columns instead of rebalancing them.
         while (page.next < layout.line_count()) {
             const auto& line = layout.line(page.next);
             const auto& text = document[line.paragraph];
             const bool rule = line.length && is_break(text[line.start]);
             // A hard break after a full column still belongs to the page it ends.
             if (occupied >= capacity && !rule) break;
+            if (!rule) {
+                const size_t required = line.keep ? layout.keep_requirement(page.next, static_cast<size_t>(room)) : 1;
+                kept = kept || required > 1;
+                const size_t remaining = static_cast<size_t>(room) - occupied % static_cast<size_t>(room);
+                if (required > remaining) occupied += remaining;
+                if (occupied >= capacity) break;
+            }
             ++page.next;
             ++consumed;
             if (rule) {
@@ -252,7 +260,7 @@ ViewPage PageView::compose(const Document& document, const Layout& layout) const
         }
         const bool complete = section_end || page.next == layout.line_count();
         const int columns_left = geometry.count - first_column;
-        const int balanced = complete && !page_end && !forced_column && break_kind == 0 ?
+        const int balanced = complete && !page_end && !forced_column && !kept && break_kind == 0 ?
             std::clamp(static_cast<int>((consumed + static_cast<size_t>(columns_left) - 1) / static_cast<size_t>(columns_left)), 1, room) : room;
         arrange(page, begin, section_top, first_column, balanced, geometry, document, layout);
         const int column = page.lines.empty() ? first_column :
@@ -294,6 +302,10 @@ void PageView::arrange(ViewPage& page, size_t begin, int top, int first_column, 
             const auto& line = layout.line(index);
             const auto& text = document[line.paragraph];
             const bool rule = line.length && is_break(text[line.start]);
+            if (!rule && line.keep && row > 0 && layout.keep_requirement(index, static_cast<size_t>(limit)) > static_cast<size_t>(std::max(0, limit - row))) {
+                ++column;
+                row = 0;
+            }
             if (row >= limit && (!rule || column + 1 < geometry.count)) { ++column; row = 0; }
             placed_column = column;
             placed_row = row++;
