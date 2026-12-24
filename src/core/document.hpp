@@ -147,6 +147,8 @@ public:
     Document();
     explicit Document(std::vector<std::u32string> paragraphs);
     explicit Document(std::vector<ParagraphData> paragraphs);
+    // For a file reader that numbers the formats itself: number 0 must be the default in both lists.
+    Document(std::vector<StoredParagraph> paragraphs, std::vector<FormatBytes> char_formats, std::vector<FormatBytes> para_formats);
 
     const GapList<std::u32string>& paragraphs() const { return paragraphs_; }
     size_t size() const { return paragraphs_.size(); }
