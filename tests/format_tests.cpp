@@ -8,6 +8,9 @@
 #include <random>
 #include <stdexcept>
 
+// Run the section margin cases from their own small translation unit.
+void format_margins_tests();
+
 namespace {
 using namespace ep;
 
@@ -381,6 +384,10 @@ void sample_evidence() {
     }
     size_t standard = 0, automatic = 0, keep = 0;
     for (const auto* name : {"MEMO.DOC","NEWS.DOC","REPORT.DOC","WINNERS.DOC"}) {
+        if (!std::filesystem::exists(root / name)) {
+            std::cout << "SKIPPED: no Word sample " << name << '\n';
+            return;
+        }
         WordInfo info;
         auto document = parse_word(read_file((root/name).string()),info);
         const auto before = contents(document);
@@ -614,6 +621,7 @@ void random_borders() {
 // A separate CTest target keeps this feature's evidence independent of the older suite.
 int main() {
     try {
+        format_margins_tests();
         measurements(); property_bytes(); every_field_history(); selection_and_history(); saved_properties();
         keep_pagination(); page_field_keeps(); visible_measurements(); random_operations(); random_documents(); styled_paragraphs(); sample_evidence();
         tabs_operations(); tabs_layout(); random_tabs(); borders_operations(); random_borders();

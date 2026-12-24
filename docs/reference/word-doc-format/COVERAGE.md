@@ -129,6 +129,31 @@ malformed tables, a twentieth stop and colliding moves are refused. Existing
 unknown kinds survive unless explicitly changed. Word itself has not reopened
 these edited outputs; the sample and independent encoder checks are internal.
 
+### Margins editing
+
+MS 1989 Appendix A SEP (the local transcription's SEP listing, bytes 2–24)
+establishes page height/width at words 2/4, top/text height at 8/10,
+left/column width at 12/14, mirror bit 10h at byte 16, column count at 17,
+and column gap/gutter at words 22/24. These offsets omit the FSEP length byte.
+The existing named section decoder/encoder is reused; no new byte meaning is
+introduced. NEWS confirms Letter paper, 1080-twip margins and widths
+10080, 2250, 10080 and 4860 for 1, 4, 1 and 2 columns, separated by 360 twips.
+MARGIN confirms Letter, 1440 top/bottom and 1800 left/right with an 8640-wide
+single column. Both files have zero gutter and no mirror flag. Sample identity
+for MARGIN: `e1bf27633d0d9a340d6df2d8d42bb80a5da0694b4cb53ead85a3ff6e89ae6bfc`.
+
+Bottom = page height minus top minus text height. Right = page width minus
+left, gutter, all column widths and intervening gaps. The gutter is treated as
+extra inside margin; its nonzero geometry and mirror rendering have not been
+independently checked in Word. Existing values outside a changed axis remain
+unchanged, including numbering, running-head settings and flags. All targets
+are validated before mutation; styled sections, insufficient text space and
+unequal fractional-twip columns are refused. Untouched section values survive
+saving through the existing encoder. Its documented default suffix compression
+remains in effect; preservation concerns values, not original FSEP prefix length.
+No new reserved bits or bytes are written. Word reopening, physical paper margin
+preview and printer output have not been tested.
+
 ### Remaining implementation
 
 Header names, document options, code page, fAsvFormatted, summary fields and section properties are decoded

@@ -6,6 +6,15 @@
 #include "core/document.hpp"
 
 namespace ep {
+// Distances in the Margins box; right and bottom are derived from SEP text dimensions.
+enum class MarginField { Top, Bottom, Left, Right, Gutter, Mirror, Width, Height, Count };
+// Empty entries leave each section's own measurement unchanged.
+using MarginPatch = std::array<std::optional<int>, static_cast<size_t>(MarginField::Count)>;
+// Decode user-facing margins without changing section properties.
+int margin_value(const SectionProperties& properties, MarginField field);
+// Validate geometry and update only requested margins, retaining other section values.
+SectionProperties margins_change(const SectionProperties& properties, const MarginPatch& patch);
+
 // Only properties whose byte meanings are established by MS 1989 Appendix PAP.
 enum class ParagraphField { Alignment, Left, Right, First, Spacing, Before, After,
                             KeepTogether, KeepNext, Count };

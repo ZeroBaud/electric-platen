@@ -118,7 +118,7 @@ void Editor::change(const std::string& kind, const std::function<void()>& operat
     if (kind == "delete" && last + 1 < original_size && (has_selection() || deletes_end)) ++last;
     if (kind == "replace all") { first = 0; last = original_size - 1; }
     // Dividing a section also changes the break that ends it, however far on that is.
-    const bool sections = kind == "section break";
+    const bool sections = kind == "section break" || kind == "margins";
     if (sections)
         if (const auto ending = document_.section_break_from(has_selection() ? std::max(*selection_start_, cursor_) : cursor_))
             last = std::max(last, ending->paragraph);

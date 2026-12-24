@@ -134,6 +134,11 @@ public:
     // Apply a complete Borders draft in one Undo step.
     void format_borders(const BorderPatch& patch);
 
+    // Summarize just the sections touched by the current selection, for mixed fields.
+    MarginPatch margin_values() const;
+    // Apply requested margins atomically using the existing section history representation.
+    void format_margins(const MarginPatch& patch);
+
     // Place a pointer-selected position, clamping untrusted screen coordinates.
     void place_cursor(Position position, bool extend = false);
     // Select the word under the pointer without copying document text.
@@ -219,6 +224,8 @@ private:
         document_.has_section_table = section.has_table;
         document_.has_final_section = section.has_own;
     }
+    // Ending breaks of selected sections; an absent position identifies the final section.
+    std::vector<std::optional<Position>> section_targets() const;
     // The section properties of a document that has none of its own.
     SectionProperties plain_section() const;
     // Footnotes belong together by order: the third number in the text has the third note.

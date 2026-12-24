@@ -127,8 +127,13 @@ void Layout::measure_sections(const Document& document, const PageSetup& page,
         geometry = {std::clamp(static_cast<int>(properties.columns), 1, 16),
                     (properties.column_spacing + 72) / 144, std::clamp(height, 1, 600), properties.break_kind};
         const int whole = width * geometry.count + geometry.gap * (geometry.count - 1);
-        if (page.layout_width > whole)
-            width = std::max(1, (page.layout_width - geometry.gap * (geometry.count - 1)) / geometry.count);
+        // The page grows with the window. Text between 1 inch margins fills it, and wider margins
+        // leave it narrower in proportion, so that changing them shows in a wide window too.
+        constexpr int usual_margins = 2 * 1440;
+        const int usual = std::max(whole, (properties.page_width - usual_margins) / 144);
+        const int available = page.layout_width * whole / std::max(usual, 1);
+        if (available > whole)
+            width = std::max(1, (available - geometry.gap * (geometry.count - 1)) / geometry.count);
     };
     if (document.has_section_table || document.has_final_section) measure(document.final_section);
     else if (page.layout_width > width) width = page.layout_width;

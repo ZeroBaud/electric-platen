@@ -160,7 +160,7 @@ and tails. Their storage evidence and prefix expansion rules are recorded in
 [the format coverage](reference/word-doc-format/COVERAGE.md#paragraph-editing).
 Styled paragraphs are refused atomically until external styles can be resolved.
 The side-by-side flag is preserved but its editing and display are unfinished;
-the dialog says it is unavailable. The remaining Format dialogs stay grey.
+the dialog says it is unavailable. Section, Header/Footer and Position remain grey.
 
 Both views use their existing fixed-cell approximation for indents, alignment
 and spacing. Keep flags mark paragraph boundaries in cached wrapped lines.
@@ -195,6 +195,22 @@ keeps text readable and uses independent cached colour pairs, so one paragraph c
 pattern blank cells with the appearance table's CP437 shades. The screen's
 colour/pattern approximation changes no file data and adds no work to ordinary
 unshaded typing. Actual printer output and Word rendering remain untested.
+
+Format Margins uses the shared form for top/bottom/left/right margins, gutter,
+mirror margins and Letter/Legal/A4/custom dimensions. Mixed fields remain blank;
+only edited fields apply. Section targets are their ending breaks, with the final
+section held separately. The existing LastSection history restores absence of
+properties on Undo; the operation prevalidates all targets and records one step.
+Styled sections are refused. Dimensions derive from SEP column widths, count and
+gap, and text height; columns stay equal, and the few twips left over go to the right margin. A4 rounds
+210 by 297 mm to 11906 by 16838 twips. Measurements use integer arithmetic.
+Both views and the ruler rewrap immediately, including text typed afterwards;
+Layout scales the page to the window: text between 1 inch margins fills it, and wider
+margins leave it narrower in proportion. Ordinary
+typing adds no section scan. The existing Layout canvas represents the text area,
+with a fixed decorative edge, rather than physically sized paper margins; mirror
+margins are stored but that canvas does not show their alternating paper edges.
+No demo was changed; NEWSLET would suit a margin/page-size example.
 
 **Word for DOS (`.DOC`).** Word 1.0 to 5.5 share one layout with Microsoft
 Write: a header, the text, then 128-byte pages of character and paragraph
@@ -455,7 +471,7 @@ To do (not yet placed in the order above):
   later insert a table from a spreadsheet and update it. The link is always kept.
 - Two views, after the colour schemes and before the mouse. **Draft** (built): one long
   column at each section's true width, with stored borders and shading; page counts follow that long column.
-  **Layout** (built, Ctrl+L): the whole page, columns side by side, scaled to the window.
+  **Layout** (built, Ctrl+L): the text area, columns side by side, using stored section widths.
   Still to do there: footnotes at the foot of their page, and speed on a 386.
   A document opens in Draft; one key switches, and the choice is remembered.
 - Speed on a 386, until every key is as fast as Word 5.5 or faster, timed the same way: scrolling first, then
@@ -463,7 +479,8 @@ To do (not yet placed in the order above):
   feature may make typing or scrolling slower.
 - The rest of the Format menu comes before printing. Paragraph's direct controls
   are built as described above; side by side remains unfinished. Tabs and Borders
-  are built. Margins, Section, Header/Footer and Position are still greyed out. Styles are
+  are built. Margins editing is built, with the paper-edge preview limit above.
+  Section, Header/Footer and Position are still greyed out. Styles are
   outside this work.
 - Pictures, after printing, sharing the work done for print preview. Word 5.5
   keeps only a link in the text (`.G.`, then the file name, width, height and
