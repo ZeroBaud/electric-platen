@@ -9,7 +9,9 @@
 
 #include "core/character.hpp"
 #include "core/document.hpp"
+#include "core/editor.hpp"
 #include "core/textio.hpp"
+#include "core/formatting.hpp"
 #include "core/worddoc.hpp"
 
 namespace {
@@ -26,7 +28,7 @@ const Look kBold{CharacterField::Bold}, kItalic{CharacterField::Italic}, kUnderl
 Look points(int size) { return {CharacterField::Size, size * 2}; }
 
 // The fields Word fills in by itself. They are stored as these characters with a mark.
-constexpr char32_t kPageNumber = 1, kDate = 2, kNoteNumber = 5;
+constexpr char32_t kPageNumber = 1, kDate = 2;
 
 // Where a tab stop stands, and what kind it is.
 struct Tab {
@@ -95,6 +97,8 @@ public:
     }
     // A footnote's number in the text. Its words follow at the end of the document.
     Paragraph& note() { anchor(Anchor::NoteReference); return field(kNoteNumber, {kRaised}); }
+    // An annotation's number and its writer's mark.
+    Paragraph& annotation(const std::u32string& mark) { anchor(Anchor::NoteReference); return field(kAnnotationNumber, {kRaised}).add(mark, {kRaised}); }
     // The end of a section, and what to do next is up to that section's properties.
     Paragraph& end_section(size_t section) { data_.text += kFirstSectionBreak + static_cast<char32_t>(section); data_.char_formats.emplace_back(); return *this; }
     Paragraph& end_page() { return add(std::u32string(1, kPageBreak)); }
@@ -125,11 +129,31 @@ SectionProperties page(unsigned columns = 1, bool same_page = false) {
     SectionProperties section;
     section.left_margin = kInch;
     section.columns = columns;
-    section.column_spacing = columns > 1 ? gap : 0;
+    if (columns > 1) section.column_spacing = gap;
     section.column_width = static_cast<uint16_t>((text_width - gap * (static_cast<int>(columns) - 1)) / static_cast<int>(columns));
     section.break_kind = same_page ? 0 : 2;
-    section.header_top = section.footer_top = kInch / 2;
     return section;
+}
+
+// The same page with its number at the bottom, in the center.
+SectionProperties numbered_page() {
+    PageNumberPatch numbers;
+    numbers[static_cast<size_t>(PageNumberField::Place)] = 2;
+    numbers[static_cast<size_t>(PageNumberField::Alignment)] = 2;
+    return page_numbers_change(page(), numbers);
+}
+
+void save(const std::string& folder, const std::string& name, const std::string& title, const Document& document) {
+    WordInfo info;
+    info.has_summary = true;
+    info.title = title;
+    info.author = "Electric Platen";
+    info.creation_date = info.revision_date = "12/24/26";
+    info.creation_century = info.revision_century = 1;
+    size_t unencodable = 0;
+    const auto bytes = format_word(document, info, unencodable);
+    if (unencodable) throw std::runtime_error(name + " has characters Word can't store");
+    write_file(folder + "/" + name, bytes);
 }
 
 void save(const std::string& folder, const std::string& name, const std::string& title, const Paragraphs& paragraphs,
@@ -141,16 +165,7 @@ void save(const std::string& folder, const std::string& name, const std::string&
     document.final_section = sections.back();
     document.has_section_table = document.has_final_section = true;
     document.set_section_formats(sections);
-    WordInfo info;
-    info.has_summary = true;
-    info.title = title;
-    info.author = "Electric Platen";
-    info.creation_date = info.revision_date = "12/24/26";
-    info.creation_century = info.revision_century = 1;
-    size_t unencodable = 0;
-    const auto bytes = format_word(document, info, unencodable);
-    if (unencodable) throw std::runtime_error(name + " has characters Word can't store");
-    write_file(folder + "/" + name, bytes);
+    save(folder, name, title, document);
 }
 
 void letter(const std::string& folder) {
@@ -211,14 +226,14 @@ void paragraphs(const std::string& folder) {
         Paragraph(U"1.\tA hanging indent keeps the number out in the margin and lines the words up under each other, however many lines "
                   U"they need.").indent(kInch / 2, 0, -kInch / 2).tabs({{kInch / 2}}).space(120, 0),
         heading(U"Spacing"),
-        Paragraph(words).lines(480), 
+        Paragraph(words).lines(480),
         heading(U"Borders"),
         Paragraph(U"A single box").box(0).space(0, 120), Paragraph(U"A double box").box(2).align(Paragraph::Center).space(0, 120),
         Paragraph(U"Lines above and below only").rules(4 | 8, 0).space(0, 120), Paragraph(U"A line at the left").rules(1, 0),
         heading(U"Shading"),
         Paragraph(U"10 percent").shade(10), Paragraph(U"30 percent").shade(30), Paragraph(U"60 percent").shade(60),
         Paragraph(U"Boxed and shaded", {kBold}).box(0).shade(20).align(Paragraph::Center).space(120, 0),
-    });
+    }, {numbered_page()});
 }
 
 void invoice(const std::string& folder) {
@@ -289,10 +304,12 @@ void report(const std::string& folder) {
         body(U"Printers kept the platen long after typewriters lost it. A dot matrix printer still pulls its paper around one.").note()
             .add(U"").end_page(),
         heading(U"3. Where It Is Now"),
-        body(U"This program is named after it. The words go on a screen first, but they are meant for paper in the end."),
+        body(U"This program is named after it. The words go on a screen first, but they are meant for paper in the end.").annotation(U"EP"),
         note(U"This is why typing with no paper in the machine is bad for it."),
         note(U"Fine sandpaper helps for a while. So does a new platen."),
         note(U"With tractor feed, the pins do the pulling and the platen only supports the paper."),
+        Paragraph().anchor(Anchor::NoteText).field(kAnnotationNumber, {kRaised}).add(U"EP", {kRaised})
+            .add(U", 12/24/2026 This is an annotation: a remark that shows who made it."),
     });
 }
 
@@ -338,12 +355,77 @@ void picture(const std::string& folder) {
         }
     write_file(folder + "/TYPEWRTR.SCR", bytes);
 }
+
+// A small handbook with a table of contents and an index. It is typed and marked with the
+// program's own commands, so the lists are what a person would get.
+void handbook(const std::string& folder) {
+    Editor editor;
+    const auto heading = [&](const std::u32string& words, size_t level) {
+        editor.format_character(CharacterField::Bold, 1);
+        editor.type(words);
+        editor.set_heading_level(level);
+        editor.place_cursor(editor.document().end());
+        editor.enter();
+        editor.format_character(CharacterField::Bold, 0);
+    };
+    // Words between stars are marked for the index; with a slash, the main entry comes first.
+    const auto body = [&](const std::u32string& text) {
+        for (size_t start = 0; start < text.size();) {
+            const size_t star = std::min(text.find(U'*', start), text.size());
+            editor.type(text.substr(start, star - start));
+            if (star == text.size()) break;
+            const size_t end = text.find(U'*', star + 1), slash = text.find(U'/', star);
+            const bool below = slash < end;
+            const std::u32string words = text.substr(below ? slash + 1 : star + 1, end - (below ? slash : star) - 1);
+            editor.mark_index_entry(words, below ? text.substr(star + 1, slash - star - 1) : U"");
+            editor.type(words);
+            start = end + 1;
+        }
+        editor.enter();
+        editor.enter();
+    };
+    const auto new_page = [&] { editor.insert_break(BreakKind::Page); };
+    editor.format_character(CharacterField::Bold, 1);
+    editor.type(U"The Typewriter Handbook");
+    editor.format_character(CharacterField::Bold, 0);
+    editor.enter();
+    editor.type(U"Electric Platen demo document");
+    editor.enter();
+    editor.enter();
+    const size_t contents = editor.cursor().paragraph;
+    new_page();
+    heading(U"Getting Started", 1);
+    body(U"Set the machine on a firm table. Feed the paper behind the *platen* and turn the *knobs/left knob* until the top edge shows.");
+    heading(U"Margins", 2);
+    body(U"The *margin stops* sit above the keys. Slide them to where the lines should begin and end. A *bell* rings near the end of a line.");
+    new_page();
+    heading(U"Typing", 1);
+    body(U"Strike the keys evenly. Two *type bars* that rise together will jam; part them by hand.");
+    heading(U"Carriage Return", 2);
+    body(U"When the *bell* rings, finish the word and push the *carriage* lever. It turns the *platen* by one line.");
+    new_page();
+    heading(U"Care", 1);
+    body(U"Brush the *type bars* every week. Wipe the *platen* with a little alcohol, never with oil. Tighten a loose *knobs/right knob* before it falls off.");
+    PageNumberPatch numbers;
+    numbers[static_cast<size_t>(PageNumberField::Place)] = 2;
+    constexpr int centered = 2;
+    numbers[static_cast<size_t>(PageNumberField::Alignment)] = centered;
+    editor.format_page_numbers(numbers);
+    ListLook look;
+    editor.make_list(ListKind::Index, look);
+    look.numbers = ListLook::Dotted;
+    look.indent = 576;
+    look.at_end = false;
+    editor.place_cursor({contents, 0});
+    editor.make_list(ListKind::Contents, look);
+    save(folder, "HANDBOOK.DOC", "Table of contents and index", editor.document());
+}
 }  // namespace
 
 int main(int count, char** arguments) {
     if (count != 2) { std::cerr << "Usage: make_demos FOLDER\n"; return 2; }
     try {
-        for (const auto make : {letter, characters, paragraphs, invoice, newsletter, report, picture}) make(arguments[1]);
+        for (const auto make : {letter, characters, paragraphs, invoice, newsletter, report, handbook, picture}) make(arguments[1]);
         std::cout << "Demo documents written to " << arguments[1] << "\n";
         return 0;
     } catch (const std::exception& error) { std::cerr << error.what() << "\n"; return 1; }

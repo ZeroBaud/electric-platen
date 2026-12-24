@@ -77,7 +77,15 @@ void Screen::handle_mouse(const ui::MouseEvent& event) {
     if (event.kind == ui::MouseKind::Press) {
         mouse_selecting_ = text_area.contains(event.row, event.column);
         if (!mouse_selecting_) return;
-        if (event.double_click) { editor_.select_word(position(event.row, event.column)); mouse_selecting_ = false; }
+        if (event.double_click) {
+            const Position place = position(event.row, event.column);
+            const auto& text = editor_.document()[place.paragraph];
+            editor_.place_cursor(place);
+            // A footnote's number leads to its text, and the number there leads back.
+            const bool number = place.offset < text.size() && is_note_number(text[place.offset]);
+            if (!number || !editor_.other_end_of_note()) editor_.select_word(place);
+            mouse_selecting_ = false;
+        }
         else editor_.place_cursor(position(event.row, event.column), event.shift);
     } else if (mouse_selecting_ && (event.kind == ui::MouseKind::Move || event.kind == ui::MouseKind::Release)) {
         if (event.kind == ui::MouseKind::Move) {

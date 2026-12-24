@@ -5,6 +5,8 @@
 #include <limits>
 #include <tuple>
 #include "core/character.hpp"
+#include "core/formatting.hpp"
+#include "core/picture_file.hpp"
 #include "core/worddoc.hpp"
 
 namespace ep {
@@ -27,7 +29,8 @@ std::optional<PicturePlace> picture_place(const Document& document, size_t parag
             start = offset + 1;
         }
     }
-    if (parts.size() != 4 || parts[0].empty() || parts[3] != U"Capture") return {};
+    if (parts.size() != 4 || parts[0].empty() ||
+        std::find(picture_kinds().begin(), picture_kinds().end(), to_utf8(parts[3])) == picture_kinds().end()) return {};
     // Measurements are decimal inches terminated by a literal inch mark. They are
     // kept as whole thousandths, finer than Word's own 1440ths; later digits are dropped.
     const auto thousandths = [](const std::u32string& value) -> int {
@@ -64,9 +67,9 @@ std::optional<PicturePlace> picture_place(const Document& document, size_t parag
 }
 
 // MS 1989 special characters 1, 2 and 3 mean page, current date and current time.
-std::u32string Layout::field_text(char32_t character, size_t page) const {
+std::u32string Layout::field_text(char32_t character, size_t value) const {
     constexpr char32_t page_field = 1, date_field = 2, time_field = 3;
-    if (character == page_field) return from_utf8(std::to_string(page));
+    if (character == page_field || is_note_number(character)) return from_utf8(std::to_string(value));
     static const char* months[] = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"};
     if (character == date_field) return from_utf8(std::string(months[std::clamp(clock_.tm_mon, 0, 11)]) + " " +
         std::to_string(clock_.tm_mday) + ", " + std::to_string(clock_.tm_year + 1900));
@@ -95,16 +98,20 @@ std::vector<Line> Layout::picture_lines(const Document& doc, size_t paragraph_in
     const size_t box_width = std::min(static_cast<size_t>(available),
         std::max(minimum_width, static_cast<size_t>(wanted_width)));
     const size_t box_height = std::max<size_t>(5, static_cast<size_t>((height + divisor / 2) / divisor));
+    // The box stands where its paragraph's alignment puts it; 1 is centered and 2 is right.
+    const int alignment = paragraph_value(doc.para_format(paragraph_index), ParagraphField::Alignment);
+    const size_t slack = static_cast<size_t>(available) - box_width;
+    const size_t box_left = static_cast<size_t>(left) + (alignment == 1 ? slack / 2 : alignment == 2 ? slack : 0);
     std::vector<Line> box;
     for (size_t row = 0; row < box_height; ++row) {
         Line line{paragraph_index, 0, row ? 0 : picture.end, false};
         line.picture_row = row + 1;
         line.picture_height = box_height;
         line.picture_width = box_width;
-        line.origin = static_cast<size_t>(left);
+        line.origin = box_left;
         line.blank = row != 0;
         if (!row) {
-            line.columns.assign(picture.end + 1, static_cast<size_t>(left));
+            line.columns.assign(picture.end + 1, box_left);
             line.columns.back() += box_width;
         }
         box.push_back(std::move(line));
@@ -123,15 +130,30 @@ void Layout::measure_sections(const Document& document, const PageSetup& page,
     const auto measure = [&](const SectionProperties& properties) {
         width = std::max(1, (properties.column_width + 72) / 144);
         height = std::max(1, (properties.text_height + 120) / 240);
-        if (!page.layout_width) return;
         geometry = {std::clamp(static_cast<int>(properties.columns), 1, 16),
-                    (properties.column_spacing + 72) / 144, std::clamp(height, 1, 600), properties.break_kind};
+                    (properties.column_spacing + 72) / 144, std::clamp(height, 1, 600), properties.break_kind, {}};
+        if (!page.layout_width) return;
+        const int text_width = geometry.count * properties.column_width + (geometry.count - 1) * properties.column_spacing;
+        geometry.numbers = {static_cast<unsigned char>(page_number_value(properties, PageNumberField::Place)),
+                            static_cast<unsigned char>(properties.page_number_alignment),
+                            static_cast<unsigned char>(properties.page_number_format), properties.first_page_number,
+                            properties.page_number_left - properties.left_margin, std::max(1, text_width)};
+        // Rounded up, two columns can be a character wider than the page; the last letters would be cut.
+        const int page_cells = (text_width + 72) / 144;
+        if (width * geometry.count + geometry.gap * (geometry.count - 1) > page_cells)
+            width = std::max(1, (page_cells - geometry.gap * (geometry.count - 1)) / geometry.count);
         const int whole = width * geometry.count + geometry.gap * (geometry.count - 1);
-        if (page.layout_width > whole)
-            width = std::max(1, (page.layout_width - geometry.gap * (geometry.count - 1)) / geometry.count);
+        // The page grows with the window. Text between 1 inch margins fills it, and wider margins
+        // leave it narrower in proportion, so that changing them shows in a wide window too.
+        constexpr int usual_margins = 2 * 1440;
+        const int usual = std::max(whole, (properties.page_width - usual_margins) / 144);
+        const int available = page.layout_width * whole / std::max(usual, 1);
+        if (available > whole)
+            width = std::max(1, (available - geometry.gap * (geometry.count - 1)) / geometry.count);
     };
     if (document.has_section_table || document.has_final_section) measure(document.final_section);
     else if (page.layout_width > width) width = page.layout_width;
+    section_starts_.assign(document.size(), 0);
     widths.assign(document.size(), 0);
     heights.assign(document.size(), 0);
     if (page.layout_width) {
@@ -142,6 +164,7 @@ void Layout::measure_sections(const Document& document, const PageSetup& page,
     for (size_t paragraph = document.size(); paragraph-- > 0;) {
         if (document.section_breaks(paragraph))
             measure(document.section_format(*std::find_if(document[paragraph].begin(), document[paragraph].end(), is_section_break)));
+        section_starts_[paragraph] = static_cast<unsigned char>(geometry.start);
         widths[paragraph] = width;
         heights[paragraph] = height;
         if (page.layout_width) sections_[paragraph] = geometry;
@@ -174,8 +197,8 @@ bool Layout::hint_page_fields(const Document& document, size_t index, size_t pag
     lines_.replace(first, after - first, std::move(rebuilt));
     renumbered_ = renumbered_ - after + end;
     changed_until_ = changed_until_ > after ? changed_until_ - after + end : end;
-    numbered_ = first;
-    changed_from_ = first;
+    changed_from_ = keep_restart(first);
+    numbered_ = changed_from_;
     ++revision_;
     return true;
 }
@@ -194,6 +217,24 @@ void PageView::sync(const Layout& layout) {
     revision_ = layout.revision();
 }
 
+// The number keeps its place in proportion when the sheet is drawn wider than the paper.
+PageNumberMark page_number_mark(const ViewPage& page, int width) {
+    PageNumberMark mark;
+    mark.row = page.numbering.place == 2 ? page.top + static_cast<size_t>(page.height + 1) : page.top;
+    if (!page.numbering.place) return mark;
+    mark.text = page_number_text(page.number, page.numbering.style);
+    const int length = static_cast<int>(mark.text.size());
+    constexpr int margin = 2; // Cells between the sheet's edge and its text.
+    switch (page.numbering.alignment) {
+        case 3: mark.column = margin; break;
+        case 2: mark.column = margin + (width - length) / 2; break;
+        case 1: mark.column = margin + width - length; break;
+        default: mark.column = margin + static_cast<int>(static_cast<long long>(page.numbering.left) * width / page.numbering.text_width);
+    }
+    mark.column = std::max(margin, std::min(mark.column, margin + width - length));
+    return mark;
+}
+
 // Completion is checked without asking Layout to number all its Draft pages.
 bool PageView::settled(const Layout& layout) const {
     return valid_ && pages_[valid_ - 1].next >= layout.line_count();
@@ -205,7 +246,18 @@ ViewPage PageView::compose(const Document& document, const Layout& layout) const
     page.first = page.next = valid_ ? pages_[valid_ - 1].next : 0;
     page.top = valid_ ? pages_[valid_ - 1].top + static_cast<size_t>(pages_[valid_ - 1].height + 4) : 0;
     if (page.first >= layout.line_count()) return page;
-    page.height = layout.section_for(layout.line(page.first).paragraph).height;
+    const auto& section = layout.section_for(layout.line(page.first).paragraph);
+    page.height = section.height;
+    page.numbering = section.numbers;
+    page.number = valid_ ? pages_[valid_ - 1].number + 1 : 1;
+    // Only a section that starts with this page can restart its number. An empty sheet follows a section too.
+    bool starts_section = !valid_ || pages_[valid_ - 1].lines.empty();
+    if (!starts_section) {
+        const auto& previous = layout.line(pages_[valid_ - 1].lines.back().line);
+        starts_section = previous.length && is_section_break(document[previous.paragraph][previous.start]);
+    }
+    const size_t continued = page.number;
+    if (starts_section && page.numbering.start != 65535) page.number = page.numbering.start;
     // MS 1989 p. 29: odd/even starts insert an empty intervening sheet.
     if (valid_ && !pages_[valid_ - 1].lines.empty()) {
         const auto& previous = layout.line(pages_[valid_ - 1].lines.back().line);
@@ -213,7 +265,11 @@ ViewPage PageView::compose(const Document& document, const Layout& layout) const
         const unsigned start = layout.section_for(layout.line(page.first).paragraph).start;
         const size_t number = valid_ + 1;
         if (previous.length && is_section_break(text[previous.start]) &&
-            ((start == 3 && number % 2 == 0) || (start == 4 && number % 2 != 0))) return page;
+            ((start == 3 && number % 2 == 0) || (start == 4 && number % 2 != 0))) {
+            page.number = continued;
+            page.numbering = {}; // Nothing is printed on the empty sheet.
+            return page;
+        }
     }
     int section_top = 0;
     int first_column = 0;
@@ -229,12 +285,20 @@ ViewPage PageView::compose(const Document& document, const Layout& layout) const
         bool section_end = false, page_end = false;
         size_t consumed = 0, occupied = 0;
         bool forced_column = false;
+        bool kept = false; // Keep groups use full-height columns instead of rebalancing them.
         while (page.next < layout.line_count()) {
             const auto& line = layout.line(page.next);
             const auto& text = document[line.paragraph];
             const bool rule = line.length && is_break(text[line.start]);
             // A hard break after a full column still belongs to the page it ends.
             if (occupied >= capacity && !rule) break;
+            if (!rule) {
+                const size_t required = line.keep ? layout.keep_requirement(page.next, static_cast<size_t>(room)) : 1;
+                kept = kept || required > 1;
+                const size_t remaining = static_cast<size_t>(room) - occupied % static_cast<size_t>(room);
+                if (required > remaining) occupied += remaining;
+                if (occupied >= capacity) break;
+            }
             ++page.next;
             ++consumed;
             if (rule) {
@@ -252,7 +316,7 @@ ViewPage PageView::compose(const Document& document, const Layout& layout) const
         }
         const bool complete = section_end || page.next == layout.line_count();
         const int columns_left = geometry.count - first_column;
-        const int balanced = complete && !page_end && !forced_column && break_kind == 0 ?
+        const int balanced = complete && !page_end && !forced_column && !kept && break_kind == 0 ?
             std::clamp(static_cast<int>((consumed + static_cast<size_t>(columns_left) - 1) / static_cast<size_t>(columns_left)), 1, room) : room;
         arrange(page, begin, section_top, first_column, balanced, geometry, document, layout);
         const int column = page.lines.empty() ? first_column :
@@ -294,6 +358,10 @@ void PageView::arrange(ViewPage& page, size_t begin, int top, int first_column, 
             const auto& line = layout.line(index);
             const auto& text = document[line.paragraph];
             const bool rule = line.length && is_break(text[line.start]);
+            if (!rule && line.keep && row > 0 && layout.keep_requirement(index, static_cast<size_t>(limit)) > static_cast<size_t>(std::max(0, limit - row))) {
+                ++column;
+                row = 0;
+            }
             if (row >= limit && (!rule || column + 1 < geometry.count)) { ++column; row = 0; }
             placed_column = column;
             placed_row = row++;
@@ -418,6 +486,20 @@ size_t PageView::screen_target(size_t line, long rows, const Document& document,
         const long measured = std::abs(static_cast<long>(candidate.row) - static_cast<long>(target)) * 4096 +
             std::abs(candidate.left - current.left);
         if (measured < distance) { best = candidate.line; distance = measured; }
+    }
+    // On a page that ends early the nearest text can be where the cursor already is: go on to the next page with text.
+    const size_t reached = locate(best, document, layout).row;
+    if (rows > 0 ? reached > current.row : reached < current.row) return best;
+    while (rows > 0 ? page->next < layout.line_count() : page->top > 0) {
+        page = &at_row(rows > 0 ? page->top + static_cast<size_t>(page->height + 4) : page->top - 1, document, layout);
+        std::optional<size_t> first, last;
+        for (const auto& candidate : page->lines) {
+            const auto& text_line = layout.line(candidate.line);
+            if (text_line.blank || text_line.footnotes) continue;
+            if (!first) first = candidate.line;
+            last = candidate.line;
+        }
+        if (first) return rows > 0 ? *first : *last;
     }
     return best;
 }

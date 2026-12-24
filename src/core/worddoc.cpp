@@ -39,9 +39,9 @@ constexpr size_t kVersionField = 0x74;
 constexpr size_t kCodePageField = 0x7E;
 
 constexpr uint16_t kWordIdent = 0xBE31, kWordIdentOle = 0xBE32, kWordTool = 0xAB00;
-// MS 1989, Character And Paragraph Formatting: third-party writers omit PHEs
-// and must use version5_0OEM so Word ignores paragraph heights.
-constexpr unsigned char kWriterVersion = 3;
+// Word 5.5's own number. With a lower one it ignores what only 5.5 knows, such as a page number at
+// the bottom or in the center (seen in Word itself). It also says that paragraph heights are stored.
+constexpr unsigned char kWriterVersion = 7;
 // DOP begins at FIB byte 108 and contains flags followed by three words.
 constexpr size_t kDocumentOptions = 108;
 // The autosave flags follow the version byte; bit zero is fAsvFormatted.
@@ -111,18 +111,32 @@ std::vector<Run> read_format_pages(std::string_view bytes, size_t first_page, si
     return runs;
 }
 
+// What Word takes for the section bytes a file leaves out. The page size and margins are on pp. 113-114
+// of the Write reference. The rest was seen in Word 5.5: it wrote only 17 bytes for a number at the top,
+// and all of these for a number at the bottom, while its box showed the same values both times.
+std::string standard_section() {
+    std::string bytes(34, '\0'); // Full SEP size in MS 1989.
+    put16(bytes, 2, 15840); // page height
+    put16(bytes, 4, 12240); // page width
+    put16(bytes, 6, 65535); // page numbers continue
+    put16(bytes, 8, 1440); // top margin
+    put16(bytes, 10, 12960); // height of the text
+    put16(bytes, 12, 1800); // left margin
+    put16(bytes, 14, 8640); // width of the text
+    bytes[17] = 1; // one column
+    put16(bytes, 18, 720); // header, from the top of the page
+    put16(bytes, 20, 15120); // footer, from the top of the page
+    put16(bytes, 22, 720); // space between columns
+    put16(bytes, 26, 720); // page number, from the top of the page
+    put16(bytes, 28, 10440); // page number, from the left edge
+    put16(bytes, 30, 576); // line numbers, from the text
+    bytes[32] = 1; // every line is numbered
+    return bytes;
+}
+
 // Expand FSEP against default SEP values (MS 1989, FSEP and SEP).
 SectionProperties decode_section(std::string_view prefix, WordInfo& info) {
-    std::string expanded(34, '\0'); // Full SEP size in MS 1989.
-    // Write reference pp. 113-114 supplies the base geometry; Word 5.5 uses FFFF for continuation.
-    put16(expanded, 2, 15840);
-    put16(expanded, 4, 12240);
-    put16(expanded, 6, 65535);
-    put16(expanded, 8, 1440);
-    put16(expanded, 10, 12960);
-    put16(expanded, 12, 1800);
-    put16(expanded, 14, 8640);
-    expanded[17] = 1; // Omitted cColumns means one column (WINNERS).
+    std::string expanded = standard_section();
     expanded.replace(0, std::min(prefix.size(), expanded.size()), prefix.substr(0, 34));
     if (prefix.size() > 34) info.not_understood.push_back("Section properties exceed the documented 34 bytes.");
     if ((static_cast<unsigned char>(expanded[33]) & 0xE0) != 0)
@@ -197,16 +211,11 @@ std::string encode_section(const SectionProperties& section) {
     result[33] = static_cast<char>(static_cast<unsigned char>(result[33]) | (section.page_number_bottom << 2));
     result[33] = static_cast<char>(static_cast<unsigned char>(result[33]) | (section.page_number_alignment << 3));
     // Compare against the expanded default, rather than trimming meaningful zero values.
-    std::string defaults(34, '\0');
-    put16(defaults, 2, 15840);
-    put16(defaults, 4, 12240);
-    put16(defaults, 6, 65535);
-    put16(defaults, 8, 1440);
-    put16(defaults, 10, 12960);
-    put16(defaults, 12, 1800);
-    put16(defaults, 14, 8640);
-    defaults[17] = 1;
-    while (!result.empty() && result.back() == defaults[result.size() - 1]) result.pop_back();
+    const std::string defaults = standard_section();
+    if (result == defaults) return {};
+    // Word writes the rest even when it is standard; only the line number settings and the last flags are left out.
+    constexpr size_t usual_length = 30;
+    if (result.compare(usual_length, std::string::npos, defaults, usual_length, std::string::npos) == 0) result.resize(usual_length);
     return result;
 }
 
@@ -288,11 +297,15 @@ const FormatBytes& format_at(const std::vector<Run>& runs, uint32_t file_positio
     return found == runs.end() ? default_format : found->format;
 }
 
+// MS 1989 "PHE", after the runs on a page of paragraph formats: lines, column width and line height.
+// Word writes all zeros for a height it hasn't worked out, and so do we.
+constexpr size_t kParagraphHeightSize = 6;
+
 // Adds formatting pages holding `runs` to the end of `output`, in the layout
 // read_format_pages describes. Runs fill a page from the top and formatting
 // from the bottom, until they meet; identical formatting is stored once per
 // page.
-void write_format_pages(std::string& output, const std::vector<Run>& runs, uint32_t page_text_start) {
+void write_format_pages(std::string& output, const std::vector<Run>& runs, uint32_t page_text_start, size_t height_size) {
     size_t run_index = 0;
     do {
         std::string page(kPageSize, static_cast<char>(0xDC));
@@ -304,11 +317,11 @@ void write_format_pages(std::string& output, const std::vector<Run>& runs, uint3
         while (run_index < runs.size()) {
             const Run& run = runs[run_index];
             size_t format_offset = 0xFFFF;
-            size_t space_needed = 6;
+            size_t space_needed = 6 + height_size;
             auto found = std::find_if(stored_formats.begin(), stored_formats.end(),
                                       [&](const auto& stored) { return stored.first == run.format; });
             if (!run.format.empty() && found == stored_formats.end()) space_needed += 1 + run.format.size();
-            if (next_run_at + space_needed > formats_start) break;
+            if (next_run_at + run_count * height_size + space_needed > formats_start) break;
             if (!run.format.empty()) {
                 if (found != stored_formats.end()) {
                     format_offset = found->second;
@@ -328,6 +341,7 @@ void write_format_pages(std::string& output, const std::vector<Run>& runs, uint3
             ++run_index;
         }
         if (run_count == 0 && run_index < runs.size()) throw std::runtime_error("Formatting too large to save");
+        page.replace(next_run_at, run_count * height_size, run_count * height_size, '\0');
         page[127] = static_cast<char>(run_count);
         output += page;
     } while (run_index < runs.size());
@@ -587,16 +601,30 @@ void read_anchors(std::string_view bytes, std::vector<ParagraphData>& paragraphs
     } catch (const std::runtime_error& error) { info.not_understood.push_back(error.what()); }
 }
 
+// The paragraph where the notes begin, or the end: everything before it is the document's own text.
+template <class HasNoteText> size_t end_of_main_text(size_t paragraphs, const HasNoteText& has_note_text) {
+    for (size_t paragraph = 0; paragraph < paragraphs; ++paragraph)
+        if (has_note_text(paragraph)) return paragraph;
+    return paragraphs;
+}
+
+bool holds_note_text(const std::vector<Anchor>& anchors) {
+    return std::any_of(anchors.begin(), anchors.end(), [](const Anchor& anchor) { return anchor.kind == Anchor::NoteText; });
+}
+
 // Rebuild FNTB, bookmark PLCFs and STTB names from current paragraph places.
 void write_anchors(std::string& output, const Document& document, size_t text_length) {
     // Each kind is collected in CP order, independent of paragraph vector order.
     std::vector<std::pair<uint32_t, Anchor>> kinds[6];
     uint32_t cp = 0;
+    const size_t main_end = end_of_main_text(document.size(), [&](size_t paragraph) { return holds_note_text(document.anchors(paragraph)); });
     for (size_t paragraph = 0; paragraph < document.size(); ++paragraph) {
         for (const auto& anchor : document.anchors(paragraph))
             kinds[anchor.kind].emplace_back(cp + static_cast<uint32_t>(anchor.offset), anchor);
         cp += static_cast<uint32_t>(document[paragraph].size());
-        if (paragraph + 1 < document.size() &&
+        // The closing break and the empty paragraph behind it stand between the text and its notes.
+        if (document.has_final_section && paragraph + 1 == main_end) cp += 3;
+        else if (paragraph + 1 < document.size() &&
             (document[paragraph].empty() || !is_break(document[paragraph].back()))) cp += 2;
     }
     for (auto& kind : kinds)
@@ -672,6 +700,25 @@ void write_anchors(std::string& output, const Document& document, size_t text_le
     put16(output, 120, static_cast<uint16_t>(output.size() / kPageSize));
 }
 
+// Word ends its last section with a break too, and an empty paragraph after it. Taking that break
+// out of the text lets the user go on typing at the end in the same section. Saving puts it back.
+// Returns the empty paragraph taken out, or nothing when the text doesn't end that way.
+std::optional<ParagraphData> take_closing_break(std::vector<ParagraphData>& paragraphs) {
+    const size_t main_end = end_of_main_text(paragraphs.size(), [&](size_t paragraph) { return holds_note_text(paragraphs[paragraph].anchors); });
+    if (main_end < 2) return {};
+    const auto& after = paragraphs[main_end - 1];
+    auto& last = paragraphs[main_end - 2];
+    if (!after.text.empty() || !after.anchors.empty() || last.text.empty() || !is_section_break(last.text.back())) return {};
+    for (const auto& anchor : last.anchors)
+        if (anchor.offset >= last.text.size()) return {}; // Something marks the place behind the break: keep it.
+    ParagraphData taken = after;
+    last.mark_format = last.char_formats.back(); // Kept as the format of the paragraph's mark, which it was.
+    last.char_formats.pop_back();
+    last.text.pop_back();
+    paragraphs.erase(paragraphs.begin() + static_cast<std::ptrdiff_t>(main_end - 1));
+    return taken;
+}
+
 // Decode text and attach its character, paragraph and section properties.
 Document read_document_text(std::string_view bytes, uint32_t text_end, const std::vector<Run>& char_runs,
                             const std::vector<Run>& para_runs, WordInfo& info) {
@@ -725,6 +772,7 @@ Document read_document_text(std::string_view bytes, uint32_t text_end, const std
     if (has_notes && paragraphs.size() > 1 && paragraphs.back().text.empty() &&
         paragraphs.back().anchors.empty() && text_end >= kPageSize + 2 && bytes[text_end - 2] == '\r' &&
         bytes[text_end - 1] == '\n') paragraphs.pop_back();
+    const auto closing = take_closing_break(paragraphs);
     Document document(std::move(paragraphs));
     document.has_section_table = read_u16(bytes, kSectionTablePageField) != read_u16(bytes, kBufferTablePageField);
     if (!sections.empty() && sections.back().section_end == text_end &&
@@ -732,6 +780,14 @@ Document read_document_text(std::string_view bytes, uint32_t text_end, const std
     {
         document.final_section = sections.back().format;
         document.has_final_section = true;
+    }
+    if (closing) {
+        // Section breaks are numbered in the order of the text, so the closing one is the last.
+        document.final_section = section_formats.back();
+        section_formats.pop_back();
+        document.has_final_section = true;
+        document.closing_mark_format = closing->mark_format;
+        document.closing_para_format = closing->para_format;
     }
     document.set_section_formats(std::move(section_formats));
     return document;
@@ -766,13 +822,7 @@ std::string write_header_values(const WordInfo& info, uint32_t text_end) {
 }
 
 // Write FSEP records and their SETB descriptors, including the final dummy.
-size_t write_sections(std::string& output, const Document& document,
-                      std::vector<Section> sections, size_t text_length) {
-    // Only preserve a final explicit SEP when one was imported. Otherwise the
-    // closing dummy describes everything following the last break.
-    const bool needs_table = document.has_section_table || !sections.empty();
-    if (needs_table && document.has_final_section && (sections.empty() || sections.back().section_end < text_length))
-        sections.push_back({static_cast<uint32_t>(text_length), document.final_section});
+size_t write_sections(std::string& output, const std::vector<Section>& sections, size_t text_length) {
     std::vector<uint32_t> property_offsets; // fcSep values for the reconstructed SEDFs.
     for (const auto& section : sections) {
         const std::string prefix = encode_section(section.format);
@@ -860,9 +910,8 @@ EncodedText encode_document_text(const Document& document, int code_page, size_t
         else char_runs.push_back({run_end, format});
     };
     bool has_notes = false; // Notes require a stored final CR LF.
-    for (size_t paragraph = 0; paragraph < document.size(); ++paragraph)
-        for (const auto& anchor : document.anchors(paragraph))
-            if (anchor.kind == Anchor::NoteText) has_notes = true;
+    const size_t main_end = end_of_main_text(document.size(), [&](size_t paragraph) { return holds_note_text(document.anchors(paragraph)); });
+    has_notes = main_end < document.size();
     for (size_t paragraph_index = 0; paragraph_index < document.size(); ++paragraph_index) {
         const auto& paragraph_text = document[paragraph_index];
         const bool is_last = paragraph_index + 1 == document.size();
@@ -877,6 +926,17 @@ EncodedText encode_document_text(const Document& document, int code_page, size_t
             if (is_break(paragraph_text[char_index]))
                 para_runs.push_back({static_cast<uint32_t>(kPageSize + text.size()), document.para_format(paragraph_index)});
         }
+        if (document.has_final_section && paragraph_index + 1 == main_end) {
+            // Word 5.5 forgets the settings of a section that has no break at its end.
+            add_char(kPageBreak, document.mark_format(paragraph_index));
+            sections.push_back({static_cast<uint32_t>(text.size()), document.final_section});
+            para_runs.push_back({static_cast<uint32_t>(kPageSize + text.size()), document.para_format(paragraph_index)});
+            if (is_last) break;
+            add_char('\r', document.closing_mark_format);
+            add_char('\n', document.closing_mark_format);
+            para_runs.push_back({static_cast<uint32_t>(kPageSize + text.size()), document.closing_para_format});
+            continue;
+        }
         if (is_last && !has_notes) break;
         if (!paragraph_text.empty() && is_break(paragraph_text.back())) continue;   // the break is the mark
         add_char('\r', document.mark_format(paragraph_index));
@@ -884,7 +944,8 @@ EncodedText encode_document_text(const Document& document, int code_page, size_t
         para_runs.push_back({static_cast<uint32_t>(kPageSize + text.size()), document.para_format(paragraph_index)});
     }
     const uint32_t text_end = static_cast<uint32_t>(kPageSize + text.size());
-    para_runs.push_back({text_end + 1, document.para_format(document.size() - 1)});
+    para_runs.push_back({text_end + 1, document.has_final_section && !has_notes ? document.closing_para_format
+                                                                                : document.para_format(document.size() - 1)});
 
     return encoded;
 }
@@ -953,11 +1014,11 @@ std::string format_word(const Document& document, const WordInfo& info, size_t& 
     std::string output = write_header_values(info, text_end);
     output += text;
     output.resize((output.size() + kPageSize - 1) / kPageSize * kPageSize, static_cast<char>(0xDC));
-    write_format_pages(output, encoded.char_runs, kPageSize);
+    write_format_pages(output, encoded.char_runs, kPageSize, 0);
     const size_t para_format_page = output.size() / kPageSize;
-    write_format_pages(output, encoded.para_runs, kPageSize);
+    write_format_pages(output, encoded.para_runs, kPageSize, kParagraphHeightSize);
     write_anchors(output, document, text.size());
-    const size_t section_page = write_sections(output, document, encoded.sections, text.size());
+    const size_t section_page = write_sections(output, encoded.sections, text.size());
     const size_t summary_page = output.size() / kPageSize;
     write_summary(output, info, text.size());
     const size_t end_page = output.size() / kPageSize;

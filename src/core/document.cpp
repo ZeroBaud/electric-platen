@@ -130,6 +130,21 @@ Position Document::clamp(Position position) const {
 }
 
 // Reuse section properties when pasting a break from another document.
+std::optional<Position> Document::section_break_from(Position position) const {
+    for (size_t paragraph = position.paragraph; paragraph < size(); ++paragraph) {
+        if (!section_breaks(paragraph)) continue;
+        const auto& text = paragraphs_[paragraph];
+        for (size_t offset = paragraph == position.paragraph ? position.offset : 0; offset < text.size(); ++offset)
+            if (is_section_break(text[offset])) return Position{paragraph, offset};
+    }
+    return std::nullopt;
+}
+
+void Document::replace_section_break(Position position, const SectionProperties& properties) {
+    paragraphs_[position.paragraph][position.offset] = import_section(properties);
+    touch(position.paragraph);
+}
+
 char32_t Document::import_section(const SectionProperties& properties) {
     const auto found = std::find(section_formats_.begin(), section_formats_.end(), properties);
     if (found != section_formats_.end()) return kFirstSectionBreak + (found - section_formats_.begin());
@@ -142,6 +157,7 @@ ParagraphData Document::paragraph_data(size_t paragraph) const {
     ParagraphData result;
     result.anchors = anchors_[paragraph];
     result.text = paragraphs_[paragraph];
+    result.char_formats.reserve(result.text.size());
     for (size_t offset = 0; offset < result.text.size(); ++offset)
         result.char_formats.push_back(char_format(paragraph, offset));
     result.mark_format = mark_format(paragraph);
@@ -157,9 +173,12 @@ void Document::splice(size_t first, size_t count, const std::vector<ParagraphDat
         StoredParagraph entry;
         entry.text = paragraph.text;
         entry.char_format_ids.reserve(paragraph.text.size());
-        for (size_t offset = 0; offset < paragraph.text.size(); ++offset)
-            entry.char_format_ids.push_back(find_or_add(char_formats_, paragraph.char_formats.empty() ?
-                                                        FormatBytes{} : paragraph.char_formats[offset]));
+        if (paragraph.char_formats.empty()) entry.char_format_ids.assign(paragraph.text.size(), 0); // All default.
+        else for (size_t offset = 0; offset < paragraph.text.size(); ++offset) {
+            // Neighbours nearly always share their formatting, which saves looking it up.
+            const bool same = offset && paragraph.char_formats[offset] == paragraph.char_formats[offset - 1];
+            entry.char_format_ids.push_back(same ? entry.char_format_ids.back() : find_or_add(char_formats_, paragraph.char_formats[offset]));
+        }
         entry.mark_format_id = find_or_add(char_formats_, paragraph.mark_format);
         entry.para_format_id = find_or_add(para_formats_, paragraph.para_format);
         entry.anchors = paragraph.anchors;
@@ -174,6 +193,13 @@ void Document::store_paragraph(size_t paragraph, StoredParagraph& copy) const {
     copy.mark_format_id = mark_format_ids_[paragraph];
     copy.para_format_id = para_format_ids_[paragraph];
     copy.anchors = anchors_[paragraph];
+}
+
+// A format-only edit invalidates just this paragraph's existing layout stamp.
+void Document::set_para_format(size_t paragraph, const FormatBytes& format) {
+    if (para_format(paragraph) == format) return;
+    para_format_ids_[paragraph] = find_or_add(para_formats_, format);
+    touch(paragraph);
 }
 StoredParagraph Document::stored_paragraph(size_t paragraph) const {
     return {paragraphs_[paragraph], char_format_ids_[paragraph], mark_format_ids_[paragraph],

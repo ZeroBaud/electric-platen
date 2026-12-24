@@ -70,6 +70,8 @@ struct PicturePlace {
 std::optional<PicturePlace> picture_place(const Document& document, size_t paragraph);
 
 struct Line {
+    // Boundary flags make keep pagination local; ordinary lines have neither bit.
+    enum Keep { KeepParagraph = 1, KeepFollowing = 2 };
     size_t paragraph;       // paragraph it comes from
     size_t start;      // first character
     size_t length;     // characters, including spaces it ends with
@@ -89,14 +91,25 @@ struct Line {
     size_t page_used = 0; // Lines used on the page before this one; lets page counting resume here.
     size_t page_rules = 0; // Automatic page boundaries up to and including the one above this line.
     bool break_rule = false; // A page or section break drawn as a rule: what follows starts a new page.
+    unsigned char following_start = 2; // Cached start after a section rule; Draft needs no document scan.
+    unsigned char keep = 0; // First/last paragraph row carries the applicable Keep flags.
 };
 
 // Geometry needed to snake text through a printed section.
+struct PageNumbering {
+    unsigned char place = 0; // 0 none, 1 top of the page, 2 bottom
+    unsigned char alignment = 0; // 0 from the left edge, 1 right margin, 2 center, 3 left margin
+    unsigned char style = 0; // see page_number_text()
+    uint16_t start = 65535; // first number, or 65535 to go on from the section before
+    int left = 0; // from the left margin, in twips; can be negative
+    int text_width = 1; // all columns together, in twips
+};
 struct SectionGeometry {
     int count = 1; // Newspaper columns, bounded for damaged files.
     int gap = 0; // Screen cells between neighbouring columns.
     int height = 54; // Printable body rows on a page.
     unsigned start = 0; // Word bkc: same page, column, page, odd page or even page.
+    PageNumbering numbers; // Insert > Page Numbers.
 };
 
 class Layout {
@@ -105,6 +118,8 @@ public:
     // Building again after an edit redoes only the paragraphs whose stamps or
     // widths changed; the result is always the same as building from nothing.
     void build(const Document& doc, const PageSetup& page, const std::tm& clock = {}, int default_tab_twips = 720);
+    // Force geometry to be measured after a property-only edit, preserving cache revision identity.
+    void invalidate() { page_columns_ = -1; }
     // Get ready, a little at a time, for lines being added near this one. True when done.
     bool prepare(size_t line, size_t paragraph, size_t most_moves) {
         const bool lines = lines_.prepare(line, most_moves);
@@ -121,6 +136,8 @@ public:
     size_t revision() const { return revision_; }
     // Earliest line replaced by the most recent build.
     size_t changed_from() const { return changed_from_; }
+    // Minimum rows kept together here, bounded by one body or column height.
+    size_t keep_requirement(size_t line, size_t height) const;
     // Section geometry is cached only when Layout view asks for it.
     const SectionGeometry& section_for(size_t paragraph) const { return sections_[paragraph]; }
     // Bring the Layout-only paragraph caches near the cursor before the next Enter.
@@ -130,7 +147,13 @@ public:
     // Whether any date or time field is shown.
     bool shows_clock() const { return holds(ClockField); }
     // Resolve one stored character without replacing it in the document.
-    std::u32string field_text(char32_t character, size_t page) const;
+    // `value` is the page, or for a footnote number that number; field_value() finds the right one.
+    std::u32string field_text(char32_t character, size_t value) const;
+    size_t field_value(const Document& document, Position position, size_t page) const {
+        return is_note_number(document[position.paragraph][position.offset]) ? note_number(document, position) : page;
+    }
+    // The number a footnote's special character stands for.
+    size_t note_number(const Document& document, Position position) const;
 
     // Page numbers are worked out only as far as somebody asks, because a change near the
     // start of a long document can move every page after it. All the questions below give
@@ -168,12 +191,20 @@ public:
     size_t first_shown_with(size_t index) const;
     // The line a row belongs to: its own, or the one below it when it is a page rule.
     size_t line_at_row(size_t row) const;
-    // Whether a paragraph holds a page, date or time field, whose text can change by itself.
+    // Whether a paragraph holds a page, date, time or footnote number field, whose text can change by itself.
     bool has_fields(size_t paragraph) const { return paragraph_fields_[paragraph] != 0; }
 
 private:
     // Which changing fields a paragraph holds; both bits can be set.
-    enum FieldKinds : unsigned char { PageField = 1, ClockField = 2 };
+    enum FieldKinds : unsigned char { PageField = 1, ClockField = 2, NoteField = 4 };
+    // The fields a paragraph holds.
+    static unsigned char fields_in(const Document& document, size_t paragraph);
+    // The first footnote number in each paragraph, and how many notes it has. Counted afresh only
+    // when a note or a section comes or goes, so that typing never looks through the document.
+    struct NoteMarks { uint16_t first = 0, count = 0; };
+    GapList<NoteMarks> note_marks_;
+    size_t note_count_ = 0, highest_note_ = 0;
+    void number_notes(const Document& document);
     // Whether any paragraph has such a field.
     bool holds(FieldKinds kind) const { return (kind == PageField ? page_field_paragraphs_ : clock_field_paragraphs_) != 0; }
     // Keep a paragraph's fields and the two counts above in step.
@@ -188,6 +219,10 @@ private:
         const PicturePlace& picture, int left, int right) const;
     // Append one paragraph's lines, with its borders and spacing, without page numbers.
     void append_paragraph(const Document& doc, size_t paragraph_index, std::vector<Line>& lines) const;
+    // Existing wrapping remains independent of the paragraph boundary keep policy.
+    void append_paragraph_body(const Document& doc, size_t paragraph_index, std::vector<Line>& lines) const;
+    // A following edit can move the preceding keep chain; inspect at most one page.
+    size_t keep_restart(size_t line) const;
     // Whether two neighbouring boxed paragraphs share one box.
     bool joined(const Document& doc, size_t first, size_t second) const;
     // Work out each section's width and height for all paragraphs.
@@ -219,6 +254,7 @@ private:
     mutable size_t changed_until_ = 0; // No line from here on was changed since pages were last counted.
     int body_lines_ = 54;
     int widest_columns_ = 65; // Widest section, independent of cursor position.
+    GapList<unsigned char> section_starts_; // Start policy measured alongside the existing section widths.
     GapList<int> paragraph_columns_; // Constant-time section width for screen drawing.
     GapList<int> paragraph_heights_; // Section text height for long-column page counting.
     GapList<uint32_t> stamps_; // The paragraph stamps this layout was built from.

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "core/file_browser.hpp"
+#include "core/picture_file.hpp"
 #include "core/utf8.hpp"
 
 namespace ep {
@@ -173,8 +174,9 @@ Screen::RowPicture Screen::picture_of(size_t row, size_t line_index, const RowPi
             checksum = (checksum ^ characters[index]) * prime;
         }
         for (size_t index = 0; fields && index < line.length; ++index)
-            if (characters[index] >= 1 && characters[index] <= 3)
-                for (const char32_t shown : layout.field_text(characters[index], line.page_number))
+            if (is_shown_field(characters[index]))
+                for (const char32_t shown : layout.field_text(characters[index],
+                         layout.field_value(document, {line.paragraph, line.start + index}, line.page_number)))
                     checksum = (checksum ^ shown) * prime;
         picture.content = checksum;
     }
@@ -202,15 +204,10 @@ bool Screen::picture_file_found(const std::string& name) {
     picture_looked_up_ = wanted;
     picture_found_ = false;
     std::error_code error;
-    auto folder = containing_folder(editor_.filename());
-    if (folder.empty()) folder = ".";
+    const auto path = picture_link_path(name, editor_.filename());
     // DOS file names match without ASCII letter case. Picture bytes are never opened.
-    const auto folded_name = [](std::string text) {
-        for (auto& character : text) character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
-        return text;
-    };
-    for (std::filesystem::directory_iterator entry(folder, error), end; !error && entry != end; entry.increment(error))
-        if (folded_name(entry->path().filename().string()) == folded_name(name)) picture_found_ = true;
+    for (std::filesystem::directory_iterator entry(containing_folder(path), error), end; !error && entry != end; entry.increment(error))
+        if (folded_name(entry->path().filename().string()) == folded_name(path.filename().string())) picture_found_ = true;
     return picture_found_;
 }
 
@@ -293,12 +290,13 @@ void Screen::draw_text_line(int screen_row, const Line& line, const RowPicture& 
         }
         int attributes = format_attributes;
         if (index >= picture.selected_from && index < picture.selected_to) attributes |= A_REVERSE;
-        if (field_format && character >= 1 && character <= 3) {
+        if (field_format && is_shown_field(character)) {
             // A field shows its value, shaded to tell it from typed text.
-            const auto shown = editor_.layout().field_text(character, line.page_number);
+            const auto shown = editor_.layout().field_text(character, editor_.layout().field_value(document, {line.paragraph, offset}, line.page_number));
             for (size_t cell = std::max(column, first_column_); cell < std::min(next_column, right_edge); ++cell)
                 add_cell(cell, cell - column < shown.size() ? shown[cell - column] : U' ', attributes);
             flush();
+            if (is_note_number(character)) continue; // Its raised look already sets it apart.
             const size_t first = std::max(column, first_column_), last = std::min(next_column, right_edge);
             ui::paragraph_shade(screen_row, view.text_left + static_cast<int>(first - first_column_), static_cast<int>(last - first), 10);
             continue;
@@ -401,7 +399,7 @@ void Screen::draw_row(int window_row, const RowPicture& picture, size_t line_ind
         const int first = std::max(border_left - (left_side ? 1 : 0), static_cast<int>(first_column_));
         const int last = std::min(border_right + (right_side ? 1 : 0), static_cast<int>(first_column_) + width);
         if (last > first) ui::paragraph_shade(screen_row, view.text_left + first - static_cast<int>(first_column_),
-                                              last - first, decoration.shading);
+                                              last - first, decoration.shading, decoration.shading_color);
     };
     if (line.picture_row) {
         const RowPicture& row_picture = picture;
@@ -457,6 +455,12 @@ void Screen::draw_row(int window_row, const RowPicture& picture, size_t line_ind
         return;
     }
     draw_text_line(screen_row, line, picture);
+    // The space a line was wrapped at hangs over the box's right side, so that goes on last.
+    if (right_side && !line.border_rule) {
+        attrset(ui::border_attribute(decoration.border_color) | (decoration.border_style == ParagraphLayout::BoldLine ? A_BOLD : A_NORMAL));
+        stroke(border_right, decoration.border_style == ParagraphLayout::DoubleLine ? ui::Symbol::BorderDoubleSide :
+            decoration.border_style == ParagraphLayout::SolidBlock ? ui::Symbol::BorderBlock : ui::Symbol::BorderSide);
+    }
     // Bar stops are decorations at fixed column coordinates, never cursor positions.
     for (const auto& stop : paragraph_layout_of(line.paragraph).tabs) {
         constexpr int twips_per_cell = 144;

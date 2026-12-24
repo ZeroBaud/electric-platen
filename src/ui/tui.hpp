@@ -62,7 +62,7 @@ int width_of(const std::string& utf8_text);
 // Show a stored border colour when it remains legible on the current page.
 int border_attribute(unsigned color);
 // Tint a paragraph surface while preserving formatting and selection attributes.
-void paragraph_shade(int row, int left, int width, unsigned percent);
+void paragraph_shade(int row, int left, int width, unsigned percent, unsigned color = 8);
 // Darken existing cells while retaining their characters.
 void shadow(int top, int left, int height, int width);
 // Draw a sunken control, with a truthful optional vertical scroll thumb.
@@ -153,6 +153,12 @@ struct ChoiceRow {
 // Left/Right/Space change a value, Enter accepts. Returns false on Cancel or
 // Esc; `rows` holds the choices.
 bool choice_dialog(const Redraw& redraw, const std::string& title, std::vector<ChoiceRow>& rows);
+
+// Choose what kind of break to insert. Nothing on Cancel or Esc.
+std::optional<BreakKind> break_dialog(const Redraw& redraw);
+
+// Add, delete or go to bookmarks. Returns what was done, for the message line.
+std::string bookmark_dialog(const Redraw& redraw, Editor& editor);
 
 // Grouped check boxes edit a draft; the caller applies it only after OK.
 bool preferences_dialog(const Redraw& redraw, ViewSettings& draft, Palette& palette, const Redraw& save_colors);

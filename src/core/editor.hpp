@@ -8,13 +8,31 @@
 #include <functional>
 #include <string>
 
+#include "core/entries.hpp"
 #include "core/character.hpp"
+#include "core/formatting.hpp"
 #include "core/document.hpp"
 #include "core/layout.hpp"
 #include "core/page_view.hpp"
 #include "core/worddoc.hpp"
 
 namespace ep {
+
+// What Insert > Break can put in. The section kinds have the numbers Word stores (bkc, MS 1989).
+enum class BreakKind { SamePage = 0, NextPage = 2, OddPage = 3, EvenPage = 4, Page, Column };
+
+// A named place or stretch of text.
+struct Bookmark {
+    std::string name;
+    Position start, end;   // the same for a single spot
+};
+// The file format allows more, but we found no description of Word's own rules for names.
+// These are the ones that are safe: letters, digits and _, starting with a letter.
+constexpr size_t kLongestBookmarkName = 31;
+// Why a name can't be used, or nothing if it can.
+std::string bookmark_name_problem(const std::string& name);
+// Names that differ only in capitals would be too easy to mix up.
+bool same_bookmark_name(const std::string& left, const std::string& right);
 
 class Editor {
 public:
@@ -74,6 +92,32 @@ public:
     void enter();
     // Insert a formatted page break and move to the following paragraph.
     void page_break();
+    // Insert any kind of break. A section break divides the cursor's section in two.
+    void insert_break(BreakKind kind);
+    // Insert a footnote number after the cursor or selection, and go to the note's own text,
+    // which is kept at the end of the document. Notes are numbered in the order of the text.
+    void insert_note();
+    // Insert an annotation: a numbered note that also shows its writer's mark, such as initials,
+    // behind the number. The note can begin with today's date and the time, as plain text.
+    void insert_annotation(std::u32string_view mark, bool with_date, bool with_time);
+    // Mark words for the index, in front of the selection or cursor. `under` can be empty, or name
+    // the main entry that these words belong below. Throws a message when the words can't be used.
+    void mark_index_entry(const std::u32string& words, const std::u32string& under);
+    // What a new index entry most likely is: the selected words, or the word at the cursor.
+    std::u32string words_at_cursor() const;
+    // How the cursor's paragraph stands in the table of contents: 0 not at all, 1 a main heading.
+    size_t heading_level() const;
+    // The same for every selected paragraph with text in it.
+    void set_heading_level(size_t level);
+    // Make the index or table of contents, or bring the one that is there up to date.
+    // False if nothing is marked for it. The cursor goes to the list.
+    bool make_list(ListKind kind, const ListLook& look);
+    // Go between a footnote's text and its number. False if the cursor is at neither.
+    bool other_end_of_note();
+    // Whether the cursor is in the text of a footnote, where breaks and other notes can't go.
+    bool in_note() const { return in_note(cursor_.paragraph); }
+    // Whether that note is an annotation rather than a footnote.
+    bool in_annotation() const;
     void backspace();
     void delete_char();            // the Delete key: the character at the cursor
 
@@ -108,8 +152,47 @@ public:
     // for all of it. With no selection, flips it for the text typed next.
     void toggle_character(CharacterField field);
 
+    // Inclusive paragraph endpoints: even a selected endpoint touches its paragraph.
+    std::pair<size_t, size_t> paragraph_targets() const;
+    // Common values for a dialog; mixed fields have no value.
+    ParagraphPatch paragraph_values() const;
+    // Apply only supplied fields to touched paragraphs as one history step.
+    void format_paragraph(const ParagraphPatch& patch);
+    // Apply a whole Tabs draft to the touched paragraphs in one history step.
+    void format_tabs(const std::vector<TabEdit>& edits);
+    // Common border values for the touched paragraphs, with mixed fields empty.
+    BorderPatch border_values() const;
+    // Apply a complete Borders draft in one Undo step.
+    void format_borders(const BorderPatch& patch);
+
+    // Summarize just the sections touched by the current selection, for mixed fields.
+    MarginPatch margin_values() const;
+    // Apply requested margins atomically using the existing section history representation.
+    void format_margins(const MarginPatch& patch);
+
+    // Common section settings, with differing values left empty for the dialog.
+    SectionPatch section_values() const;
+    // Apply the complete Section form atomically as one history step.
+    void format_section(const SectionPatch& patch);
+    // Insert > Page Numbers, for the selected sections; one history step.
+    PageNumberPatch page_number_values() const;
+    void format_page_numbers(const PageNumberPatch& patch);
+
     // Place a pointer-selected position, clamping untrusted screen coordinates.
     void place_cursor(Position position, bool extend = false);
+    // Insert > File: put everything in another file at the cursor, as one change. Returns what
+    // the user should know, or nothing. Throws if the file can't be read, or can't be kept whole.
+    std::string insert_file(const std::string& path);
+    // Insert > Picture: a link to a picture file in a paragraph of its own, sized in twips.
+    // The kind is one of picture_kinds(). Throws when the name or size can't be written.
+    void insert_picture(const std::string& name, const std::string& kind, int width, int height);
+    // All bookmarks, in the order of the text.
+    std::vector<Bookmark> bookmarks() const;
+    // Name the selection, or the cursor's place. True if a bookmark of that name moved here.
+    bool set_bookmark(const std::string& name);
+    void delete_bookmark(const std::string& name);
+    // Select a bookmark's text, or put the cursor at its place. False if there is none.
+    bool go_to_bookmark(const std::string& name);
     // Select the word under the pointer without copying document text.
     void select_word(Position position);
 
@@ -177,9 +260,44 @@ private:
         Position cursor_before, cursor_after;
         std::optional<Position> selection_before, selection_after;
         size_t state_before = 0, state_after = 0;
+        // The last section has no break to keep its properties in, so they are kept here if they changed.
+        struct LastSection {
+            SectionProperties properties;
+            bool has_table = false, has_own = false;
+            bool operator==(const LastSection&) const = default;
+        };
+        std::optional<LastSection> section_before, section_after;
     };
+    Step::LastSection last_section() const {
+        return {document_.final_section, document_.has_section_table, document_.has_final_section};
+    }
+    void set_last_section(const Step::LastSection& section) {
+        document_.final_section = section.properties;
+        document_.has_section_table = section.has_table;
+        document_.has_final_section = section.has_own;
+    }
+    // Ending breaks of selected sections; an absent position identifies the final section.
+    std::vector<std::optional<Position>> section_targets() const;
+    // The properties of a section found by section_targets().
+    SectionProperties section_at(const std::optional<Position>& ending) const;
+    // The section properties of a document that has none of its own.
+    SectionProperties plain_section() const;
+    // Footnotes belong together by order: the third number in the text has the third note.
+    size_t notes_before(Position position) const;
+    bool in_note(size_t paragraph) const;
+    // Footnotes and annotations differ only in their number's character and what follows it.
+    void insert_numbered_note(char32_t number_character, std::u32string_view mark, std::u32string_view opening);
+    // Divide the cursor's section in two, as part of a change.
+    void divide_section(BreakKind kind);
+    // The place behind an annotation's number and the mark that belongs to it.
+    size_t behind_mark(size_t paragraph, size_t number_offset) const;
+    Position note_place(Anchor::Kind kind, size_t number) const;
     // One entry point records every document mutation, including compound edits.
-    void change(const std::string& kind, const std::function<void()>& operation);
+    // `others` are changed paragraphs away from the cursor, first and last.
+    void change(const std::string& kind, const std::function<void()>& operation,
+                std::pair<size_t, size_t> others = {static_cast<size_t>(-1), 0});
+    // Take away a bookmark and, if asked, put it at a new place, as one change.
+    void replace_bookmark(const std::string& name, const std::optional<Bookmark>& replacement);
     // Whether typing at the cursor only makes the last typing step longer.
     bool extends_last_typing() const;
     // Extend that step without copying what it already holds.

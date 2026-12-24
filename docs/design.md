@@ -146,6 +146,90 @@ carries its formatting exactly as Word for DOS stores it, so formatting read
 from a file survives editing and saving. Character formatting can also be
 changed through Format Character.
 
+Format Paragraph edits direct paragraph alignment, left/right/first-line indents,
+line spacing, space before/after, keep together and keep with next. Its reusable
+form combines editable measurements with the existing drop lists and shared
+dialog keys, mouse routing and buttons. It fits 80x25. The form shows inches
+with an integer decimal conversion that round-trips every twip; cm and pt are
+accepted too. Mixed fields start empty; untouched and cleared fields make no
+request. Both touched selection endpoints count, even at offset zero. A whole
+accepted form is one undo step; unchanged forms make no history entry.
+
+Paragraph edits intern only changed property bytes, preserving unrelated bits
+and tails. Their storage evidence and prefix expansion rules are recorded in
+[the format coverage](reference/word-doc-format/COVERAGE.md#paragraph-editing).
+Styled paragraphs are refused atomically until external styles can be resolved.
+The side-by-side flag is preserved but its editing and display are unfinished;
+the dialog says it is unavailable. Header/Footer and Position remain grey.
+
+Both views use their existing fixed-cell approximation for indents, alignment
+and spacing. Keep flags mark paragraph boundaries in cached wrapped lines.
+Pagination looks ahead at most one body/column height; a chain larger than that
+can split, and explicit breaks override keeps. Layout avoids balancing columns
+when that would separate a kept group. Editing a following paragraph or widening
+a page-number field invalidates earlier keep decisions within the same bound.
+Ordinary typing still rebuilds only its changed paragraph; movement and scrolling
+do not inspect document text for keep properties. Actual 386 timing remains untested.
+
+Format Tabs stages Set, Clear and Clear all on property records alone, sharing
+the reusable form's extra action buttons and dependent-field refresh hooks.
+Selecting a stop loads common kind/leader values; missing or differing values
+are blank. Only edited fields apply, independently to each paragraph. A move
+retains its complete four-byte descriptor, including flags and the alignment
+character not exposed by the box. Duplicate destinations and a twentieth stop
+are refused before any document mutation. OK applies the complete draft as one
+Undo step, including a pending edit; Cancel discards it. The existing ruler,
+tab layout and leader drawing handle the result in both views. No tab editing
+work is added to typing or scrolling. External styled paragraphs remain refused.
+
+Format Borders shares the form and mixed-field rules. It edits kind, style,
+four effective sides, shading percentage and the eight named border/shading
+colour identities established by MS 1989. Editing a box side converts it to
+chosen sides while retaining the other three; an explicitly selected None or
+Box overrides side edits. All changes form one history step and preserve other
+PAP bits, including running heads, position flags, tabs and opaque suffixes.
+The existing border geometry updates both views, including joined boxes.
+Shading mixes ink into the scheme's own page colour (black ink shows as the
+text colour), so more shading always stands out more, on dark pages too. It
+keeps text readable and uses independent cached colour pairs, so one paragraph cannot recolour another. Smaller screens
+pattern blank cells with the appearance table's CP437 shades. The screen's
+colour/pattern approximation changes no file data and adds no work to ordinary
+unshaded typing. Actual printer output and Word rendering remain untested.
+
+Section geometry operations live in `src/core/section_formatting.cpp`, separate
+from paragraph formatting. This file move preserves the reviewed Margins behavior.
+
+Format Margins uses the shared form for top/bottom/left/right margins, gutter,
+mirror margins and Letter/Legal/A4/custom dimensions. Mixed fields remain blank;
+only edited fields apply. Section targets are their ending breaks, with the final
+section held separately. The existing LastSection history restores absence of
+properties on Undo; the operation prevalidates all targets and records one step.
+Styled sections are refused. Dimensions derive from SEP column widths, count and
+gap, and text height; columns stay equal, and the few twips left over go to the right margin. A4 rounds
+210 by 297 mm to 11906 by 16838 twips. Measurements use integer arithmetic.
+Both views and the ruler rewrap immediately, including text typed afterwards;
+Layout scales the page to the window: text between 1 inch margins fills it, and wider
+margins leave it narrower in proportion. Ordinary
+typing adds no section scan. The existing Layout canvas represents the text area,
+with a fixed decorative edge, rather than physically sized paper margins; mirror
+margins are stored but that canvas does not show their alternating paper edges.
+No demo was changed; NEWSLET would suit a margin/page-size example.
+
+Format Section edits the documented SEP start, column count/gap, page start/style,
+line-number enable/restart/interval/distance and footnote placement fields. A missing
+field preserves each target section's own value; the operation is one atomic history
+step using ending breaks and LastSection. Column changes repartition the previous
+whole text width, retaining margins and giving leftover twips to the right margin.
+No column separator field is established by the references, so none is offered.
+Numbering and footnote placement are saved but not shown. Draft remains one column:
+new-column starts use its next page; same-page and odd/even starts use cached policy.
+The policy is measured with widths, without a new document scan during typing or
+scrolling. Layout retains the reviewed window scaling and its column/start placement.
+An imported terminal section's implicit empty mark is not an extra section target.
+In a Word file the last section ends with a break too. Opening takes that break out of the
+text, so typing at the end stays in the same section, and saving always writes it.
+NEWSLET suits a column/start demo; REPORT suits numbering. Demos were not changed.
+
 **Word for DOS (`.DOC`).** Word 1.0 to 5.5 share one layout with Microsoft
 Write: a header, the text, then 128-byte pages of character and paragraph
 formatting. The sources, and every place where they disagree with real Word
@@ -370,12 +454,32 @@ opened is never copied. What is known and still open is in
 
 To do (not yet placed in the order above):
 
-- Insert > Break: one box for page, section and column breaks, in place of
-  Insert > Page Break. A section starts on the next page, the same page, an
-  even page or an odd page; that choice is grey unless Section is chosen.
-  Built together with section options and page formatting.
+- Built: Insert > Break, one box for page, column and section breaks.
+- Built: Insert > Footnote, without a box: it numbers the note and goes to its text at the end
+  of the document. Numbers start again in each section, as in Word 5.5. Still to do: notes at
+  the foot of their page in Layout, and marks other than numbers.
+- Built: Insert > File. It pastes the other file, so notes, bookmarks and sections come along.
+  Its last section takes the page layout of the place it lands in. It is a copy, not a link.
+- Built: Insert > Bookmark: add, move, go to and delete. We found no description of Word's
+  rules for names, so ours are cautious: letters, digits and _, starting with a letter, at most
+  31 characters. Names that differ only in capitals count as the same.
 - Edit > Go To, and File > Close.
-- Insert > Page Numbers, File and Picture (pictures and page formatting: below).
+- Built: Insert > Picture. It writes the link Word writes, in a centered paragraph of its own. The
+  kind and shape come from the file's first bytes. A file below the document's folder gets a short
+  name, so both can move together. To do: change the size of a picture that is already there.
+- Built: Insert > Annotation. A note with its writer's mark, numbered with the footnotes as in
+  Word. The box remembers the mark until the program closes. Deleting the number leaves the mark
+  in the text, as Word does.
+- Built: Insert > Index Entry, Index, Heading and Table of Contents. The marks and the finished
+  lists are Word 5.5's own, so either program can update the other's. Word leaves the marks to be
+  typed and hidden by hand; ours are made in a box. Beyond Word: dotted lines, and a table of
+  contents can go at the cursor, where Word always adds it at the end. A new index starts a page.
+  To do: the lists count pages as shown, with the hidden marks taking up room; when printing leaves
+  hidden text out, lines and so pages can shift. Contents from an outline or styles.
+- Built: Insert > Page Numbers, for the selected sections. Layout view shows the number on the
+  paper's edge line, at the top or bottom, because there is no room to draw the margins at their
+  real size. A new number is centered, as people expect today; Word starts at 7.25" from the left.
+  To do: page number fields in the text show the sheet's count, not the section's own number.
 - The View menu in Word's order: Layout first, then Ribbon, Ruler and Status
   Bar, then Preferences.
 - Several documents open at once, with a Window menu, Close All and Save All.
@@ -405,14 +509,17 @@ To do (not yet placed in the order above):
   later insert a table from a spreadsheet and update it. The link is always kept.
 - Two views, after the colour schemes and before the mouse. **Draft** (built): one long
   column at each section's true width, with stored borders and shading; page counts follow that long column.
-  **Layout** (built, Ctrl+L): the whole page, columns side by side, scaled to the window.
+  **Layout** (built, Ctrl+L): the text area, columns side by side, using stored section widths.
   Still to do there: footnotes at the foot of their page, and speed on a 386.
   A document opens in Draft; one key switches, and the choice is remembered.
 - Speed on a 386, until every key is as fast as Word 5.5 or faster, timed the same way: scrolling first, then
   Enter in long documents, and a more compact way to hold text in memory. No new
   feature may make typing or scrolling slower.
-- The rest of the Format menu: what we want, not only what Word 5.5 had. This
-  comes next, before printing.
+- The rest of the Format menu comes before printing. Paragraph's direct controls
+  are built as described above; side by side remains unfinished. Tabs and Borders
+  are built. Margins editing is built, with the paper-edge preview limit above.
+  Header/Footer and Position are still greyed out. Styles are
+  outside this work.
 - Pictures, after printing, sharing the work done for print preview. Word 5.5
   keeps only a link in the text (`.G.`, then the file name, width, height and
   kind). Until then the picture's place shows a named box. Blocks of character

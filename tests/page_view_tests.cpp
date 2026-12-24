@@ -291,6 +291,39 @@ void rows_above_text() {
 }
 }
 
+namespace {
+// Pages that end early leave more empty paper than one press of Page Down covers.
+void short_pages() {
+    for (const auto kind : {ep::BreakKind::Page, ep::BreakKind::NextPage, ep::BreakKind::OddPage}) {
+        ep::Editor editor;
+        editor.view_width(65);
+        for (const char32_t* words : {U"one", U"two", U"three"}) {
+            editor.type(words);
+            editor.enter();
+            editor.type(words);
+            if (editor.page_number() < (kind == ep::BreakKind::OddPage ? 5u : 3u)) editor.insert_break(kind);
+        }
+        const size_t last_page = editor.page_number(), last_line = editor.line();
+        for (const size_t rows : {5u, 28u, 200u}) {
+            editor.place_cursor({0, 0});
+            size_t presses = 0;
+            for (size_t before = editor.line() + 1; editor.line() != before && presses < 50; ++presses) {
+                before = editor.line();
+                editor.page_down(rows);
+                require(editor.line() >= before, "Page Down never goes back");
+            }
+            require(editor.page_number() == last_page && editor.line() == last_line, "Page Down reaches the end of the text");
+            for (size_t before = editor.line() + 1; editor.line() != before; ) {
+                before = editor.line();
+                editor.page_up(rows);
+                require(editor.line() <= before, "Page Up never goes forward");
+            }
+            require(editor.line() == 0, "Page Up reaches the start of the text");
+        }
+    }
+}
+}
+
 // Independent test executable is registered with CTest beside the existing core suite.
 int main() {
     try {
@@ -303,6 +336,7 @@ int main() {
         limits_and_settings();
         editing();
         rows_above_text();
+        short_pages();
         std::cout << "page view tests passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

@@ -7,10 +7,11 @@ for this project. The names are short so they work on MS-DOS too.
 |---|---|
 | `LETTER.DOC` | A business letter: today's date, justified text, a line under the letterhead |
 | `CHARACTR.DOC` | Bold, italic, underline, capitals, raised and lowered text, sizes |
-| `PARAGRAF.DOC` | Alignment, indents, spacing, borders and shading |
+| `PARAGRAF.DOC` | Alignment, indents, spacing, borders, shading and a page number |
 | `INVOICE.DOC` | Left, center, right and decimal tab stops, and dot leaders |
 | `NEWSLET.DOC` | Sections, three columns and a linked picture; press Ctrl+L for Layout |
-| `REPORT.DOC` | Footnotes, a bookmark, page breaks, a header and a footer |
+| `HANDBOOK.DOC` | A table of contents, an index, and the marks they are made from |
+| `REPORT.DOC` | Footnotes, an annotation, a bookmark, page breaks, a header and a footer |
 
 `TYPEWRTR.SCR` is the newsletter's picture. For now a box marks its place.
 

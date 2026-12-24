@@ -15,6 +15,7 @@
 #include "core/codepage.hpp"
 #include "core/document.hpp"
 #include "core/editor.hpp"
+#include "core/formatting.hpp"
 #include "core/layout.hpp"
 #include "core/printer.hpp"
 #include "core/settings.hpp"
@@ -490,14 +491,16 @@ TEST(section_numbers_and_columns_survive_edits) {
     WordInfo info;
     Document document = parse_word(section_test_file(), info);
     auto positions = section_positions(document);
-    CHECK(positions.size() == 4);
-    if (positions.size() != 4) return;
-    const int following_columns[] = {4, 1, 2, 1};
+    // The fourth section ends the file, so its closing break is kept beside the text.
+    CHECK(positions.size() == 3);
+    if (positions.size() != 3) return;
+    CHECK(document.has_final_section && document.final_section.columns == 2);
+    const int following_columns[] = {4, 1, 2};
     for (size_t section = 0; section < positions.size(); ++section) {
         const SectionStart following = document.section_after(positions[section]);
         CHECK(following.number == section + 2);
         CHECK(following.columns == following_columns[section]);
-        CHECK(following.is_empty == (section == 3));
+        CHECK(!following.is_empty);
     }
     document.erase_at(positions[0]);
     positions = section_positions(document);
@@ -510,9 +513,11 @@ TEST(section_numbers_and_columns_survive_edits) {
     document.erase_before({2, 0});  // Join the split paragraph again.
     positions = section_positions(document);
     CHECK(positions.front() == (Position{1, 1}));
-    CHECK(document.section_after(positions.back()).number == 4);
-    // Text after a final break in the same paragraph must suppress the ending label.
-    document.insert({3, 2}, U"tail");
+    CHECK(document.section_after(positions.back()).number == 3);
+    // Only a section without any text gets the ending label.
+    document.erase_at({3, 0});
+    CHECK(document.section_after(positions.back()).is_empty);
+    document.insert({3, 0}, U"tail");
     CHECK(!document.section_after(positions.back()).is_empty);
 }
 
@@ -520,12 +525,56 @@ TEST(section_numbers_and_columns_survive_edits) {
 TEST(section_breaks_save_as_form_feeds) {
     WordInfo info;
     const Document document = parse_word(section_test_file(), info);
-    CHECK(format_text(document) == "a\f\nb\f\nc\f\nd\f\n\n");
+    CHECK(format_text(document) == "a\f\nb\f\nc\f\nd\n");
     size_t lost_count = 99;
     const std::string saved = format_word(document, info, lost_count);
     CHECK(lost_count == 0);
     CHECK(saved.substr(128, text_end_of(saved) - 128) == "a\fb\fc\fd\f");
-    CHECK(section_positions(parse_word(saved, info)).size() == 4);
+    CHECK(section_positions(parse_word(saved, info)).size() == 3);
+}
+
+// Word 5.5 forgets the settings of a last section that has no break at its end, so saving always
+// writes one, with an empty paragraph between it and the notes.
+TEST(last_section_is_closed_as_word_does) {
+    const auto text_of = [](const std::string& saved) { return saved.substr(128, text_end_of(saved) - 128); };
+    SectionProperties two_columns;
+    two_columns.columns = 2;
+    size_t lost_count = 0;
+    WordInfo info;
+    for (const std::u32string last : {U"", U"end"}) {
+        Document document({std::u32string(U"start"), last});
+        CHECK(text_of(format_word(document, WordInfo(), lost_count)) == "start\r\n" + to_utf8(last));   // No section, no break.
+        document.has_section_table = document.has_final_section = true;
+        document.final_section = two_columns;
+        std::string saved = format_word(document, WordInfo(), lost_count);
+        CHECK(text_of(saved) == "start\r\n" + to_utf8(last) + "\f");
+        // Opening shows the text as it was; what is typed at the end stays in the section.
+        Document reopened = parse_word(saved, info);
+        CHECK(info.not_understood.empty());
+        CHECK(reopened.size() == 2 && reopened[1] == last);
+        CHECK(reopened.has_final_section && reopened.final_section == two_columns);
+        CHECK(text_of(format_word(reopened, info, lost_count)) == text_of(saved));   // Never a second break.
+        reopened.insert(reopened.end(), U" more");
+        saved = format_word(reopened, info, lost_count);
+        CHECK(text_of(saved) == "start\r\n" + to_utf8(last) + " more\f");
+    }
+    // With notes, each note must still be found where its reference points.
+    Editor editor;
+    editor.type(U"text"); editor.insert_note(); editor.type(U"note one");
+    editor.place_cursor({0, 0}); editor.insert_note(); editor.type(U"note two");
+    SectionPatch columns;
+    columns[static_cast<size_t>(SectionField::Columns)] = 2;
+    editor.place_cursor({0, 1}); editor.format_section(columns);
+    editor.set_bookmark("Here");
+    const std::string saved = format_word(editor.document(), WordInfo(), lost_count);
+    CHECK(text_of(saved) == "\5text\5\f\r\n\5 note two\r\n\5 note one\r\n");
+    const Document reopened = parse_word(saved, info);
+    CHECK(info.not_understood.empty());
+    CHECK(reopened.size() == editor.document().size());
+    for (size_t paragraph = 0; paragraph < reopened.size(); ++paragraph) {
+        CHECK(reopened[paragraph] == editor.document()[paragraph]);
+        CHECK(reopened.anchors(paragraph).size() == editor.document().anchors(paragraph).size());
+    }
 }
 
 // Bad metadata must discard all sections, keeping text and both kinds of formatting intact.
@@ -583,8 +632,9 @@ TEST(word_news_section_numbers_and_columns) {
     WordInfo info;
     const Document document = parse_word(sample("NEWS"), info);
     const auto positions = section_positions(document);
-    CHECK(positions.size() == 4);
-    if (positions.size() != 4) return;
+    CHECK(positions.size() == 3);
+    if (positions.size() != 3) return;
+    CHECK(document.has_final_section && document.final_section.columns == 2);
     const int columns[] = {1, 4, 1, 2};
     for (size_t section = 0; section < positions.size(); ++section) {
         const Position position = positions[section];
@@ -592,8 +642,8 @@ TEST(word_news_section_numbers_and_columns) {
         CHECK(document.section_format(document[position.paragraph][position.offset]).columns == static_cast<unsigned>(columns[section]));
         const SectionStart following = document.section_after(position);
         CHECK(following.number == section + 2);
-        if (section + 1 < positions.size()) CHECK(following.columns == columns[section + 1]);
-        CHECK(following.is_empty == (section == 3));
+        CHECK(following.columns == columns[section + 1]);
+        CHECK(!following.is_empty);
     }
 }
 
@@ -604,12 +654,11 @@ TEST(word_october_and_winners_end_in_section_breaks) {
         WordInfo info;
         const Document document = parse_word(sample(name), info);
         const auto positions = section_positions(document);
-        CHECK(positions.size() == 1);
-        if (positions.size() != 1) continue;
-        CHECK(document.section_after(positions.front()).is_empty);
-        CHECK(document.section_after(positions.front()).number == 2);
-        CHECK(document[document.size() - 2].back() == kFirstSectionBreak);
-        CHECK(document.paragraphs().back().empty());
+        CHECK(positions.empty()); // It closes the only section, so it is kept beside the text.
+        CHECK(document.has_section_table && document.has_final_section);
+        size_t lost_count = 0;
+        const std::string bytes = sample(name), saved = format_word(document, info, lost_count);
+        CHECK(saved.substr(128, text_end_of(saved) - 128) == bytes.substr(128, text_end_of(bytes) - 128));
     }
 }
 
@@ -637,8 +686,9 @@ TEST(word_samples_open_with_all_their_text) {
             if (text[text_index] == '\f') ++page_breaks;
         }
         for (const auto& paragraph : document.paragraphs()) character_count += paragraph.size();
+        if (document.has_final_section) --page_breaks; // The one closing the last section is not in the text.
         CHECK(document.size() == paragraph_marks + page_breaks + 1);              // a paragraph per mark, plus the last
-        CHECK(character_count == text.size() - 2 * paragraph_marks);         // every other byte is a character
+        CHECK(character_count + document.has_final_section == text.size() - 2 * paragraph_marks); // every other byte is a character
         if (document.size() != paragraph_marks + page_breaks + 1) std::printf("  in %s\n", sample_name);
     }
 }
@@ -682,7 +732,7 @@ TEST(word_saved_text_matches_word_byte_for_byte) {
         CHECK(text_end_of(saved) == text_end_of(original));
         CHECK(saved.compare(128, text_end_of(original) - 128, original, 128, text_end_of(original) - 128) == 0);
         CHECK(saved.compare(0x1E, 0x60 - 0x1E, original, 0x1E, 0x60 - 0x1E) == 0);   // style sheet name
-        CHECK(saved[0x74] == 3 && saved[0x7E] == original[0x7E]);                // version, code page
+        CHECK(saved[0x74] == 7 && saved[0x7E] == original[0x7E]);                // version, code page
     }
 }
 
@@ -740,7 +790,7 @@ TEST(word_new_document_saves_and_reopens) {
     CHECK(editor.file_format() == Editor::FileFormat::Word);
     std::string bytes = read_file(path.string());
     CHECK(is_word_file(bytes));
-    CHECK(bytes[0x74] == 3);                          // MS 1989 version5_0OEM, without heights
+    CHECK(bytes[0x74] == 7);                          // Word 5.5
     CHECK(static_cast<unsigned char>(bytes[0x7E]) == 0xB5 && bytes[0x7F] == 1);   // code page 437
     Editor reopened;
     reopened.load(path.string());
@@ -2181,6 +2231,39 @@ TEST(word_header_values_are_rebuilt) {
           format_word(document, original_info, lost_count));
 }
 
+// Word 5.5 trusts the paragraph heights in a file of its own version, so none may be left to chance.
+TEST(word_paragraph_heights_are_stored_as_unknown) {
+    std::vector<ParagraphData> paragraphs;
+    for (int count = 0; count < 60; ++count) {
+        ParagraphData paragraph;
+        paragraph.text = U"text";
+        paragraph.char_formats.assign(4, FormatBytes());
+        for (int before = 0; before <= count % 7; ++before)
+            paragraph.para_format = paragraph_change(FormatBytes(), ParagraphField::Before, before * 20 + 20);
+        paragraphs.push_back(paragraph);
+    }
+    size_t lost_count = 0;
+    const std::string saved = format_word(Document(paragraphs), WordInfo(), lost_count);
+    const auto word = [&](size_t at) { return static_cast<unsigned char>(saved[at]) | static_cast<unsigned char>(saved[at + 1]) << 8; };
+    size_t runs_seen = 0;
+    for (int page = word(0x12); page < word(0x14); ++page) {
+        const size_t at = static_cast<size_t>(page) * 128, runs = static_cast<unsigned char>(saved[at + 127]);
+        const size_t heights = at + 4 + runs * 6;
+        CHECK(saved.substr(heights, runs * 6) == std::string(runs * 6, '\0'));
+        for (size_t run = 0; run < runs; ++run) {
+            const size_t format = static_cast<size_t>(word(at + 4 + run * 6 + 4));
+            CHECK(format == 0xFFFF || at + 4 + format >= heights + runs * 6);   // Formats start after the heights.
+        }
+        runs_seen += runs;
+    }
+    CHECK(runs_seen >= 60);
+    WordInfo info;
+    const Document reopened = parse_word(saved, info);
+    CHECK(info.not_understood.empty() && reopened.size() == paragraphs.size());
+    for (size_t paragraph = 0; paragraph < paragraphs.size(); ++paragraph)
+        CHECK(reopened.para_format(paragraph) == paragraphs[paragraph].para_format);
+}
+
 // MS 1989 requires zero DOP defaults and absent pagination caches for an OEM writer.
 TEST(word_new_header_defaults_and_absent_caches) {
     size_t lost_count = 0; // Number of unencodable text characters.
@@ -2188,7 +2271,7 @@ TEST(word_new_header_defaults_and_absent_caches) {
     for (size_t byte_offset = 108; byte_offset < 116; ++byte_offset) {
         CHECK(saved[byte_offset] == 0); // The eight-byte DOP defaults to all zeros.
     }
-    CHECK(saved[116] == 3); // version5_0OEM forbids trusting paragraph heights.
+    CHECK(saved[116] == 7); // Word 5.5, which expects paragraph heights (checked below).
     CHECK(saved[117] == 0); // New documents have no prior autosave formatting state.
     CHECK(saved[118] == 0 && saved[119] == 0); // pnPgtb: no page table.
     CHECK(saved[124] == 0 && saved[125] == 0); // pnRhtb: no running head table.
@@ -2647,7 +2730,7 @@ TEST(anchors_samples_and_typing_at_start) {
                 size_t breaks = 0;
                 for (const auto& paragraph : document.paragraphs())
                     breaks += static_cast<size_t>(std::count_if(paragraph.begin(), paragraph.end(), is_section_break));
-                CHECK(breaks == 1);
+                CHECK(breaks == 0 && document.has_final_section);
             }
             document.insert({0, 0}, U"typed ");
         }

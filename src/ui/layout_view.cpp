@@ -145,7 +145,21 @@ void Screen::draw_layout() {
         sheet_row = following;
     }
     // Reflow can expose blank cells where an old column or section used to be.
-    const bool moved_rows = reflowed || next_drawn != layout_pictures_.size();
+    // So can a page that keeps its place but gets another number, as when numbers are switched off.
+    std::vector<PageNumberMark> numbers;
+    for (size_t row = first_row_; row < last_row;) {
+        const auto& page = pages.at_row(row, document, layout);
+        numbers.push_back(page_number_mark(page, layout.widest_columns()));
+        const size_t following = page.top + static_cast<size_t>(page.height + 4);
+        if (following <= row || (pages.settled(layout) && page.next >= layout.line_count())) break;
+        row = following;
+    }
+    const bool renumbered = std::any_of(numbers.begin(), numbers.end(), [&](const PageNumberMark& mark) {
+        return std::any_of(drawn_page_numbers_.begin(), drawn_page_numbers_.end(), [&](const PageNumberMark& drawn) {
+            return drawn.row == mark.row && !(drawn == mark); });
+    }) || (!scrolled && numbers != drawn_page_numbers_);
+    drawn_page_numbers_ = std::move(numbers);
+    const bool moved_rows = reflowed || renumbered || next_drawn != layout_pictures_.size();
     if (everything || moved_rows) draw_layout_background(view, view.text_top, view.text_top + view.text_height);
     else if (scrolled) draw_layout_background(view, uncovered.first, uncovered.second);
     for (size_t slot = 0; slot < wanted.size(); ++slot)
@@ -197,6 +211,16 @@ void Screen::draw_layout_background(const ui::ViewGeometry& view, int screen_top
                 ui::put(view.text_top + static_cast<int>(edge - first_row_), view.text_left,
                     std::u32string(static_cast<size_t>(std::min(view.text_width, layout.widest_columns() + 4)),
                                    from_utf8(ui::symbol(ui::Symbol::BorderSingle)).front()));
+        const auto number = page_number_mark(page, layout.widest_columns());
+        if (!number.text.empty() && number.row >= first_row && number.row < last_row) {
+            const int column = number.column - 1 - static_cast<int>(first_column_); // A space on both sides.
+            const std::string label = " " + number.text + " ";
+            attrset(ui::attribute(ui::TEXT));
+            for (int cell = 0; cell < static_cast<int>(label.size()); ++cell)
+                if (column + cell >= 0 && column + cell < view.text_width)
+                    ui::text(view.text_top + static_cast<int>(number.row - first_row_), view.text_left + column + cell,
+                             label.substr(static_cast<size_t>(cell), 1));
+        }
         const size_t next = page.top + static_cast<size_t>(page.height + 4);
         for (size_t gap = page.top + static_cast<size_t>(page.height + 2); gap < std::min(next, last_row); ++gap)
             if (gap >= first_row) ui::fill(view.text_top + static_cast<int>(gap - first_row_), view.text_left,

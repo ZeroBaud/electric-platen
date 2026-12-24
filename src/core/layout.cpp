@@ -7,67 +7,6 @@
 
 namespace ep {
 
-// Microsoft Word 5.0 Binary File Format (19 May 1989), Appendix PAP:
-// bytes 0/1 hold fStyled/stc and jc; words 4,6,8,10,12,14 hold
-// dxaRight, dxaLeft, dxaLeft1, dyaLine, dyaBefore and dyaAfter.
-// The FCHP/FPAP section defines omitted suffixes as default properties.
-// Neither its PAP listing nor the samples prove every omitted default;
-// zero is our plain screen fallback (including unstyled and single spacing).
-ParagraphLayout paragraph_layout(const FormatBytes& bytes) {
-    constexpr size_t style_byte = 0, alignment_byte = 1;
-    constexpr size_t right_word = 4, left_word = 6, first_word = 8;
-    constexpr size_t spacing_word = 10, before_word = 12, after_word = 14;
-    constexpr unsigned styled_mask = 1, alignment_mask = 3; // Low PAP bit and low two alignment bits.
-    constexpr unsigned style_shift = 1, byte_bits = 8; // Style follows fStyled; words are little endian.
-    // Read each missing byte separately: a prefix may end halfway through a word.
-    const auto byte = [&](size_t offset) -> unsigned {
-        return offset < bytes.size() ? static_cast<unsigned char>(bytes[offset]) : 0;
-    };
-    const auto word = [&](size_t offset) -> int {
-        return static_cast<int>(byte(offset) | (byte(offset + 1) << byte_bits));
-    };
-    // Word declares dxaLeft1 signed and describes the signed Auto line sentinel.
-    const auto signed_word = [&](size_t offset) -> int {
-        constexpr int sign_bit = 32768, word_range = 65536;
-        const int value = word(offset);
-        return value >= sign_bit ? value - word_range : value;
-    };
-    ParagraphLayout result;
-    result.styled = (byte(style_byte) & styled_mask) != 0;
-    result.style = byte(style_byte) >> style_shift;
-    result.alignment = static_cast<ParagraphLayout::Alignment>(byte(alignment_byte) & alignment_mask);
-    result.right = word(right_word);
-    result.left = word(left_word);
-    result.first = signed_word(first_word);
-    result.spacing = signed_word(spacing_word);
-    result.before = word(before_word);
-    result.after = word(after_word);
-    // MS 1989 Appendix PAP, bytes 16–19 and btc/bsc definitions:
-    // rhc occupies four bits; border kind and style occupy two each.
-    constexpr size_t border_byte = 16, sides_byte = 17, shade_byte = 18, position_byte = 19;
-    constexpr unsigned kind_shift = 4, style_shift_bits = 6, two_bits = 3;
-    constexpr unsigned side_mask = 15, color_shift = 4, color_mask = 7, percent_mask = 127;
-    result.border_type = (byte(border_byte) >> kind_shift) & two_bits;
-    result.border_style = (byte(border_byte) >> style_shift_bits) & two_bits;
-    result.border_sides = result.border_type == ParagraphLayout::BoxBorder ? side_mask : result.border_type == ParagraphLayout::SideBorders ? byte(sides_byte) & side_mask : 0;
-    result.border_color = (byte(sides_byte) >> color_shift) & color_mask;
-    result.shading = byte(shade_byte) & percent_mask;
-    result.shading_color = (byte(position_byte) >> color_shift) & color_mask;
-    // MS 1989 PAP byte 22: twenty four-byte slots, including the zero terminator.
-    // Write chapter 8 p.112 gives the shared position and kind layout; Word's
-    // leader bits are described in the local Old File Viewer reference.
-    constexpr size_t tabs_begin = 22, tab_bytes = 4, tab_slots = 20;
-    constexpr unsigned kind_mask = 7, leader_shift = 3, leader_mask = 7;
-    for (size_t slot = 0; slot < tab_slots; ++slot) {
-        const size_t offset = tabs_begin + slot * tab_bytes;
-        const int position = word(offset);
-        if (!position) break;
-        result.tabs.push_back({position, byte(offset + 2) & kind_mask, (byte(offset + 2) >> leader_shift) & leader_mask});
-    }
-    std::sort(result.tabs.begin(), result.tabs.end(), [](const auto& first, const auto& second) { return first.position < second.position; });
-    return result;
-}
-
 // Round twips symmetrically to the nearest screen cell, including hanging indents.
 static int cells(int twips, int scale) {
     return twips < 0 ? -((-twips + scale / 2) / scale) : (twips + scale / 2) / scale;
@@ -218,13 +157,58 @@ bool Layout::joined(const Document& doc, size_t first, size_t second) const {
 }
 
 // The fields a paragraph holds: special characters 1, 2 and 3 mean page, date and time.
-static unsigned char fields_in(const Document& doc, size_t paragraph, unsigned char page_field, unsigned char clock_field) {
+unsigned char Layout::fields_in(const Document& doc, size_t paragraph) {
     unsigned char fields = 0;
     const auto& text = doc[paragraph];
     for (size_t offset = 0; offset < text.size(); ++offset)
-        if (text[offset] >= 1 && text[offset] <= 3 && is_field(doc.char_format(paragraph, offset)))
-            fields |= text[offset] == 1 ? page_field : clock_field;
+        if (is_shown_field(text[offset]) && is_field(doc.char_format(paragraph, offset)))
+            fields |= text[offset] == 1 ? PageField : is_note_number(text[offset]) ? NoteField : ClockField;
     return fields;
+}
+
+// Footnotes are numbered from 1 in each section (MS 1989, "Footnotes"). A note's own text
+// begins with the number of its reference: the third reference has the third text.
+void Layout::number_notes(const Document& doc) {
+    note_marks_.assign(doc.size(), {});
+    note_count_ = highest_note_ = 0;
+    std::vector<uint16_t> numbers; // Of all references in order; 0 for one with a mark of its own.
+    size_t number = 0, text_index = 0;
+    for (size_t paragraph = 0; paragraph < doc.size(); ++paragraph) {
+        const auto& anchors = doc.anchors(paragraph);
+        if (anchors.empty() && !doc.section_breaks(paragraph)) continue;
+        NoteMarks marks;
+        marks.first = static_cast<uint16_t>(number + 1);
+        std::vector<size_t> references;
+        for (const auto& anchor : anchors) {
+            if (anchor.kind == Anchor::NoteReference) references.push_back(anchor.offset);
+            if (anchor.kind != Anchor::NoteText) continue;
+            marks = {text_index < numbers.size() ? numbers[text_index] : uint16_t(0), 1};
+            ++text_index;
+        }
+        std::sort(references.begin(), references.end());
+        const auto& text = doc[paragraph];
+        size_t seen = 0; // How far section breaks have been looked for.
+        for (const size_t offset : references) {
+            for (; seen < offset; ++seen) if (is_section_break(text[seen])) number = 0;
+            const bool automatic = offset < text.size() && is_note_number(text[offset]);
+            numbers.push_back(automatic ? static_cast<uint16_t>(++number) : uint16_t(0));
+            highest_note_ = std::max(highest_note_, number);
+            ++marks.count;
+        }
+        for (; seen < text.size(); ++seen) if (is_section_break(text[seen])) number = 0;
+        note_count_ += marks.count;
+        note_marks_[paragraph] = marks;
+    }
+}
+
+size_t Layout::note_number(const Document& doc, Position position) const {
+    size_t number = note_marks_[position.paragraph].first;
+    const auto& text = doc[position.paragraph];
+    for (size_t offset = 0; offset < position.offset; ++offset) {
+        if (is_section_break(text[offset])) number = 1;
+        else if (is_note_number(text[offset]) && is_field(doc.char_format(position.paragraph, offset))) ++number;
+    }
+    return number;
 }
 
 // The first paragraph that starts a note, or the paragraph count if there are none.
@@ -251,6 +235,7 @@ void Layout::build_pass(const Document& doc, const PageSetup& page) {
                 sections_[paragraph].gap * (sections_[paragraph].count - 1));
     }
     first_note_ = first_note(doc);
+    number_notes(doc);
     stamps_.assign(doc.size(), 0);
     paragraph_fields_.assign(doc.size(), 0);
     page_field_paragraphs_ = clock_field_paragraphs_ = 0;
@@ -264,7 +249,7 @@ void Layout::build_pass(const Document& doc, const PageSetup& page) {
     for (size_t paragraph = 0; paragraph < doc.size(); ++paragraph) {
         stamps_[paragraph] = doc.stamp(paragraph);
         paragraph_breaks_[paragraph] = doc.section_breaks(paragraph) != 0;
-        set_fields(paragraph, fields_in(doc, paragraph, PageField, ClockField));
+        set_fields(paragraph, fields_in(doc, paragraph));
         if (page.layout_width && (paragraph_fields_[paragraph] & PageField))
             view_field_pages_[paragraph].resize(doc[paragraph].size(), 1);
         append_paragraph(doc, paragraph, built);
@@ -332,6 +317,24 @@ bool Layout::update(const Document& doc, const PageSetup& page) {
     }
     document_version_ = doc.version();
     const size_t replaced = old_end - before, replacing = new_end - before;
+    size_t old_notes = 0, new_notes = 0;
+    bool breaks = false;
+    for (size_t paragraph = before; paragraph < old_end; ++paragraph) {
+        old_notes += note_marks_[paragraph].count;
+        breaks = breaks || paragraph_breaks_[paragraph];
+    }
+    for (size_t paragraph = before; paragraph < new_end; ++paragraph) {
+        for (const auto& anchor : doc.anchors(paragraph))
+            new_notes += anchor.kind == Anchor::NoteReference || anchor.kind == Anchor::NoteText;
+        breaks = breaks || doc.section_breaks(paragraph);
+    }
+    const bool same_paragraph = replaced == 1 && replacing == 1 && old_notes == new_notes;
+    if ((note_count_ || new_notes) && (breaks || ((old_notes || new_notes) && !same_paragraph))) {
+        const size_t highest_before = highest_note_;
+        number_notes(doc);
+        // Lines are laid out for the digits of their numbers, so more digits mean laying out anew.
+        if (std::max(highest_before, highest_note_) > 9) return false;
+    } else if (!same_paragraph) note_marks_.replace(before, replaced, replacing, NoteMarks{});
     stamps_.replace(before, replaced, replacing, 0);
     if (page.layout_width)
         view_field_pages_.replace(before, replaced, std::vector<std::vector<size_t>>(replacing));
@@ -346,6 +349,8 @@ bool Layout::update(const Document& doc, const PageSetup& page) {
         list.replace(before, replaced, replacing, value);
     };
     if (old_end != new_end) {
+        const auto start = section_starts_[old_end < old_size ? old_end : old_end - 1];
+        section_starts_.replace(before, replaced, replacing, start);
         resize_section(paragraph_columns_);
         resize_section(paragraph_heights_);
         if (page.layout_width && !sections_.empty()) {
@@ -356,7 +361,7 @@ bool Layout::update(const Document& doc, const PageSetup& page) {
     std::vector<Line> rebuilt;
     for (size_t paragraph = before; paragraph < new_end; ++paragraph) {
         stamps_[paragraph] = doc.stamp(paragraph);
-        set_fields(paragraph, fields_in(doc, paragraph, PageField, ClockField));
+        set_fields(paragraph, fields_in(doc, paragraph));
         if (page.layout_width && (paragraph_fields_[paragraph] & PageField))
             view_field_pages_[paragraph].resize(doc[paragraph].size(), 1);
         append_paragraph(doc, paragraph, rebuilt);
@@ -390,8 +395,8 @@ bool Layout::update(const Document& doc, const PageSetup& page) {
     const auto still_uneven = [&](size_t index) { return index > old_end_line ? moved(index) : end_line; };
     changed_until_ = std::max(still_uneven(changed_until_), numbered_ < old_count ? still_uneven(numbered_) : end_line);
     ++revision_;
-    changed_from_ = first_line;
-    numbered_ = first_line;
+    changed_from_ = keep_restart(first_line);
+    numbered_ = changed_from_;
     body_lines_ = paragraph_heights_.back();
     return true;
 }
@@ -426,7 +431,7 @@ std::vector<Line> Layout::expanded_lines(const Document& doc, size_t paragraph_i
                         decimal = following;
                         found_decimal = true;
                     }
-                    following += is_field(doc.char_format(paragraph_index, look)) ? field_text(stored[look], 1).size() : 1;
+                    following += is_field(doc.char_format(paragraph_index, look)) ? field_text(stored[look], field_value(doc, {paragraph_index, look}, 1)).size() : 1;
                 }
                 if (!found_decimal) decimal = following;
                 size_t stop = 0;
@@ -449,7 +454,7 @@ std::vector<Line> Layout::expanded_lines(const Document& doc, size_t paragraph_i
             else if (is_field(doc.char_format(paragraph_index, offset))) {
                 const auto& hints = layout_width_ ? view_field_pages_[paragraph_index] :
                     (field_pages_.empty() ? empty_hints : field_pages_[paragraph_index]);
-                width = field_text(character, hints.empty() ? 1 : hints[offset]).size();
+                width = field_text(character, field_value(doc, {paragraph_index, offset}, hints.empty() ? 1 : hints[offset])).size();
             }
             if (column + width > limit && line.length) {
                 if (last_space > start) {
@@ -476,7 +481,7 @@ std::vector<Line> Layout::expanded_lines(const Document& doc, size_t paragraph_i
 }
 
 // Lay out one paragraph's lines on its section's width.
-void Layout::append_paragraph(const Document& doc, size_t paragraph_index, std::vector<Line>& lines) const {
+void Layout::append_paragraph_body(const Document& doc, size_t paragraph_index, std::vector<Line>& lines) const {
     constexpr int twips_per_column = 144; // Ten fixed screen cells per inch.
     constexpr int twips_per_line = 240; // Six fixed screen rows per inch.
     if (paragraph_index == first_note_) {
@@ -517,7 +522,8 @@ void Layout::append_paragraph(const Document& doc, size_t paragraph_index, std::
     // Expand only paragraphs containing wide objects; ordinary typing keeps its fast path.
     bool wide = false;
     for (size_t offset = 0; !ordinary && offset < stored.size(); ++offset)
-        if (stored[offset] == U'\t' || (stored[offset] >= 1 && stored[offset] <= 3 && is_field(doc.char_format(paragraph_index, offset)))) wide = true;
+        if (stored[offset] == U'\t' || (is_shown_field(stored[offset]) && is_field(doc.char_format(paragraph_index, offset)) &&
+            (!is_note_number(stored[offset]) || note_number(doc, {paragraph_index, offset}) > 9))) wide = true;
     if (wide) paragraph_lines = expanded_lines(doc, paragraph_index, properties, left, right, first_left);
     if (picture)
         paragraph_lines = picture_lines(doc, paragraph_index, *picture, left, right);
@@ -610,18 +616,21 @@ void Layout::settle_lines(size_t wanted) const {
         used_lines = line.page_used;
         rules = line.page_rules;
         if (line.footnotes) return;
-        // Sections start a new page for now; same-page sections await page formatting.
-        if (line.break_rule) {
+        // Draft has one column: a new-column start uses its next page.
+        if (line.break_rule && line.following_start) {
             ++page_number;
+            if ((line.following_start == 3 && page_number % 2 == 0) ||
+                (line.following_start == 4 && page_number % 2 != 0)) ++page_number;
             used_lines = 0;
-        } else ++used_lines;
+        } else if (!line.break_rule) ++used_lines;
     };
     if (numbered_ && numbered_ < wanted) pass(lines_[numbered_ - 1]);
     for (; numbered_ < wanted; ++numbered_) {
         Line& line = lines_[numbered_];
         const size_t height = static_cast<size_t>(paragraph_heights_[line.paragraph]);
         // A rule after a full page still belongs to that page, without using a line.
-        const bool automatic = !line.break_rule && used_lines >= height;
+        const bool automatic = !line.break_rule && (used_lines >= height ||
+            (used_lines && line.keep && keep_requirement(numbered_, height) > height - used_lines));
         if (automatic) {
             ++page_number;
             used_lines = 0;
@@ -735,7 +744,7 @@ Position Layout::position_at(size_t line, size_t column) const {
     while ((lines_[line].footnotes || lines_[line].blank) && line + 1 < lines_.size()) ++line;
     while (line && (lines_[line].footnotes || lines_[line].blank)) --line;
     const Line& target_line = this->line(line);
-    if (target_line.picture_row) return {target_line.paragraph, column > target_line.picture_width / 2 ? target_line.length : 0};
+    if (target_line.picture_row) return {target_line.paragraph, column > target_line.origin + target_line.picture_width / 2 ? target_line.length : 0};
     // A wrapped line's end belongs to the next line: stop one short of it.
     size_t last_column = target_line.last || target_line.length == 0 ? target_line.length : target_line.length - 1;
     size_t relative = 0;

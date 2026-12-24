@@ -24,6 +24,16 @@ public:
     ~Screen();
 
 private:
+    // Edit selected paragraph properties in one reversible operation.
+    void paragraph_dialog();
+    // Stage tab-stop edits until a single accepted document change.
+    void tabs_dialog();
+    // Edit paragraph borders and shading as one reversible operation.
+    void borders_dialog();
+    // Edit page dimensions and margins for the selected sections.
+    void margins_dialog();
+    // Edit section starts, columns and documented numbering settings.
+    void section_dialog();
     // Apply the Preferences draft only on OK and save accepted changes.
     void preferences_dialog();
     // Save through the safe writer, reporting failure without losing the live choices.
@@ -74,6 +84,7 @@ private:
     bool drawn_layout_selected_ = false; // Clearing a selection must repaint its old highlight.
     std::string drawn_layout_status_; // Printed-page status changes independently of text rows.
     std::vector<LayoutPicture> layout_pictures_; // Visible rows only, never the document tail.
+    std::vector<PageNumberMark> drawn_page_numbers_; // on the sheet edges in view
     std::optional<ui::ViewGeometry> column_geometry_; // Temporary rectangle for Draft's renderer.
     LayoutCanvas* layout_canvas_ = nullptr; // Reused scratch row; owned by this screen.
     // Paint sheet edges and gaps on some screen rows, from the first to one past the last.
@@ -147,6 +158,16 @@ private:
     void command(int id);
     bool confirm_discard();      // true if it's fine to lose unsaved edits
     void do_open();
+    // Puts a chosen file into the text at the cursor.
+    void do_insert_file();
+    void picture_dialog();
+    void page_numbers_dialog();
+    void annotation_dialog();
+    void index_entry_dialog();
+    void heading_dialog();
+    void list_dialog(ListKind kind); // Insert > Index and Table of Contents
+    struct AnnotationChoices { std::string mark; bool date = false, time = false; };
+    AnnotationChoices annotation_; // As last used, until the program closes.
     bool do_save(bool ask_name); // true if saved
     void about();
     void character_dialog();     // Format > Character

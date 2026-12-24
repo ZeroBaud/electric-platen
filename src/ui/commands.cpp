@@ -108,14 +108,38 @@ std::vector<ui::Menu> menus(const ViewSettings& settings, const Editor& editor) 
             {"Pr&eferences...", PREFERENCES, "Chooses screen details and non-printing symbols"},
         }},
         {"&Insert", {
-            {"&Page Break", PAGE_BREAK, "Starts a new page here", true},
+            {"&Break...", PAGE_BREAK, "Ends a page, column or section at the cursor"},
+            editor.in_note() && !editor.in_annotation()
+                ? MenuItem{"Leave Foot&note", FOOTNOTE, "Goes back to the footnote's number in the text"}
+                : MenuItem{"Foot&note", FOOTNOTE, "Adds a number here and lets you write the note", !editor.in_note()},
+            {"&File...", INSERT_FILE, "Puts everything in another file here"},
+            {"Book&mark...", BOOKMARK, "Names a place in the text, to go back to it"},
+            {"Page N&umbers...", PAGE_NUMBERS, "Prints a number on every page"},
+            {"", 0, ""},
+            editor.in_annotation()
+                ? MenuItem{"Leave &Annotation", ANNOTATION, "Goes back to the annotation's number in the text"}
+                : MenuItem{"&Annotation...", ANNOTATION, "Adds a remark with your mark on it", !editor.in_note()},
+            {"&Picture...", PICTURE, "Puts a link to a picture here"},
+            {"", 0, ""},
+            {"Inde&x Entry...", INDEX_ENTRY, "Marks words to be listed in the index", !editor.in_note()},
+            {"&Index...", INDEX, "Makes or updates the index from the marked words"},
+            {"&Heading...", HEADING, "Marks a paragraph for the table of contents", !editor.in_note()},
+            {"Table of &Contents...", CONTENTS, "Makes or updates the list of headings"},
         }},
         {"F&ormat", {
             {"&Character...", CHARACTER, "Font, size, bold, italic, underline"},
             {"&Font", FONT, "Drops the list of fonts"},
             {"&Size", FONT_SIZE, "Drops the list of font sizes"},
-            {"&Paragraph...", PARAGRAPH, "Indents, alignment, spacing", false},
-            {"&Margins...", MARGINS, "Page size and margins", false},
+            {"", 0, ""},
+            {"&Paragraph...", PARAGRAPH, "Indents, alignment, spacing and paragraph keeps"},
+            {"&Tabs...", TABS, "Paragraph tab stops and leaders"},
+            {"&Borders...", BORDERS, "Paragraph borders and shading"},
+            {"", 0, ""},
+            {"S&ection...", SECTION, "Section starts, columns and numbering"},
+            {"&Margins...", MARGINS, "Page size and margins"},
+            {"&Header/Footer...", HEADER_FOOTER, "Running paragraphs and their page positions", false},
+            {"", 0, ""},
+            {"P&osition...", POSITION, "Paragraph frames and page positions", false},
         }},
         {"&Utilities", {
             {"&Spelling...", SPELLING, "Checks spelling", false},
@@ -217,9 +241,40 @@ void Screen::command(int id) {
             break;
         case ABOUT: about(); break;
         case CHARACTER: character_dialog(); break;
+        case PARAGRAPH: paragraph_dialog(); break;
+        case TABS: tabs_dialog(); break;
+        case BORDERS: borders_dialog(); break;
+        case MARGINS: margins_dialog(); break;
+        case SECTION: section_dialog(); break;
         case FONT: format_list(CharacterField::Font); break;
         case FONT_SIZE: format_list(CharacterField::Size); break;
-        case PAGE_BREAK: editor_.page_break(); break;
+        case FOOTNOTE:
+            if (editor_.in_note()) editor_.other_end_of_note();
+            else editor_.insert_note();
+            break;
+        case ANNOTATION:
+            if (editor_.in_note()) editor_.other_end_of_note();
+            else annotation_dialog();
+            break;
+        case PAGE_BREAK:
+            if (editor_.in_note()) {
+                ui::ask(redraw(), "Break", {"A footnote can't hold a break."}, {"OK"});
+            } else if (const auto kind = ui::break_dialog(redraw())) {
+                editor_.insert_break(*kind);
+            }
+            break;
+        case INSERT_FILE: do_insert_file(); break;
+        case PICTURE: picture_dialog(); break;
+        case INDEX_ENTRY: index_entry_dialog(); break;
+        case HEADING: heading_dialog(); break;
+        case INDEX: list_dialog(ListKind::Index); break;
+        case CONTENTS: list_dialog(ListKind::Contents); break;
+        case PAGE_NUMBERS: page_numbers_dialog(); break;
+        case BOOKMARK: {
+            const auto done = ui::bookmark_dialog(redraw(), editor_);
+            if (!done.empty()) message(done);
+            break;
+        }
         case PRINTER_SETUP: printer_dialog(); break;
         default: break;
     }
@@ -268,6 +323,18 @@ void Screen::do_open() {
         message(editor_.style_notice().empty() ? "Opened " + base_name(*path) : editor_.style_notice());
     } catch (const std::exception& error) {
         ui::ask(redraw(), "Open", message_lines(error.what()), {"OK"});
+    }
+}
+
+void Screen::do_insert_file() {
+    const auto path = ui::file_dialog(redraw(), "Insert File", "", nullptr, &last_folder_, starting_folder_);
+    if (!path) return;
+    try {
+        const std::string note = editor_.insert_file(*path);
+        picture_looked_up_.clear();
+        message(note.empty() ? "Inserted " + base_name(*path) : note);
+    } catch (const std::exception& error) {
+        ui::ask(redraw(), "Insert File", message_lines(error.what()), {"OK"});
     }
 }
 

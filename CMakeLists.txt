@@ -18,12 +18,20 @@ endif()
 add_library(ep_core STATIC
   src/core/settings.cpp
   src/core/character.cpp
+  src/core/formatting.cpp
+  src/core/section_formatting.cpp
+  src/core/paragraph_flow.cpp
   src/core/printer.cpp
   src/core/utf8.cpp
   src/core/document.cpp
   src/core/layout.cpp
   src/core/page_view.cpp
   src/core/editing.cpp
+  src/core/inserting.cpp
+  src/core/entries.cpp
+  src/core/marking.cpp
+  src/core/picture_file.cpp
+  src/core/page_numbers.cpp
   src/core/editor.cpp
   src/core/textio.cpp
   src/core/codepage.cpp
@@ -57,12 +65,24 @@ add_library(ep_ui STATIC
   src/ui/page_drawing.cpp
   src/ui/bars_drawing.cpp
   src/ui/commands.cpp
+  src/ui/form_dialog.cpp
+  src/ui/format_paragraph.cpp
+  src/ui/format_tabs.cpp
+  src/ui/format_borders.cpp
+  src/ui/format_margins.cpp
+  src/ui/format_section.cpp
   # Menus, boxes and drawing, which know nothing of the document
   src/ui/tui.cpp
   src/ui/colors.cpp
   src/ui/menu.cpp
   src/ui/dialogs.cpp
   src/ui/drop_list.cpp
+  src/ui/bookmark_dialog.cpp
+  src/ui/picture_dialog.cpp
+  src/ui/page_numbers_dialog.cpp
+  src/ui/annotation_dialog.cpp
+  src/ui/list_dialogs.cpp
+  src/ui/break_dialog.cpp
   src/ui/color_dialog.cpp
   src/ui/file_dialog.cpp
   src/ui/file_mouse.cpp
@@ -87,12 +107,18 @@ target_link_libraries(make_demos PRIVATE ep_core)
 add_executable(demo_tests tests/demo_tests.cpp)
 target_link_libraries(demo_tests PRIVATE ep_core)
 add_test(NAME demos COMMAND demo_tests)
+add_executable(shading_tests tests/shading_tests.cpp)
+target_link_libraries(shading_tests PRIVATE ep_ui)
+add_test(NAME shading COMMAND shading_tests)
+add_executable(insert_tests tests/insert_tests.cpp)
+target_link_libraries(insert_tests PRIVATE ep_core)
+add_test(NAME insert COMMAND insert_tests)
 if(EP_DOS)
   add_executable(dos_screen_tests tests/dos_screen_tests.cpp src/ui/colors.cpp src/ui/tui.cpp src/ui/mouse.cpp)
   target_include_directories(dos_screen_tests PRIVATE src ${CURSES_INCLUDE_DIRS})
   target_link_libraries(dos_screen_tests PRIVATE ep_core ${CURSES_LIBRARIES})
   target_compile_definitions(ep_ui PRIVATE EP_ASSEMBLY=$<BOOL:${EP_ASSEMBLY}>)
-  foreach(screen_target ep dos_screen_tests mouse_tests)
+  foreach(screen_target ep dos_screen_tests mouse_tests shading_tests)
     target_link_options(${screen_target} PRIVATE -Wl,--wrap=refresh,--wrap=wrefresh,--wrap=doupdate)
     target_compile_definitions(${screen_target} PRIVATE EP_ASSEMBLY=$<BOOL:${EP_ASSEMBLY}>)
     if(EP_ASSEMBLY)
@@ -108,14 +134,24 @@ endif()
 if(EP_DOS)
   target_compile_definitions(ep_tests PRIVATE EP_SAMPLES="samples")
   target_compile_definitions(demo_tests PRIVATE EP_DEMOS="demos")
+  target_compile_definitions(insert_tests PRIVATE EP_DEMOS="demos")
 else()
   target_compile_definitions(ep_tests PRIVATE EP_SAMPLES="${CMAKE_SOURCE_DIR}/var/samples/word55")
   target_compile_definitions(demo_tests PRIVATE EP_DEMOS="${CMAKE_SOURCE_DIR}/demos")
+  target_compile_definitions(insert_tests PRIVATE EP_DEMOS="${CMAKE_SOURCE_DIR}/demos")
 endif()
 add_test(NAME core COMMAND ep_tests)
 # Layout has an independent made-up-text test program.
 add_executable(page_view_tests tests/page_view_tests.cpp)
 target_link_libraries(page_view_tests PRIVATE ep_core)
 add_test(NAME page_view COMMAND page_view_tests)
+add_executable(format_tests tests/format_tests.cpp tests/format_margins_tests.cpp tests/format_section_tests.cpp)
+target_link_libraries(format_tests PRIVATE ep_core)
+if(EP_DOS)
+  target_compile_definitions(format_tests PRIVATE EP_FORMAT_SAMPLES="samples")
+else()
+  target_compile_definitions(format_tests PRIVATE EP_FORMAT_SAMPLES="${CMAKE_SOURCE_DIR}/var/samples/word55")
+endif()
+add_test(NAME format COMMAND format_tests)
 
 file(COPY printers DESTINATION "${CMAKE_BINARY_DIR}")

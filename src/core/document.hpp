@@ -36,6 +36,15 @@ using FormatBytes = std::string;
 // its entry in Document::section_format(). These values lie just past the end
 // of Unicode, so no real character can be mistaken for one.
 // Word stores a form feed (character 12) for either explicit break.
+// The character that stands for an automatic footnote number (MS 1989, special character 5).
+constexpr char32_t kNoteNumber = 5;
+// The same for an annotation (special character 4). Word 5.5 counts both kinds together.
+constexpr char32_t kAnnotationNumber = 4;
+constexpr size_t kLongestAnnotationMark = 20; // As much as Word 5.5's box shows.
+constexpr bool is_note_number(char32_t character) { return character == kNoteNumber || character == kAnnotationNumber; }
+// Special characters shown as a value: the page, the date, the time or a footnote's number.
+// Only when the character's formatting marks it as special too: see is_field().
+constexpr bool is_shown_field(char32_t character) { return (character >= 1 && character <= 3) || is_note_number(character); }
 constexpr char32_t kPageBreak = 12;
 // First value beyond Unicode, reserved for a section-property index.
 constexpr char32_t kFirstSectionBreak = 0x110000;
@@ -67,14 +76,14 @@ struct SectionProperties {
     bool auto_page_number = false; // fAutoPgn: print page numbers.
     bool end_footnotes = false; // fEndFtns: footnotes at section end.
     unsigned columns = 1; // cColumns: newspaper column count; omitted means one.
-    uint16_t header_top = 0; // yaRH1: distance in twips.
-    uint16_t footer_top = 0; // yaRH2: distance in twips.
-    uint16_t column_spacing = 0; // dxaColumns: distance in twips.
+    uint16_t header_top = 720; // yaRH1: distance in twips.
+    uint16_t footer_top = 15120; // yaRH2: distance in twips, from the top of the page too.
+    uint16_t column_spacing = 720; // dxaColumns: distance in twips.
     uint16_t gutter = 0; // dxaGutter: distance in twips.
-    uint16_t page_number_top = 0; // yaPgn: distance in twips.
-    uint16_t page_number_left = 0; // xaPgn: distance in twips.
-    uint16_t line_number_distance = 0; // dxaLnn: distance in twips.
-    unsigned line_number_increment = 0; // nLnnMod: line number interval.
+    uint16_t page_number_top = 720; // yaPgn: distance in twips, from the top of the page even at the bottom.
+    uint16_t page_number_left = 10440; // xaPgn: distance in twips.
+    uint16_t line_number_distance = 576; // dxaLnn: distance in twips.
+    unsigned line_number_increment = 1; // nLnnMod: line number interval.
     bool header_overlap = false; // fHardMargTop: allow header overlap.
     bool footer_overlap = false; // fHardMargBottom: allow footer overlap.
     bool page_number_bottom = false; // Word 5.5: place page number at bottom.
@@ -157,6 +166,8 @@ public:
 
     // Bookmark ends, note and sequence marks in one paragraph, without copying its text.
     const std::vector<Anchor>& anchors(size_t paragraph) const { return anchors_[paragraph]; }
+    // Bookmarks are not seen in the text, so changing them needs no new layout.
+    void set_anchors(size_t paragraph, std::vector<Anchor> anchors) { anchors_[paragraph] = std::move(anchors); }
     // Export one paragraph without losing opaque formatting bytes.
     ParagraphData paragraph_data(size_t paragraph) const;
     // Replace complete paragraphs for history and formatted clipboard insertion.
@@ -189,6 +200,8 @@ public:
     }
     const FormatBytes& mark_format(size_t paragraph) const { return char_formats_[mark_format_ids_[paragraph]]; }
     const FormatBytes& para_format(size_t paragraph) const { return para_formats_[para_format_ids_[paragraph]]; }
+    // Intern direct paragraph edits without copying text or character properties.
+    void set_para_format(size_t paragraph, const FormatBytes& format);
 
     // Sections. A section's formatting belongs to the break that ends it, as in
     // Word: these are the file's "SEP" (section properties).
@@ -198,9 +211,16 @@ public:
     char32_t import_section(const SectionProperties& properties);
     // Find the properties for a marker; unknown markers use defaults.
     const SectionProperties& section_format(char32_t section_break) const;
+    // The section break that ends the section at a position; none in the last section.
+    std::optional<Position> section_break_from(Position position) const;
+    // Give the section that ends at this break other properties.
+    void replace_section_break(Position position, const SectionProperties& properties);
     bool has_section_table = false; // Whether SETB existed, even without explicit breaks.
-    bool has_final_section = false; // An imported last section had its own properties.
+    // The last section has no break here: its properties are kept beside the text. A Word file
+    // does end it with a break, followed by an empty paragraph whose formats are kept too.
+    bool has_final_section = false; // The last section has its own properties.
     SectionProperties final_section; // SEP for text after the last explicit section break.
+    FormatBytes closing_mark_format, closing_para_format; // Of the paragraph behind the closing break.
     // What starts after the section break at `position`.
     SectionStart section_after(Position position) const;
 

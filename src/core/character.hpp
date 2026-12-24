@@ -39,4 +39,7 @@ FormatBytes character_change(FormatBytes format, CharacterField field, int new_v
 // character a field, such as the date (see is_field in worddoc.hpp).
 FormatBytes without_field_mark(FormatBytes format);
 
+// The opposite: marks a character as a field, so that it shows a number or a date.
+FormatBytes with_field_mark(FormatBytes format);
+
 }  // namespace ep

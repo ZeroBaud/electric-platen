@@ -22,8 +22,20 @@ struct ViewPage {
     size_t next = 0; // First wrapped line on the following page.
     size_t top = 0; // Sheet row at the page's upper edge.
     int height = 54; // Body rows; two margin rows and two gap rows follow.
+    size_t number = 1; // The page's own number, which a section can restart.
+    PageNumbering numbering; // Where and how it is printed, set by the section at the top of the page.
     std::vector<PageLine> lines; // Rectangles in reading order for navigation.
 };
+
+// A page's number as it stands on the edge of the sheet; the text is empty when none is printed.
+struct PageNumberMark {
+    size_t row = 0; // Sheet row of the page's top or bottom edge.
+    int column = 0; // Where the first digit stands, counted from the edge of the sheet.
+    std::string text;
+    bool operator==(const PageNumberMark&) const = default;
+};
+// `width` is the number of characters across the text of the sheet.
+PageNumberMark page_number_mark(const ViewPage& page, int width);
 
 class PageView {
 public:
