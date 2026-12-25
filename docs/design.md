@@ -74,7 +74,7 @@ Steps:
 3. **Built:** menus, dialog boxes, selecting text, cut, copy and paste, letter and paragraph formatting,
    and the File menu's New, Open, Save and Save As.
 
-   Then the storage was changed to the one above. `EP.EXE` is 267 KB, of which about 190 KB are in memory at a time. On a PC with 384 KB, about 103 KB stay free with a document
+   Then the storage was changed to the one above. `EP.EXE` is 285 KB, of which only part is in memory at a time. On a PC with 384 KB, about 96 KB stay free with a document
    open, whatever its length. On a slow 386 in DOSBox-X a letter takes 20 to 30 ms, Enter and Page Down 40 to 90, Page Up 90 to 160; Word 5.5 takes
    10 to 20, 20 to 105 and 50 to 100. Saving 70,000 paragraphs takes both about 100 seconds.
    **Built since:** Format Tabs, Tabs on Ruler, Borders, Section, Margins, Header/Footer and Position. They give the same
@@ -83,6 +83,9 @@ Steps:
    Also the lists of fonts and sizes and Printer Setup. `printer.c` reads a description once and keeps only the fonts' names;
    printing will read the letter widths when it needs them. Without the folder `printers` the built-in TTY is used, so `EP.EXE` still
    works alone. `settings.c` keeps the chosen printer in the same `ep.ini` as the C++ version and leaves its other lines alone.
+   Also the simple inserts: Break, Footnote, Annotation, File, Bookmark, Page Numbers and Picture (`insert.c` changes the document,
+   `insert_boxes.c` asks, `insert_commands.c` connects them to the menu). A file whose letters the document's code page
+   lacks is refused. If the file uses another style sheet than the document, a message says that its styles now follow the document's.
    **Agreed difference:** Format Character of a selection that isn't all alike shows `[-]`, or an empty field, for what is mixed; the C++
    version showed the first letter's setting. In every box a mixed check box goes from `[-]` to On, Off and back to `[-]`, which
    leaves the text as it is. Word 5.5 shows `[-]` too, but then for every check box.

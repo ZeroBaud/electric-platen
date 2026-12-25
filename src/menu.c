@@ -41,14 +41,14 @@ static const Item items_2[] = {
     {"Pr&eferences...", COMMAND_NONE, "Chooses screen details and non-printing symbols", ""},
 };
 static const Item items_3[] = {
-    {"&Break...", COMMAND_NONE, "Ends a page, column or section at the cursor", ""},
-    {"Foot&note", COMMAND_NONE, "Adds a number here and lets you write the note", ""},
-    {"&File...", COMMAND_NONE, "Puts everything in another file here", ""},
-    {"Book&mark...", COMMAND_NONE, "Names a place in the text, to go back to it", ""},
-    {"Page N&umbers...", COMMAND_NONE, "Prints a number on every page", ""},
+    {"&Break...", COMMAND_BREAK, "Ends a page, column or section at the cursor", ""},
+    {"Foot&note", COMMAND_FOOTNOTE, "Adds a number here and lets you write the note", ""},
+    {"&File...", COMMAND_INSERT_FILE, "Puts everything in another file here", ""},
+    {"Book&mark...", COMMAND_BOOKMARK, "Names a place in the text, to go back to it", ""},
+    {"Page N&umbers...", COMMAND_PAGE_NUMBERS, "Prints a number on every page", ""},
     {"", COMMAND_NONE, "", ""},
-    {"&Annotation...", COMMAND_NONE, "Adds a remark with your mark on it", ""},
-    {"&Picture...", COMMAND_NONE, "Puts a link to a picture here", ""},
+    {"&Annotation...", COMMAND_ANNOTATION, "Adds a remark with your mark on it", ""},
+    {"&Picture...", COMMAND_PICTURE, "Puts a link to a picture here", ""},
     {"", COMMAND_NONE, "", ""},
     {"Inde&x Entry...", COMMAND_NONE, "Marks words to be listed in the index", ""},
     {"&Index...", COMMAND_NONE, "Makes or updates the index from the marked words", ""},
@@ -92,6 +92,16 @@ static const Menu menus[] = {
     {"&Utilities", items_5, 2},
     {"&Help", items_6, 1},
 };
+
+/* What a command is called while it does its opposite. */
+static const Item leave_note = {"Leave Foot&note", COMMAND_FOOTNOTE, "Goes back to the footnote's number in the text", ""};
+static const Item leave_annotation = {"Leave &Annotation", COMMAND_ANNOTATION, "Goes back to the annotation's number in the text", ""};
+
+/* An item as it is now. */
+static const Item *present_item(const Item *item, const int *usable) {
+    if (item->command == COMMAND_NONE || usable[item->command] != OTHER_LABEL) return item;
+    return item->command == COMMAND_FOOTNOTE ? &leave_note : &leave_annotation;
+}
 
 /* Compare shortcut letters without depending on the current locale. */
 static uint32_t lower_letter(uint32_t key) {
@@ -196,13 +206,13 @@ static void draw_help(const Item *item, const int *usable) {
 }
 
 /* Measure the labels and shortcut names, including borders and toggle space. */
-static void items_area(int number, int *left, int *width) {
+static void items_area(int number, const int *usable, int *left, int *width) {
     int rows, columns, index, column;
     const Menu *menu = &menus[number];
     *width = 0;
     screen_size(&rows, &columns);
     for (index = 0; index < menu->count; ++index) {
-        const Item *item = &menu->items[index];
+        const Item *item = present_item(&menu->items[index], usable);
         int needed = label_width(item->label);
         if (*item->key) needed += (int)strlen(item->key) + 3;
         if (needed > *width) *width = needed;
@@ -233,7 +243,7 @@ static void draw_items(int number, int chosen, int left, int width, const int *u
     int index;
     const Menu *menu = &menus[number];
     for (index = 0; index < menu->count; ++index) {
-        const Item *item = &menu->items[index];
+        const Item *item = present_item(&menu->items[index], usable);
         int enabled = available(item, usable), row = index + 1;
         Colors colors = color_for(index == chosen ? COLOR_MENU_CHOSEN :
                                   enabled ? COLOR_MENU : COLOR_MENU_GRAYED);
@@ -247,7 +257,7 @@ static void draw_items(int number, int chosen, int left, int width, const int *u
                    color_for(index == chosen ? COLOR_MENU_CHOSEN_LETTER : COLOR_MENU_LETTER) : colors);
         screen_write(row, left + width - 2 - (int)strlen(item->key), item->key, strlen(item->key), colors);
     }
-    draw_help(&menu->items[chosen], usable);
+    draw_help(present_item(&menu->items[chosen], usable), usable);
 }
 
 /* Move through every item, including grayed commands, skipping only separators. */
@@ -274,7 +284,7 @@ int menu_run(uint32_t first_key, const int *usable, void (*redraw)(void *), void
             draw_bar(number);
             screen_cursor(-1, 0);
             if (opened) {
-                items_area(number, &left, &width);
+                items_area(number, usable, &left, &width);
                 draw_panel(left, menus[number].count + 1, width);
             }
             repaint = 0;

@@ -24,7 +24,7 @@ See [where it stands](#where-it-stands).
 
 **Electric Platen is being written again in C**, because this version, in C++, needs too much
 memory for a DOS PC with 4 MB. Version 0.5.0 is no longer developed, but it is the one to use:
-the [C version](#the-c-version) can open, edit, format and save so far, but has no Insert menu, Layout view or Print Preview yet.
+the [C version](#the-c-version) can open, edit, format and save so far, and make most inserts, but has no index, table of contents, Layout view or Print Preview yet.
 Its code is in [`archive/cpp`](archive/cpp).
 
 ## Features
@@ -143,7 +143,7 @@ length hardly matters: a document of 70,000 paragraphs opens, can be edited and 
 run in DOSBox-X only, not yet on a real PC.
 
 Built so far: start, open and save Word for DOS and plain text files, also under another name; type in it with undo and redo, cut, copy and paste, format
-letters, paragraphs and sections, use and change style sheets, and save it. Footnotes and bookmarks in the file are kept. Draft view shows where
+letters, paragraphs and sections, use and change style sheets, and save it; insert breaks, footnotes, annotations, files, bookmarks, page numbers and links to pictures. Draft view shows where
 pages end, and the status bar the page and line. What the menus show in
 grey isn't built. F2 and F4 drop the lists of fonts and sizes. File > Printer Setup chooses whose fonts those are, if the folder
 `printers` is beside the program; its choice is kept in `ep.ini`, on DOS beside the program and on Linux in
@@ -276,6 +276,10 @@ and Codex (OpenAI).
 
 The letters in the graphical Print Preview are the [Liberation Fonts](https://github.com/liberationfonts/liberation-fonts),
 under the SIL Open Font License 1.1 ([fonts/LICENSE.txt](fonts/LICENSE.txt)).
+
+The MS-DOS program is built with [Open Watcom](https://github.com/open-watcom/open-watcom-v2) and contains
+parts of its run-time library, copyright Open Watcom Contributors and Sybase, Inc., under the Sybase Open Watcom Public
+License 1.0. Their source code is available there under that license. `NOTICE` has the details and must go along with `EP.EXE`.
 
 Published palettes (intermediate shades are our own):
 

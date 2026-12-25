@@ -19,6 +19,21 @@ Additional term under section 7(b) of the GNU GPL version 3:
   credits next to it, and may change the program's name, but may not remove
   or obscure this attribution.
 
+The MS-DOS program EP.EXE is built with Open Watcom and contains parts of its
+run-time library, unmodified:
+
+  Open Watcom C/C++ Run-Time system. Copyright (c) Open Watcom Contributors
+  2002-2026. Portions Copyright (c) 1983-2002 Sybase, Inc. All Rights Reserved.
+
+  Those parts are under the Sybase Open Watcom Public License version 1.0.
+  Their source code is available under the terms of that license, which is
+  with it, at https://github.com/open-watcom/open-watcom-v2
+  They come "AS IS", WITHOUT WARRANTY OF ANY KIND; Sybase and all contributors
+  disclaim all warranties and liability, as that license says.
+
+They are the compiler's own libraries ("System Libraries" in section 1 of the
+GNU GPL version 3). Pass this file on together with EP.EXE.
+
 Microsoft, MS-DOS, Windows and Word are trademarks of Microsoft Corporation.
 Electric Platen is not made by or connected with Microsoft. It contains no
 Microsoft code; it reads and writes the Word for DOS file format so that old

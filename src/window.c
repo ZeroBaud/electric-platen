@@ -1,4 +1,5 @@
 /* Typing in Draft view. Only the visible lines are kept, as places in the text. */
+#include "insert.h"
 #include "window.h"
 #include "format_box.h"
 #include "paragraph_boxes.h"
@@ -449,6 +450,19 @@ static int is_in_picture(const Window *window, uint32_t place) {
     return line->picture_rows && place >= line->start && place <= line->end;
 }
 
+/* Finds the picture that Backspace or Delete would touch, because it goes as a whole. Returns 0 if there is none. */
+static int picture_beside(Window *window, int is_backspace, uint32_t *from, uint32_t *to) {
+    TextLine line = window->rows[window->cursor_row].line;
+    if (is_backspace) { /* The cursor after a picture stands at the start of its caption. */
+        if (!window->cursor || window->cursor != line.start) return 0;
+        line = line_from(&window->breaker, line_containing(&window->breaker, window->cursor - 1));
+    }
+    if (!line.picture_rows || window->cursor != (is_backspace ? line.end : line.start)) return 0;
+    *from = line.start;
+    *to = line.end;
+    return 1;
+}
+
 /* One letter, mark or break to the left. A picture counts as one letter. */
 static void move_left(Window *window) {
     TextReader *text = &window->breaker.text;
@@ -571,8 +585,14 @@ static void follow_edit(Window *window, uint32_t old_length, int is_simple, uint
     if (window->top != old_top && !is_mark) forget_rows(window);
 }
 
+void follow_insertion(Window *window, uint32_t old_length) {
+    window->is_selecting = 0;
+    window->wanted_column = -1;
+    follow_edit(window, old_length, 0, 0);
+}
+
 /* Explains why something couldn't be done. */
-static void explain(Window *window, int result) {
+void explain(Window *window, int result) {
     if (result == EDIT_NO_ROOM) window->message = "There isn't enough memory or disk space for that.";
     if (result == EDIT_WRONG_LETTER) window->message = "This code page has no such letter.";
     if (result == EDIT_BLOCKED) window->message = "That would mix a footnote with other text.";
@@ -586,8 +606,9 @@ static void type_key(Window *window, uint32_t key) {
     const uint32_t old_length = editor->document.length, before = window->cursor;
     const int is_backspace = key == 8 || key == 127, is_history = key == 26 || key == 25;
     uint32_t from, to, place = before;
-    const int is_selected = selection_range(window, &from, &to);
+    int is_selected = selection_range(window, &from, &to);
     int result, is_simple = 0;
+    if (!is_selected && (is_backspace || key == KEY_DELETE)) is_selected = picture_beside(window, is_backspace, &from, &to);
     if (key == 13) {
         is_simple = !is_selected;
         result = edit_enter_over(editor, &window->cursor, from, to);
@@ -705,7 +726,8 @@ static void use_printer_box(Window *window) {
 /* Opens the menus. Returns the key that does the same as the chosen command, or KEY_NONE. */
 static uint32_t use_menu(Window *window, uint32_t key) {
     static const uint8_t keys[COMMANDS] = {0, 19, 17, 26, 25, 0, 0, 24, 3, 22, 1, 0, 0, 0, 14, 15, 0};
-    int usable[COMMANDS] = {0, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}, command;
+    int usable[COMMANDS] = {0, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}, command;
+    const int note = note_around(window->editor, window->cursor);
     uint32_t from, to;
     usable[COMMAND_CUT] = usable[COMMAND_COPY] = selection_range(window, &from, &to);
     usable[COMMAND_UNDO] = window->editor->done != NO_CHANGE;
@@ -715,6 +737,11 @@ static uint32_t use_menu(Window *window, uint32_t key) {
     usable[COMMAND_RULER] += window->has_ruler;
     usable[COMMAND_RIBBON] += window->has_ribbon;
     usable[COMMAND_STATUS_BAR] += window->has_status_bar;
+    /* In a note's text one of the two leaves it, and the other can't be used. */
+    if (note) {
+        usable[COMMAND_FOOTNOTE] = note == IN_FOOTNOTE ? OTHER_LABEL : 0;
+        usable[COMMAND_ANNOTATION] = note == IN_ANNOTATION ? OTHER_LABEL : 0;
+    }
     command = menu_run(key, usable, redraw_all, window);
     if (command == COMMAND_RULER) window->has_ruler = !window->has_ruler;
     if (command == COMMAND_RIBBON) window->has_ribbon = !window->has_ribbon;
@@ -723,6 +750,7 @@ static uint32_t use_menu(Window *window, uint32_t key) {
     if (command == COMMAND_SAVE_AS) save_command(window, 1);
     if (command == COMMAND_FONT || command == COMMAND_FONT_SIZE) use_font_list(window, command == COMMAND_FONT ? FONT_NUMBER : SIZE_HALF_POINTS);
     if (command == COMMAND_PRINTER_SETUP) use_printer_box(window);
+    if (command >= COMMAND_BREAK && command <= COMMAND_PICTURE) insert_command(window, command);
     if (command == COMMAND_RULER_TABS) set_ruler_tabs(window, from, to);
     if (command >= COMMAND_DEFINE_STYLES && command <= COMMAND_ATTACH_STYLES) {
         if (command == COMMAND_ATTACH_STYLES) attach_styles_command(window);

@@ -17,7 +17,7 @@
 
 enum { NAME_FOCUS, FOLDER_FOCUS, FILE_FOCUS, TYPE_FOCUS, ACCEPT_FOCUS, CANCEL_FOCUS, FOCUS_COUNT };
 enum { ENTRY_UP, ENTRY_FOLDER, ENTRY_SEPARATOR, ENTRY_PLACE, ENTRY_FILE };
-enum { FILTER_DOCUMENTS, FILTER_WORD, FILTER_TEXT, FILTER_ALL, FILTER_STYLES };
+enum { FILTER_DOCUMENTS, FILTER_WORD, FILTER_TEXT, FILTER_ALL, FILTER_STYLES, FILTER_PICTURES };
 /* The growth allowance also fits below a 64 KB allocation on hosts with wider size_t. */
 enum { LIST_BYTES = 58000 };
 
@@ -49,6 +49,10 @@ static const BoxKind box_kinds[] = {
      {FILTER_STYLES, FILTER_ALL, 0, 0}, 2, 0, ACCEPT_HINT("Attach")},
     {"Save Styles As", "Save", {"Style sheets", "All files", NULL, NULL, NULL}, ".STY",
      {FILTER_STYLES, FILTER_ALL, 0, 0}, 2, 0, ACCEPT_HINT("Save")},
+    {"Insert File", "Insert", {"Documents", "Word", "Text", "All files", NULL}, NULL,
+     {FILTER_DOCUMENTS, FILTER_WORD, FILTER_TEXT, FILTER_ALL}, 4, 0, ACCEPT_HINT("Insert")},
+    {"Insert Picture", "Insert", {"Pictures", "All files", NULL, NULL, NULL}, NULL,
+     {FILTER_PICTURES, FILTER_ALL, 0, 0}, 2, 0, ACCEPT_HINT("Insert")},
 };
 
 typedef struct {
@@ -91,6 +95,12 @@ static const char *name_ending(const char *name) {
 /* Filters affect discovered files only; typed names always remain available. */
 static int matches_filter(const char *name, int type) {
     const char *ending = name_ending(name);
+    if (type == FILTER_PICTURES) {
+        static const char *const endings[] = {".scr", ".pcx", ".tif", ".tiff", ".pic", ".plt", ".hgl", ".eps", ".ps", NULL};
+        int index;
+        for (index = 0; endings[index]; ++index) if (!folded_compare(ending, endings[index])) return 1;
+        return 0;
+    }
     if (type == FILTER_STYLES) return !folded_compare(ending, ".sty");
     return type == FILTER_ALL || (type != FILTER_TEXT && !folded_compare(ending, ".doc")) ||
            (type != FILTER_WORD && !folded_compare(ending, ".txt"));
@@ -640,7 +650,7 @@ int file_box(const Backdrop *backdrop, int kind, char path[PATH_ROOM], int *is_t
     memset(box, 0, sizeof *box);
     box->kind = &box_kinds[kind];
     box->saving = box->kind->saving;
-    box->type = box->saving ? (is_text && *is_text != 0) : chosen_filter[kind];
+    box->type = box->saving ? (is_text && *is_text != 0) : chosen_filter[kind == BOX_INSERT_FILE ? BOX_OPEN : kind];
     box->error = "";
     if (!folder_current(box->folder, PATH_ROOM)) { memory_free(box); return 0; }
     strcpy(box->name, path);
@@ -659,7 +669,7 @@ int file_box(const Backdrop *backdrop, int kind, char path[PATH_ROOM], int *is_t
     box->cursor = strlen(box->name);
     result = box_run(box, backdrop, path);
     if (box->saving) { if (is_text) *is_text = box->type; }
-    else chosen_filter[kind] = (uint8_t)box->type;
+    else chosen_filter[kind == BOX_INSERT_FILE ? BOX_OPEN : kind] = (uint8_t)box->type;
     list_free(&box->list);
     memory_free(box);
     return result;

@@ -1,5 +1,5 @@
 /* Editing a list of pieces, and a history that keeps the pieces and links each change took away. */
-#include "edit.h"
+#include "edit_parts.h"
 #include "styles.h"
 #include "style_files.h"
 #include "codepage.h"
@@ -7,8 +7,6 @@
 #include "store.h"
 #include <string.h>
 
-enum { TYPE_STEP = 1, BACK_STEP, DELETE_STEP, SINGLE_STEP, SECTION_STEP /* Only section formats changed, from its place on. */,
-       STYLE_STEP /* Another style sheet; each side's pieces.place is where its attachment is stored. */ };
 enum { TYPED_ROOM = STORE_PAGE, MOST_MERGED = 25, SPECIAL_MARK_BYTE = 3, SPECIAL_MARK = 0x40, FIRST_REAL_LETTER = 128 };
 
 /* How the links around a replaced stretch behave. */
@@ -20,25 +18,6 @@ enum {
     SAME_TEXT            /* The text stays, only its formats change. */
 };
 
-/* A stretch of text and what comes in its place. */
-typedef struct {
-    uint32_t from, to, inserted;
-    Piece before, after; /* Left out if their length is 0; the list goes between them. */
-    StoredList pieces;
-    StoredList links;    /* Their places count from `from`. */
-    uint32_t first_note; /* AT_LAST_NOTE: footnotes from here on go. */
-    uint16_t paragraph_format, mark_format; /* Of the last paragraph from now on. */
-    uint8_t behaviour, is_split;
-} Replacement;
-
-/* What was last cut or copied. The texts of its footnotes stand apart, without the last one's mark. */
-typedef struct {
-    StoredList pieces, links, note_pieces, note_links;
-    uint32_t length, note_length;
-    uint16_t note_paragraph_format, note_mark_format;
-    uint16_t files;      /* A bit for each file that is kept open for it. */
-    int code_page, is_full;
-} Clipping;
 static Clipping clipping;
 
 /* ---- Lists in the scratch file ---- */
@@ -162,7 +141,7 @@ static int store_pieces(const Document *document, uint32_t from, uint32_t to, St
     return store_changed_pieces(document, from, to, 0, NULL, 0, list, files);
 }
 
-static int store_links(const Link *links, size_t count, StoredList *list) {
+int store_links(const Link *links, size_t count, StoredList *list) {
     list->count = (uint32_t)count;
     list->place = count ? list_room((uint32_t)(count * sizeof *links)) : 0;
     return !count || (list->place != NO_ROOM && store_write(list->place, links, count * sizeof *links));
@@ -518,7 +497,7 @@ static int apply(Editor *editor, const Replacement *edit, uint32_t cursor_before
 }
 
 /* Sets up a replacement that leaves the last paragraph's formats alone. */
-static void begin_replacement(const Document *document, Replacement *edit, uint32_t from, uint32_t to) {
+void begin_replacement(const Document *document, Replacement *edit, uint32_t from, uint32_t to) {
     memset(edit, 0, sizeof *edit);
     edit->from = from;
     edit->to = to;
@@ -536,7 +515,7 @@ typedef struct {
 } NoteRange;
 
 /* The place of a footnote's text by its order, or the document's end. */
-static uint32_t note_place(const Document *document, size_t ordinal) {
+uint32_t note_place(const Document *document, size_t ordinal) {
     size_t number;
     for (number = 0; number < document->link_count; ++number)
         if (document->links[number].kind == NOTE_TEXT && !ordinal--) return document->links[number].place;
@@ -558,7 +537,7 @@ static void find_notes(const Document *document, uint32_t from, uint32_t to, Not
 }
 
 /* 1 if a stretch of text runs into another footnote, or from the main text into one. */
-static int crosses_note(const Document *document, uint32_t from, uint32_t to) {
+int crosses_note(const Document *document, uint32_t from, uint32_t to) {
     size_t number;
     for (number = first_link_from(document, from + 1); number < document->link_count && document->links[number].place <= to; ++number)
         if (document->links[number].kind == NOTE_TEXT) return 1;
@@ -566,7 +545,7 @@ static int crosses_note(const Document *document, uint32_t from, uint32_t to) {
 }
 
 /* The two bytes of a paragraph mark with these formats, as a piece. Returns 0 without room. */
-static int make_mark(Piece *piece, unsigned letters, unsigned paragraphs) {
+int make_mark(Piece *piece, unsigned letters, unsigned paragraphs) {
     static const uint8_t mark[] = {LETTER_CR, LETTER_LF};
     memset(piece, 0, sizeof *piece);
     piece->place = store_add(mark, sizeof mark);
@@ -639,7 +618,7 @@ static int replace_notes(Editor *editor, uint32_t cursor, const NoteRange *notes
 }
 
 /* Applies a replacement in the text, together with the footnotes that go or come with it. */
-static int replace_with_notes(Editor *editor, uint32_t *cursor, const Replacement *edit, unsigned kind, const Clipping *pasted) {
+int replace_with_notes(Editor *editor, uint32_t *cursor, const Replacement *edit, unsigned kind, const Clipping *pasted) {
     const uint32_t before = *cursor, after = edit->from + edit->inserted;
     Replacement text = *edit;
     NoteRange notes;
@@ -686,7 +665,7 @@ static unsigned format_at(TextReader *reader, uint32_t place) {
 }
 
 /* 1 if a letter behind an annotation's number belongs to its mark: Word gives it the number's style, and it may be raised. */
-static int in_annotation_mark(TextReader *reader, uint32_t place) {
+int in_annotation_mark(TextReader *reader, uint32_t place) {
     enum { ANNOTATION_STYLE = 0x35 };
     size_t length;
     const uint8_t *bytes = format_bytes(LETTER_FORMATS, letter_format_at(reader, place, NULL), &length);
@@ -724,7 +703,7 @@ static unsigned neighbour_format(const Editor *editor, uint32_t place) {
 
 /* The format for a letter typed over a stretch: that of the first letter or mark it replaces, or else its
    neighbour's. A footnote number's special mark is taken off. Returns -1 without memory. */
-static int typed_format(const Editor *editor, uint32_t from, uint32_t to) {
+int typed_format(const Editor *editor, uint32_t from, uint32_t to) {
     TextReader reader;
     unsigned format = neighbour_format(editor, from);
     uint8_t bytes[255];
@@ -775,7 +754,7 @@ int edit_enter(Editor *editor, uint32_t *cursor) { return edit_enter_over(editor
 
 /* The letter format for a mark that Enter types: that of the paragraph's own mark, or if that is far away,
    which would mean reading a long way, the one the letters have here. */
-static unsigned mark_format(TextReader *reader, uint32_t place) {
+unsigned mark_format(TextReader *reader, uint32_t place) {
     enum { FAR_AHEAD = 1000 };
     uint32_t scan = place;
     while (scan < place + FAR_AHEAD) {
@@ -870,7 +849,7 @@ int edit_delete(Editor *editor, uint32_t *cursor) {
 /* ---- Cutting, copying and pasting ---- */
 
 /* Lets go of the files that a clipping keeps open. */
-static void release_clipping(Clipping *old) {
+void release_clipping(Clipping *old) {
     int file;
     for (file = 1; file < MOST_FILES; ++file) if (old->files >> file & 1) store_release_file(file);
     memset(old, 0, sizeof *old);
@@ -923,7 +902,8 @@ static int copy_notes(const Document *document, const NoteRange *notes, Clipping
         copy_links(document, notes->start, end, 1, &copy->note_links);
 }
 
-int edit_copy(const Editor *editor, uint32_t from, uint32_t to) {
+/* Copies a stretch of text into a clipping of its own, and keeps the files open that it comes from. */
+int make_clipping(const Editor *editor, uint32_t from, uint32_t to, Clipping *result) {
     const Document *document = &editor->document;
     Clipping copy;
     NoteRange notes;
@@ -940,6 +920,14 @@ int edit_copy(const Editor *editor, uint32_t from, uint32_t to) {
         !copy_links(document, from, to, 0, &copy.links) || (notes.count && !copy_notes(document, &notes, &copy))) return EDIT_NO_ROOM;
     copy.files &= (uint16_t)~1u; /* The scratch file is always open. */
     for (file = 1; file < MOST_FILES; ++file) if (copy.files >> file & 1) store_use_file(file);
+    *result = copy;
+    return EDIT_DONE;
+}
+
+int edit_copy(const Editor *editor, uint32_t from, uint32_t to) {
+    Clipping copy;
+    const int result = make_clipping(editor, from, to, &copy);
+    if (result != EDIT_DONE) return result;
     release_clipping(&clipping);
     clipping = copy;
     return EDIT_DONE;
@@ -1004,8 +992,13 @@ static int translate_list(StoredList *list, int from_page, int to_page) {
 }
 
 int edit_paste(Editor *editor, uint32_t *cursor, uint32_t from, uint32_t to) {
+    return paste_clipping(editor, cursor, from, to, &clipping, NULL);
+}
+
+/* Puts a clipping in the place of a stretch, with one more piece behind it unless `after` is NULL. */
+int paste_clipping(Editor *editor, uint32_t *cursor, uint32_t from, uint32_t to, const Clipping *source, const Piece *after) {
     Document *document = &editor->document;
-    Clipping pasted = clipping;
+    Clipping pasted = *source;
     Replacement edit;
     int result = EDIT_DONE;
     if (!pasted.is_full) return EDIT_NOTHING;
@@ -1019,6 +1012,10 @@ int edit_paste(Editor *editor, uint32_t *cursor, uint32_t from, uint32_t to) {
     edit.pieces = pasted.pieces;
     edit.links = pasted.links;
     edit.inserted = pasted.length;
+    if (after) {
+        edit.after = *after;
+        edit.inserted += after->length;
+    }
     return replace_with_notes(editor, cursor, &edit, SINGLE_STEP, &pasted);
 }
 
@@ -1094,6 +1091,19 @@ static int format_stretch(Editor *editor, uint32_t cursor, Replacement *edit, in
     edit->inserted = edit->to - edit->from + edit->after.length;
     if (!store_changed_pieces(&editor->document, edit->from, edit->to, table, changes, count, &edit->pieces, NULL)) return EDIT_NO_ROOM;
     return apply(editor, edit, cursor, cursor, SINGLE_STEP, 0);
+}
+
+/* The format that letters at a place have after a change of theirs, or -1. */
+int letters_changed(const Editor *editor, uint32_t place, unsigned format, const int *values) {
+    const unsigned sheet = editor->document.shown_sheet;
+    FormatChange wanted;
+    TextReader reader;
+    int change;
+    wanted.kind = CHANGE_VALUES;
+    memcpy(wanted.values, values, sizeof wanted.values);
+    reader_begin(&reader, &editor->document, place);
+    change = add_changes(LETTER_FORMATS, sheet, letters_around(&reader, sheet, place), 0, &wanted, 1);
+    return change < 0 ? -1 : format_changed(LETTER_FORMATS, format, (unsigned)change, NULL);
 }
 
 int edit_format_letters(Editor *editor, uint32_t cursor, uint32_t from, uint32_t to, const int *values) {
@@ -1228,7 +1238,7 @@ void edit_paragraph_values(const Editor *editor, uint32_t from, uint32_t to, int
 typedef struct { size_t first, behind; int has_final; } SectionRange;
 
 /* The number of the first link behind a place that ends a section, or the number of links. */
-static size_t find_section_end(const Document *document, uint32_t place) {
+size_t find_section_end(const Document *document, uint32_t place) {
     size_t number = first_link_from(document, place + 1);
     while (number < document->link_count && document->links[number].kind != SECTION_END) ++number;
     return number;
@@ -1244,7 +1254,7 @@ static size_t closing_section_end(const Document *document) {
 }
 
 /* The link that ends the section of a place, or the number of links if it is the last one. */
-static size_t section_of(const Document *document, uint32_t place) {
+size_t section_of(const Document *document, uint32_t place) {
     const size_t number = find_section_end(document, place);
     return number < document->link_count ? number : closing_section_end(document);
 }
@@ -1262,7 +1272,7 @@ static void find_sections(const Document *document, uint32_t from, uint32_t to, 
 }
 
 /* All settings of the section that a link ends, or of the last one. */
-static void read_section(const Document *document, size_t link, uint8_t *section) {
+void read_section(const Document *document, size_t link, uint8_t *section) {
     enum { AT_LEFT = 12, AT_WIDTH = 14, INCH = 1440, TEXT_WIDTH = 9360 };
     unsigned format = 0;
     size_t length, number;
@@ -1291,9 +1301,9 @@ static int next_section(const Document *document, const SectionRange *range, siz
     return 0;
 }
 
-void edit_section_values(const Editor *editor, uint32_t from, uint32_t to, int is_margin, int32_t *values) {
+void edit_section_values(const Editor *editor, uint32_t from, uint32_t to, int group, int32_t *values) {
     const Document *document = &editor->document;
-    const int count = is_margin ? (int)MARGIN_VALUES : (int)SECTION_VALUES;
+    const int count = section_value_count(group);
     uint8_t section[SECTION_SIZE];
     SectionRange range;
     size_t link;
@@ -1303,7 +1313,7 @@ void edit_section_values(const Editor *editor, uint32_t from, uint32_t to, int i
     do {
         read_section(document, link, section);
         for (value = 0; value < count; ++value) {
-            const int32_t setting = section_setting(section, is_margin, value);
+            const int32_t setting = section_setting(section, group, value);
             if (!found) values[value] = setting;
             else if (values[value] != setting) values[value] = SECTION_MIXED;
         }
@@ -1339,28 +1349,26 @@ static int put_section(const Document *document, SectionEdit *edit, size_t link,
     return 1;
 }
 
-/* Puts the prepared sections into the document as a step of the history. */
-static int apply_sections(Editor *editor, uint32_t cursor, const SectionEdit *edit, int with_previous) {
+/* A step of the history that changes only links, or the last section's format. */
+int change_links(Editor *editor, uint32_t cursor, const LinkChange *wanted, unsigned kind, int with_previous) {
     Document *document = &editor->document;
-    const size_t first = edit->range.first, count = edit->range.behind - first;
-    size_t before = first;
     Change change;
     memset(&change, 0, sizeof change);
-    while (before && document->links[before - 1].kind != SECTION_END) --before;
-    change.from = before ? document->links[before - 1].place : 0;
-    change.first_link = (uint32_t)first;
+    change.from = wanted->from;
+    change.first_link = (uint32_t)wanted->first;
     change.cursor_before = change.cursor_after = cursor;
-    change.kind = SECTION_STEP;
+    change.kind = (uint8_t)kind;
     change.with_previous = (uint8_t)with_previous;
     change.old_side.paragraph_format = change.new_side.paragraph_format = document->last_paragraph_format;
     change.old_side.mark_format = change.new_side.mark_format = document->last_mark_format;
     change.old_side.final_section = document->final_section;
-    change.new_side.final_section = edit->final_section;
-    change.new_side.links.count = (uint32_t)count;
-    if (!reserve_record(editor) || !store_links(document->links + first, count, &change.old_side.links)) return EDIT_NO_ROOM;
-    if (count) memcpy(document->links + first, edit->links, count * sizeof *edit->links);
-    document->final_section = edit->final_section;
-    note_change(editor, change.from, document->length);
+    change.new_side.final_section = wanted->final_section;
+    change.new_side.links.count = (uint32_t)wanted->added;
+    if (!reserve_record(editor) || !store_links(document->links + wanted->first, wanted->removed, &change.old_side.links) ||
+        !room_for_links(document, wanted->added)) return EDIT_NO_ROOM;
+    put_links(document, wanted->first, wanted->removed, wanted->links, wanted->added, 0);
+    document->final_section = wanted->final_section;
+    note_change(editor, change.from, kind == SECTION_STEP ? document->length : change.from);
     editor->step_open = 0;
     record_change(editor, &change);
     editor->redo = NO_CHANGE;
@@ -1368,7 +1376,21 @@ static int apply_sections(Editor *editor, uint32_t cursor, const SectionEdit *ed
     return EDIT_DONE;
 }
 
-int edit_format_sections(Editor *editor, uint32_t cursor, uint32_t from, uint32_t to, int is_margin, const int32_t *values) {
+/* Puts the prepared sections into the document as a step of the history. */
+static int apply_sections(Editor *editor, uint32_t cursor, const SectionEdit *edit, int with_previous) {
+    const Document *document = &editor->document;
+    size_t before = edit->range.first;
+    LinkChange wanted;
+    while (before && document->links[before - 1].kind != SECTION_END) --before;
+    wanted.from = before ? document->links[before - 1].place : 0;
+    wanted.first = edit->range.first;
+    wanted.removed = wanted.added = edit->range.behind - edit->range.first;
+    wanted.links = edit->links;
+    wanted.final_section = edit->final_section;
+    return change_links(editor, cursor, &wanted, SECTION_STEP, with_previous);
+}
+
+int edit_format_sections(Editor *editor, uint32_t cursor, uint32_t from, uint32_t to, int group, const int32_t *values) {
     const Document *document = &editor->document;
     uint8_t section[SECTION_SIZE];
     SectionEdit edit;
@@ -1379,7 +1401,7 @@ int edit_format_sections(Editor *editor, uint32_t cursor, uint32_t from, uint32_
     link = edit.range.first;
     do {
         read_section(document, link, section);
-        result = section_change(section, is_margin, values);
+        result = section_change(section, group, values);
         if (result > 0 && !put_section(document, &edit, link, section)) result = EDIT_NO_ROOM;
     } while (result > 0 && next_section(document, &edit.range, &link));
     if (result > 0) result = edit.is_different ? apply_sections(editor, cursor, &edit, 0) : EDIT_NOTHING;

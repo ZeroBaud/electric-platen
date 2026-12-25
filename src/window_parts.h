@@ -83,6 +83,13 @@ void append_text(char *target, size_t room, const char *text); /* As much as fit
 int show_box(Window *window, const char *title, const char *text, const char *const *buttons, int focus);
 void show_problem(Window *window, const char *title, const char *text);
 
+/* More of window.c. */
+void explain(Window *window, int result); /* Says why something couldn't be done, if it couldn't. */
+void follow_insertion(Window *window, uint32_t old_length); /* Shows an edit that was more than a letter. */
+
+/* insert_commands.c */
+void insert_command(Window *window, int command); /* COMMAND_BREAK to COMMAND_PICTURE. */
+
 /* style_commands.c */
 int may_leave_styles(Window *window);  /* Asks about style sheets with unsaved changes; 0 to stay. */
 void attach_styles_command(Window *window);

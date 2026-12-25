@@ -103,9 +103,9 @@ int edit_tab_stops(const Editor *editor, uint32_t from, uint32_t to, const Forma
 /* Header or footer: `values` has HEADER_VALUES entries, with the distance, which goes to the section. One undo step. */
 int edit_header_footer(Editor *editor, uint32_t cursor, uint32_t from, uint32_t to, const int *values);
 int edit_header_distance(const Editor *editor, uint32_t place, int is_footer); /* What the section at a place has. */
-/* The sections around two places and all between. */
-void edit_section_values(const Editor *editor, uint32_t from, uint32_t to, int is_margin, int32_t *values);
-int edit_format_sections(Editor *editor, uint32_t cursor, uint32_t from, uint32_t to, int is_margin, const int32_t *values);
+/* The sections around two places and all between. `group` is SECTION_SETTINGS, MARGIN_SETTINGS or NUMBER_SETTINGS. */
+void edit_section_values(const Editor *editor, uint32_t from, uint32_t to, int group, int32_t *values);
+int edit_format_sections(Editor *editor, uint32_t cursor, uint32_t from, uint32_t to, int group, const int32_t *values);
 /* Applies a style of the document's sheet: to letters, to paragraphs or to sections, whichever it is for. The text then
    only names the style. If both places are the same, a letter style is for the next letter typed there. */
 int edit_apply_style(Editor *editor, uint32_t cursor, uint32_t from, uint32_t to, int code);

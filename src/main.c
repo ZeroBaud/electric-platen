@@ -56,10 +56,21 @@ static const char *run(const char *program, const char *path) {
     return problem;
 }
 
+/* Open Watcom's license asks for this in the program itself. NOTICE has the rest. */
+#ifdef __WATCOMC__
+static const char credits[] = "Electric Platen. Original author: ZeroBaud. GNU GPL version 3 or later.\n"
+    "Contains parts of the Open Watcom run-time library, under the Sybase Open\n"
+    "Watcom Public License 1.0. Their source code is available under that license\n"
+    "at https://github.com/open-watcom/open-watcom-v2\n\n";
+#endif
+
 int main(int argument_count, char **arguments) {
     const char *problem = "Give the name of one document, or none.";
 #ifdef __WATCOMC__
     dos_begin();
+#endif
+#ifdef __WATCOMC__
+    if (argument_count > 2) fputs(credits, stderr); /* The About box will show it too. */
 #endif
     if (argument_count <= 2) problem = run(argument_count ? arguments[0] : "", argument_count == 2 ? arguments[1] : "");
     printer_end();

@@ -7,8 +7,9 @@
 /* Where things are in the bytes. */
 enum { AT_STYLE = 0, AT_START = 1, AT_PAGE_HEIGHT = 2, AT_PAGE_WIDTH = 4, AT_FIRST_PAGE = 6, AT_TOP = 8, AT_TEXT_HEIGHT = 10,
        AT_LEFT = 12, AT_COLUMN_WIDTH = 14, AT_FLAGS = 16, AT_COLUMNS = 17, AT_HEADER = 18, AT_FOOTER = 20, AT_GAP = 22,
-       AT_GUTTER = 24, AT_NUMBER_TOP = 26, AT_LINE_DISTANCE = 30, AT_LINE_INTERVAL = 32, AT_LAST_FLAGS = 33 };
-enum { FLAG_STYLED = 1, FLAG_MIRROR = 0x10, FLAG_LINE_NUMBERS = 0x20, FLAG_END_NOTES = 0x80, FLAG_NUMBER_AT_BOTTOM = 4 };
+       AT_GUTTER = 24, AT_NUMBER_TOP = 26, AT_NUMBER_LEFT = 28, AT_LINE_DISTANCE = 30, AT_LINE_INTERVAL = 32, AT_LAST_FLAGS = 33 };
+enum { NUMBER_ALIGNMENT_BITS = 0x18 };
+enum { FLAG_NUMBERS = 0x40, FLAG_STYLED = 1, FLAG_MIRROR = 0x10, FLAG_LINE_NUMBERS = 0x20, FLAG_END_NOTES = 0x80, FLAG_NUMBER_AT_BOTTOM = 4 };
 enum { LEAST_WIDTH = 144, LEAST_HEIGHT = 240, MOST_COLUMNS = 16 };
 
 static const uint8_t usual_section[SECTION_SIZE] = {
@@ -54,8 +55,31 @@ static int32_t margin(const uint8_t *section, int value) {
     }
 }
 
-int32_t section_setting(const uint8_t *section, int is_margin, int value) {
-    if (is_margin) return margin(section, value);
+/* A setting of Insert > Page Numbers. Word stores the distance from the top even for a number at the bottom. */
+static int32_t number_setting(const uint8_t *section, int value) {
+    const int is_bottom = (section[AT_LAST_FLAGS] & FLAG_NUMBER_AT_BOTTOM) != 0;
+    switch (value) {
+    case NUMBER_PLACE: return !(section[AT_FLAGS] & FLAG_NUMBERS) ? 0 : is_bottom ? 2 : 1;
+    case NUMBER_DISTANCE: return is_bottom ? number_at(section, AT_PAGE_HEIGHT) - number_at(section, AT_NUMBER_TOP) : number_at(section, AT_NUMBER_TOP);
+    case NUMBER_ALIGNMENT: return section[AT_LAST_FLAGS] >> 3 & 3;
+    case NUMBER_LEFT: return number_at(section, AT_NUMBER_LEFT);
+    case NUMBER_STYLE: return section[AT_START] >> 3 & 7;
+    default: return number_at(section, AT_FIRST_PAGE);
+    }
+}
+
+int section_value_count(int group) {
+    return group == MARGIN_SETTINGS ? (int)MARGIN_VALUES : group == NUMBER_SETTINGS ? (int)NUMBER_VALUES : (int)SECTION_VALUES;
+}
+
+void section_follow(uint8_t *section, int start) {
+    put_bits(section + AT_START, 7, (unsigned)start);
+    put_number(section, AT_FIRST_PAGE, SECTION_CONTINUES);
+}
+
+int32_t section_setting(const uint8_t *section, int group, int value) {
+    if (group == MARGIN_SETTINGS) return margin(section, value);
+    if (group == NUMBER_SETTINGS) return number_setting(section, value);
     switch (value) {
     case SECTION_START: return section[AT_START] & 7;
     case SECTION_COLUMNS: return section[AT_COLUMNS];
@@ -162,15 +186,39 @@ static int change_settings(uint8_t *section, const int32_t *values) {
     return divide_columns(section, old_columns, old_gap);
 }
 
-int section_change(uint8_t *section, int is_margin, const int32_t *values) {
-    const int count = is_margin ? (int)MARGIN_VALUES : (int)SECTION_VALUES;
+/* Changes how and where page numbers are printed. */
+static int change_numbers(uint8_t *section, const int32_t *values) {
+    const int32_t height = number_at(section, AT_PAGE_HEIGHT);
+    int32_t largest[NUMBER_VALUES] = {2, 0, 3, 0, 4, 65535L};
+    int32_t wanted[NUMBER_VALUES];
+    int value, is_bottom;
+    largest[NUMBER_DISTANCE] = height;
+    largest[NUMBER_LEFT] = number_at(section, AT_PAGE_WIDTH);
+    for (value = 0; value < NUMBER_VALUES; ++value) {
+        wanted[value] = values[value] == SECTION_MIXED ? number_setting(section, value) : values[value];
+        if (values[value] != SECTION_MIXED && (values[value] < 0 || values[value] > largest[value])) return PROBLEM_RANGE;
+    }
+    is_bottom = wanted[NUMBER_PLACE] ? wanted[NUMBER_PLACE] == 2 : (section[AT_LAST_FLAGS] & FLAG_NUMBER_AT_BOTTOM) != 0;
+    put_bits(section + AT_FLAGS, FLAG_NUMBERS, wanted[NUMBER_PLACE] ? FLAG_NUMBERS : 0);
+    put_bits(section + AT_LAST_FLAGS, FLAG_NUMBER_AT_BOTTOM, is_bottom ? FLAG_NUMBER_AT_BOTTOM : 0);
+    put_bits(section + AT_LAST_FLAGS, NUMBER_ALIGNMENT_BITS, (unsigned)wanted[NUMBER_ALIGNMENT] << 3);
+    put_number(section, AT_NUMBER_TOP, is_bottom ? height - wanted[NUMBER_DISTANCE] : wanted[NUMBER_DISTANCE]);
+    put_number(section, AT_NUMBER_LEFT, wanted[NUMBER_LEFT]);
+    put_bits(section + AT_START, 0x38, (unsigned)wanted[NUMBER_STYLE] << 3);
+    put_number(section, AT_FIRST_PAGE, wanted[NUMBER_START]);
+    return 1;
+}
+
+int section_change(uint8_t *section, int group, const int32_t *values) {
+    const int count = section_value_count(group);
     uint8_t changed[SECTION_SIZE];
     int value, result;
     for (value = 0; value < count && values[value] == SECTION_MIXED; ++value) {}
     if (value == count) return 1;
     if (section[AT_STYLE] & FLAG_STYLED) return PROBLEM_SECTION_STYLED;
     memcpy(changed, section, SECTION_SIZE);
-    result = is_margin ? change_margins(changed, values) : change_settings(changed, values);
+    result = group == MARGIN_SETTINGS ? change_margins(changed, values) :
+        group == NUMBER_SETTINGS ? change_numbers(changed, values) : change_settings(changed, values);
     if (result == 1) memcpy(section, changed, SECTION_SIZE);
     return result;
 }

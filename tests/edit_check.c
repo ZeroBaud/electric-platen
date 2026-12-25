@@ -4,6 +4,7 @@
  * With "full" the disk is expected to be full now and then: an edit may be refused, but must then change nothing. */
 #include "../src/codepage.h"
 #include "../src/edit.h"
+#include "../src/insert.h"
 #include "../src/memory.h"
 #include "../src/settings.h"
 #include "../src/store.h"
@@ -18,6 +19,7 @@ static uint32_t random_state;
 static Editor editors[2];
 static uint32_t cursors[2];
 static int disk_is_full, refusals;
+static const char *inserted_file;
 
 /* Returns a repeatable random number below the limit. */
 static uint32_t random_below(uint32_t limit) {
@@ -223,6 +225,52 @@ static const char *random_clip(Editor *editor, uint32_t *cursor) {
     return result == EDIT_NO_ROOM ? "clipping ran out of room" : NULL;
 }
 
+/* Inserts a break, a note, a bookmark, a file or a picture, or goes to the other end of a note. */
+static const char *random_insert(Editor *editor, uint32_t *cursor) {
+    static const char *const names[] = {"One", "TWO", "three", "one"};
+    const uint32_t before = document_sum(&editor->document, 1);
+    const char *problem = NULL, *name = names[random_below(4)];
+    const unsigned action = random_below(9);
+    uint32_t from, to, place;
+    Bookmark *list;
+    int result, count, number;
+    random_stretch(editor, *cursor, &from, &to);
+    switch (action) {
+    case 0: case 1: result = insert_break(editor, cursor, from, to, (int)random_below(6)); break;
+    case 2: case 3:
+        place = *cursor;
+        result = insert_note(editor, cursor, place, action == 2 ? NULL : "LC", action == 2 ? " " : ", 1/2/2026 ");
+        if (result != EDIT_DONE) break;
+        if (note_around(editor, *cursor) != (action == 2 ? IN_FOOTNOTE : IN_ANNOTATION)) return "the cursor isn't in the new note";
+        from = *cursor;
+        /* Raised letters that follow count as part of an annotation's mark. */
+        if (!note_other_end(editor, &from) || from <= place || from > place + (action == 2 ? 1 : 1 + LONGEST_ANNOTATION_MARK)) return "the note's number wasn't found";
+        if (!note_other_end(editor, &from) || from > *cursor || !note_around(editor, from)) return "the note's text wasn't found";
+        break;
+    case 4: case 5:
+        result = bookmark_set(editor, *cursor, from, to, name);
+        if (result != EDIT_DONE) break;
+        count = bookmark_list(editor, &list);
+        for (number = 0; number < count && !same_bookmark(list[number].name, name); ++number) {}
+        if (count < 0) return "listing bookmarks ran out of room";
+        if (number == count || list[number].from != from || list[number].to != to) problem = "the bookmark isn't there";
+        for (++number; number < count; ++number) if (same_bookmark(list[number].name, name)) problem = "two bookmarks have one name";
+        memory_free(list);
+        return problem;
+    case 6: result = bookmark_delete(editor, *cursor, name); break;
+    case 7:
+        result = insert_picture(editor, cursor, from, to, "PICS\\A.PCX", "PCX", 1440 + (int32_t)random_below(3) * 77, 720, &problem);
+        break;
+    default:
+        if (random_below(6)) return NULL; /* The documents must not grow too long. */
+        result = insert_file(editor, cursor, from, to, inserted_file, &problem);
+        if (result == EDIT_WRONG_LETTER && document_sum(&editor->document, 1) == before) return NULL; /* Of another code page. */
+    }
+    if (result == EDIT_NO_ROOM) return "inserting ran out of room";
+    if (result != EDIT_DONE && document_sum(&editor->document, 1) != before) return "a refused insertion changed the document";
+    return result < 0 && result != EDIT_BLOCKED ? "insertion went wrong" : NULL;
+}
+
 /* Deletes a row of letters where a bookmark or footnote number is near, forwards or backwards. */
 static int delete_near_link(Editor *editor, uint32_t *cursor) {
     const Document *document = &editor->document;
@@ -254,6 +302,7 @@ static const char *random_step(void) {
     else if (action < 88) result = edit_redo(editor, cursor);
     else if (action < 91) return random_format(editor, *cursor);
     else if (action < 96) return random_clip(editor, cursor);
+    else if (action < 97 && random_below(4) == 1) return random_insert(editor, cursor);
     else if (action < 97 && !random_below(4)) return random_below(9) ? random_layout(editor, *cursor) : random_style(editor, *cursor);
     else { *cursor = random_place(&editor->document); edit_cursor_moved(editor); }
     return result == EDIT_NO_ROOM ? "edit ran out of room" : result < 0 && result != EDIT_BLOCKED ? "unexpected refusal" : NULL;
@@ -301,6 +350,7 @@ int main(int count, char **arguments) {
     if (count < 3) return 2;
     random_state = count > 3 ? (uint32_t)strtoul(arguments[3], NULL, 10) * 7919u + 1u : 1u;
     disk_is_full = count > 5;
+    inserted_file = arguments[2];
     setenv("XDG_CONFIG_HOME", "/nowhere", 1); /* Never the user's own Normal style sheet. */
     settings_begin("");
     if (!store_open(count > 4 ? (size_t)atoi(arguments[4]) : 8) || !formats_open()) return 2;
