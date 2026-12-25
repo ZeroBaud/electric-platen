@@ -218,7 +218,7 @@ void Screen::command(int id) {
         }
         case LAYOUT:
             settings_.view.layout = !settings_.view.layout;
-            editor_.view_width(settings_.view.layout ? (COLS > 80 ? std::max(1, std::min(COLS - 12, 160) - 4) : 1) : 0);
+            editor_.view_width(settings_.view.layout ? 1 : 0);
             first_row_ = first_column_ = 0;
             screen_valid_ = false;
             save_settings();

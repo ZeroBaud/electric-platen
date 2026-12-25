@@ -155,21 +155,13 @@ void Layout::measure_sections(const Document& document, const PageSetup& page,
         const int page_cells = (text_width + 72) / 144;
         if (width * geometry.count + geometry.gap * (geometry.count - 1) > page_cells)
             width = std::max(1, (page_cells - geometry.gap * (geometry.count - 1)) / geometry.count);
-        const int whole = width * geometry.count + geometry.gap * (geometry.count - 1);
-        // The page grows with the window. Text between 1 inch margins fills it, and wider margins
-        // leave it narrower in proportion, so that changing them shows in a wide window too.
-        constexpr int usual_margins = 2 * 1440;
-        const int usual = std::max(whole, (properties.page_width - usual_margins) / 144);
-        const int available = page.layout_width * whole / std::max(usual, 1);
-        if (available > whole)
-            width = std::max(1, (available - geometry.gap * (geometry.count - 1)) / geometry.count);
+        // The page keeps its printed width whatever the window's size, so lines break as on paper.
         geometry.width = width;
-        const int scaled_whole = width * geometry.count + geometry.gap * (geometry.count - 1);
-        geometry.left_margin = static_cast<int>(static_cast<long long>(properties.left_margin) * scaled_whole / std::max(1, text_width));
-        geometry.paper_width = static_cast<int>(static_cast<long long>(properties.page_width) * scaled_whole / std::max(1, text_width));
+        const int whole = width * geometry.count + geometry.gap * (geometry.count - 1);
+        geometry.left_margin = static_cast<int>(static_cast<long long>(properties.left_margin) * whole / std::max(1, text_width));
+        geometry.paper_width = static_cast<int>(static_cast<long long>(properties.page_width) * whole / std::max(1, text_width));
     };
     if (document.has_section_table || document.has_final_section) measure(document.shown_final_section());
-    else if (page.layout_width > width) width = page.layout_width;
     geometry.width = width;
     section_starts_.assign(document.size(), 0);
     widths.assign(document.size(), 0);

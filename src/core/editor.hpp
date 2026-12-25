@@ -40,7 +40,8 @@ public:
 
     const Document& document() const { return document_; }
     const Layout& layout() const { return layout_; }
-    // Switch wrapping scale without moving the stored cursor or selection.
+    // Switch between Draft (0) and Layout (1) without moving the stored cursor or selection.
+    // Lines keep the page's printed width in both; the window's size never changes them.
     void view_width(int width);
     // Refine printed page-field widths in a bounded idle-time batch.
     bool settle_page_fields(size_t budget) { return page_view_.adjust_fields(document_, layout_, budget); }
