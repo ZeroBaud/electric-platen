@@ -13,6 +13,7 @@ struct FormField {
     std::string heading = ""; // Drawn above this field, to begin a group.
     bool check = false; // A check box: the value is "On", "Off" or empty when mixed.
     bool changed = false; // Only explicitly changed fields reach the editing operation.
+    size_t max_length = 24; // Maximum text characters; remarks may allow 28.
 };
 // Extra buttons stage edits inside a form without accepting the document change.
 struct FormButton {

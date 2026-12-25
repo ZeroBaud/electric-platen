@@ -185,7 +185,7 @@ void Screen::draw() {
 void Screen::move_to_cursor() {
     const auto view = geometry();
     if (settings_.view.layout) {
-        const auto place = editor_.page_view().locate(editor_.line(), editor_.document(), editor_.layout());
+        const auto place = editor_.page_view().locate(editor_.cursor(), editor_.document(), editor_.layout());
         if (place.row < first_row_ || place.row >= first_row_+view.text_height ||
             place.left+editor_.column()-1 < first_column_ || place.left+editor_.column()-1 >= first_column_+view.text_width) {
             curs_set(0); return;

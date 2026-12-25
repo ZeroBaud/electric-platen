@@ -158,9 +158,10 @@ accepted form is one undo step; unchanged forms make no history entry.
 Paragraph edits intern only changed property bytes, preserving unrelated bits
 and tails. Their storage evidence and prefix expansion rules are recorded in
 [the format coverage](reference/word-doc-format/COVERAGE.md#paragraph-editing).
-Styled paragraphs are refused atomically until external styles can be resolved.
+Styled paragraphs without a readable attached sheet are refused atomically.
+With a sheet, direct edits freeze its resolved properties and retain the style number.
 The side-by-side flag is preserved but its editing and display are unfinished;
-the dialog says it is unavailable. Header/Footer and Position remain grey.
+the dialog says it is unavailable. Header/Footer and Position have their own boxes.
 
 Both views use their existing fixed-cell approximation for indents, alignment
 and spacing. Keep flags mark paragraph boundaries in cached wrapped lines.
@@ -180,7 +181,7 @@ character not exposed by the box. Duplicate destinations and a twentieth stop
 are refused before any document mutation. OK applies the complete draft as one
 Undo step, including a pending edit; Cancel discards it. The existing ruler,
 tab layout and leader drawing handle the result in both views. No tab editing
-work is added to typing or scrolling. External styled paragraphs remain refused.
+work is added to typing or scrolling. Styled paragraphs require a readable attached sheet before their tabs can be edited.
 
 Format Borders shares the form and mixed-field rules. It edits kind, style,
 four effective sides, shading percentage and the eight named border/shading
@@ -436,8 +437,7 @@ Done:
    Double-width mapping remains unverified (see Fonts).
 
    Built since, outside this order: Draft and Layout views, the mouse, colour schemes, the DOS
-   build and the whole Insert menu, with page numbers. The Format menu is next to finished:
-   header/footer and position are on the `format-menu` branch, and styles are being built.
+   build and the whole Insert and Format menus, with page numbers, header/footer, position and styles.
 
 Next:
 
@@ -497,9 +497,10 @@ To do (not yet placed in the order above):
 - Tapping Alt by itself selects the menu bar, as in Word, on Windows and DOS.
   A terminal doesn't report Alt alone, so Esc and F10 do this there.
 - Built: the Tab key inserts one tab character; Draft expands fields and tabs and shows hidden picture links as named boxes.
-- Tab stops on the ruler, for the paragraph the cursor is in, and a way to
-  set, move and clear them: Format > Tabs, and with the keyboard on the ruler
-  itself. Kept in Word files.
+- Built: tab stops on the ruler, for the paragraph the cursor is in or the whole selection. With the
+  mouse as in today's word processors: click, drag, drag off, double-click for Format > Tabs. With the
+  keys: Format > Tabs on Ruler, a marker moved by the arrows, L C R D and Del. One Undo step each.
+  The ruler has a cell for every tenth of an inch; Format > Tabs sets any other place.
 - Built: a start-up screen: the name typed on a sheet of paper
   behind the platen, about three seconds. Any key skips it and does nothing else;
   not shown when a file is named; can be turned off in Preferences.
@@ -521,8 +522,8 @@ To do (not yet placed in the order above):
 - The rest of the Format menu comes before printing. Paragraph's direct controls
   are built as described above; side by side remains unfinished. Tabs and Borders
   are built. Margins editing is built, with the paper-edge preview limit above.
-  Header/Footer and Position are still greyed out. Styles are
-  outside this work.
+  Header/Footer and Position are built. Attached style sheets are shown;
+  Attach, Apply, Record and Define Styles are built.
 - Pictures, after printing, sharing the work done for print preview. Word 5.5
   keeps only a link in the text (`.G.`, then the file name, width, height and
   kind). Until then the picture's place shows a named box. Blocks of character
@@ -553,3 +554,185 @@ To do (not yet placed in the order above):
   multiple windows, glossary, footnotes.
 - The default for a new document: a 10-pitch font with 1-inch margins,
   mapped to each printer's nearest font.
+
+### Running paragraphs
+
+Format > Header/Footer edits PAP running-head flags and SEP header/footer positions together,
+as one Undo/Redo step. First page is independent of parity; subsequent pages use their printed
+odd/even number. A section uses its own running paragraphs; continuous sections use the running
+text of the section at the page's top. Draft preserves source order and marks H/F in the gutter.
+Layout removes source rows from body capacity and repeats their original wrapped rectangles,
+including formatting, borders, picture boxes and fields. Headers span the full text width across
+columns. The first source occurrence remains mapped for navigation; mouse clicks on repetitions
+return to that source. A source suppressed on its current page is edited in Draft.
+
+A header lines up with the left margin, as Word's do, or with the edge of the paper. Layout has no
+room for the whole left margin, so text from the edge moves out only as far as its own indent.
+
+Sections with running sources expand the compact margins into rounded 240-twip screen rows.
+Distances outside the paper are refused. Multiple matching paragraphs stack in document order;
+the body reserves room when running text reaches into its margins. Very long running text
+is clipped to the page and can leave room for only one body row. Hard-margin overlap policies, mirror alignment, inheritance from a preceding section and physical printer layout
+are not implemented. These are display limits, not invented Word fields. A sparse source list is
+updated over edited paragraphs; ordinary typing adds no document-wide scan. Pages are still
+composed lazily. Actual 386 timing remains to be measured.
+
+New running paragraphs default to all pages when only their kind is changed; existing
+running paragraphs retain their own page choices in mixed selections. This is an editor default.
+
+
+### Positioned paragraphs
+
+Format > Position changes the documented PAP position words and reference-frame bits
+as one Undo step. It applies to every selected body paragraph, including a linked picture
+or tab-separated table text. The form uses the shared integer measurement parser and
+keyboard/mouse controls. Inside and Outside have the values Word 5.5 writes; no additional object or wrapping properties are invented.
+
+Draft keeps source order. Layout wraps the positioned source at its frame width and places
+it relative to its column, text margins or paper. Sparse source identities are maintained
+over the edited interval. Extra wrapping happens lazily on pages with frames; each body
+slice still refers to its stored characters. Cursor movement, selection, Home/End, mouse
+hits and page fields use those slices. Ordinary documents retain their existing wrapping
+and navigation path. Physical margins use rounded screen rows as for running paragraphs.
+The screen uses the widest free interval beside a frame, returning to full-width rows
+below it. Sections use the same column and band composer with or without frames.
+Adjacent paragraphs with identical positions share a frame, as NEWS's title rules do.
+Completed continuous sections balance over the free rows and widths before the next
+band begins. A full-column frame removes rows without changing word wrapping.
+Only text beside a narrower frame is wrapped again from stored paragraph text;
+its new rows can cross the old line ends, including after returning to full width. Overlapping
+frames, paper-edge clipping and oversized continuations are screen policies documented
+in the format coverage, not a substitute for physical printer pagination.
+
+Ordinary Layout pages retain their rectangles after local content changes which leave
+line count, break/keep boundaries and object rows unchanged. Column breaks are cached
+explicitly and field-width rewraps invalidate this shortcut. Ordinary scrolling follows
+rectangles already in visual order; pictures which reorder a section and running text
+keep the general navigation path. Positioned pages retain their own fragment owners;
+ordinary rectangles carry no shared-ownership work. After a local edit, a page that
+ends at its old boundary can retain the untouched following pages when their line
+and paragraph identities have not moved.
+
+### Showing style sheets
+
+Opening a document looks for its sheet by the stored name, counted from the
+document's folder, then for the bare file name beside the document, and only then
+in the current folder. Saving in another folder adjusts a relative sheet name. DOS separators and ASCII case are handled on all
+hosts. Missing sheets leave the previous plain fallback and name the missing file;
+a missing NORMAL.STY is quiet. Invalid sheets produce a message and leave the
+fallback. This search never rewrites the document's saved name.
+
+Display properties are cached by the document's existing format IDs, separately
+from its stored properties. Each distinct format is resolved once; newly interned
+formats extend the caches. Empty character runs take their paragraph style's
+letters; empty paragraphs take Normal (30) when present. A one-byte character reference
+takes its character style wholesale, including in a styled paragraph: combining
+those styles has not been observed in Word. Unknown references retain their
+existing display. Longer flagged character prefixes retain their existing
+interpretation, including field semantics, because style substitution for these
+records was not observed. Full direct paragraph records use their own paragraph properties
+and retain their style's letters. Direct edits expand the effective properties,
+retain the style number and clear fStyled. Typing and Enter keep references and
+empty inherited formats. Saving, clipboard records and history use stored bytes.
+
+Document layout and screen accessors use these cached properties. Sheet replacement
+invalidates paragraph stamps once; ordinary typing, Enter, scrolling and page
+reuse retain their incremental paths. With no sheet there is no style lookup,
+cache population or additional document scan. There are no floating point values.
+Section-style caches allocate only when a sheet is loaded. Sections resolve only
+explicit fStyled references through the existing documented
+SEP decoder. Word 5.5 was seen to use such a reference for the column width;
+no implicit section style or overlay of direct section changes is inferred.
+
+Windows and a real 386 have not been tested for this feature.
+
+The shared-file changes for this first Styles checkpoint are the Document display
+accessors and cache extension, Editor's startup loader and resolved Character
+summary, the existing SEP decoder made reusable, and two new core source entries
+in CMake. Layout, page measurement, drawing, ruler and formatting summaries now
+request display properties; serialization and undo still request stored ones.
+The page composer also grows its height cache through all skipped section bands:
+the required sanitizer run exposed an out-of-range access in the existing NEWS
+picture/running-text test. A synthetic regression covers this with and without
+a sheet. Page reuse tests still perform no placement or fragment wrapping after
+a stable local edit. Style tests use the existing measured core target; normal
+editor paths have no new work counters.
+
+### Attaching style sheets
+
+Format > Attach Style Sheet offers Attach and Detach, then uses the usual two-column
+file browser with Style sheets and All files filters. A name without an ending gets
+.STY. The chosen sheet is parsed and validated before the document changes. Missing
+files offer OK/Cancel to create an empty sheet, saved immediately through the existing
+writer. This is an editor policy; no initial Normal style is invented. Creation leaves no unsaved sheet state.
+
+Attachment history retains immutable parsed data and the exact header name, including
+missing-sheet warnings. Undo and Redo use no file I/O and do not expand stored formats.
+Only attachment commands allocate these snapshots; ordinary typing retains its existing
+incremental layout path. A relative path is preferred to fit Word's 65-byte name field.
+Creation persists independently of document undo, and undo does not delete the file.
+
+### Applying styles
+
+Apply Style lists every style's fixed Word name, key and remark, and describes the
+selected formatting. Arrow keys, page keys, Home/End, Tab, Shift+Tab, Enter, Esc,
+Alt+O/Alt+C and the mouse follow the shared dialog rules. Typing a key selects
+its row; Enter confirms. The ribbon offers a compact drop-down in the gap after
+Size when at least fourteen columns remain before the attribute buttons. This fits
+80 columns with the usual font label; longer font labels can hide it. The Format
+command remains available. Ribbon labels cache the paragraph identity and do not
+look up a style name on each typed letter.
+
+Paragraph application replaces the PAP with a reference, preserving explicit
+character formatting. Heading references retain their outline level. Character
+application stores a one-byte reference in selected letters, or in the next-typing
+format with no selection. That insertion choice has its own Undo/Redo step and
+resolved display cache; typing performs no sheet lookup. Character styles on field
+characters are refused rather than guessing how to merge their special semantics.
+Section application uses the documented styled/stc fields of the touched sections;
+Word 5.5 shows text in the columns of a section style applied this way.
+All application operations are single history steps. Saving retains references.
+Attachment names now always store DOS backslashes, including on Unix hosts.
+
+### Recording styles and saving sheets
+
+Record Style offers key, kind, remark and a fixed Word name, initially the next
+free known ordinary style in that kind. Kind changes refresh that offer. Existing
+names require replacement confirmation. Recording captures resolved cursor letters,
+paragraph properties or section properties, with direct style identities, and does
+not apply a reference or change document bytes. Unknown external references cannot
+be recorded by guessing their properties. Remarks are limited to 28 encodable
+characters; keys to two printable ASCII characters without spaces. New keys must
+be unique ignoring ASCII case. These validation and next-free policies are editor
+choices, not claims of additional Word behavior.
+
+Each sheet edit holds immutable before/after definitions in the normal undo stack.
+Sheet-only changes do not dirty document bytes. Saved, working and explicitly
+declined versions are kept per attachment session. Close/New, Open, Attach/Detach
+and Exit check all retained dirty sessions, including ones made inactive through
+history. Yes writes the sheet, No acknowledges that exact version, and Cancel or
+any failed save leaves the editor open. Another edit or restoration of a different
+unsaved version asks again. Recording itself never writes the sheet.
+
+Saving validates and encodes first, writes the old file to .BAK, then uses the
+existing atomic writer for the new sheet. Only success updates the saved baseline.
+A .BAK-named input uses .BK1 to avoid overwriting its own backup. Undo across a save
+can make a sheet dirty again; redo of the saved version clears that need. Save
+failures retain definitions and dirty state. Loading uses the actual resolved host
+path for saving, separately from the document's DOS-spelled attachment name.
+
+Sheet history counts definition storage against the existing memory budget. Clean
+sessions with no active/history owner are pruned on attachment. No session scan,
+file access or sheet copy is performed while typing, entering paragraphs or scrolling.
+Style changes invalidate display caches once. Undo/Redo changing a sheet also forces
+screen repaint, even when stored text and reference IDs have not changed.
+
+### Defining styles
+
+Define Styles shows the sheet's styles over a description of the chosen one, then
+offers List, Add, Change, Delete, Save and Close. Word's own style names are fixed,
+so the remark is the label people choose; Change edits it with the key. Change opens
+the letters, paragraph, tabs, borders, position, running text or section boxes on a
+copy, and Cancel drops everything staged. Cursor takes the formatting where the
+cursor stands. Deleting a style the document uses is refused rather than guessing
+what Word would put in its place. Each accepted change is one undo step.

@@ -19,7 +19,7 @@ Draft view, shortened and without colours:
  Esc  Menus    F1  About    Ctrl+S  Save    Ctrl+F  Search
 ```
 
-Version 0.3.2. Early days: editing and Word files work, printing does not yet.
+Version 0.4.0. Early days: editing and Word files work, printing does not yet.
 See [where it stands](#where-it-stands).
 
 ## Features
@@ -32,9 +32,26 @@ See [where it stands](#where-it-stands).
   by side. Both views are editable; the choice is remembered.
 - Character formatting, including bold, italic, underline, capitals and
   raised or lowered text. The screen uses fixed-size cells to approximate it.
+- **Format > Attach Style Sheet** selects a `.STY` in the file browser or detaches it.
+  A missing file offers to create an empty sheet. Attachment changes undo in one step.
+- **Format > Record Style** captures the cursor's resolved formatting in a new or
+  existing style. Sheet changes have undo/redo and are kept in memory until saved;
+  Close, Open, attachment changes and Exit ask about unsaved sheets.
+- **Format > Apply Style** lists names, keys, remarks and formatting descriptions.
+  Type a style key to select it, then Enter to apply it. The ribbon also has a style
+  drop-down when the font and size controls leave enough room.
+- **Format > Define Styles** lists the sheet's styles and adds, changes, deletes and saves them.
+  A style that is in use can't be deleted.
+- Shows attached Word style sheets, including paragraph and character styles, while
+  keeping the document's stored style references. Finds DOS names beside the document.
 - Shows stored paragraph indents, alignment, spacing, borders and shading.
   Tab inserts a real tab; stored tab stops are used and shown on the ruler.
+- **Tab stops on the ruler** (View > Ruler): click to set one, drag to move it, drag it off the ruler
+  to remove it, double-click for Format > Tabs. **Format > Tabs on Ruler** does the same with the keys.
 - Changes paragraph alignment, indents, spacing, page breaks, tab stops, borders and shading.
+- **Format > Header/Footer** makes selected paragraphs running text, chooses first/odd/even
+  pages and sets their distance from the page edge. Layout repeats them above and below the body.
+- **Format > Position** places any body paragraph in a frame, with text flowing around it in Layout.
 - Changes section columns, starts, numbering settings and footnote placement.
 - Changes page size and margins, for the whole document or one section.
 - **Insert > Page Numbers** numbers the pages at the top or bottom, in five styles, for the whole
@@ -71,17 +88,15 @@ a newsletter in columns and a report with footnotes.
 
 ## Where it stands
 
-As of December 24, 2026. The latest version is 0.3.2.
+As of December 24, 2026. The latest version is 0.4.0.
 
 | Part | State |
 |---|---|
 | Editing, search, undo, mouse, colour schemes | Working |
 | Word for DOS files, opened and saved | Working; checked against Word 5.5 itself |
 | Insert menu | Finished, in 0.3.0 |
-| Format menu | In 0.3.2: Character, Paragraph, Tabs, Borders, Margins, Section |
-| | On the `format-menu` branch: Header/Footer, Position, tab stops on the ruler |
-| | Being built: styles. With them the menu is finished, and becomes 0.4.0 |
-| Printing | Not started; next after the Format menu |
+| Format menu | Finished, in 0.4.0 |
+| Printing | Not started; next |
 | Linux | The main system: built and tested there |
 | MS-DOS | Runs in DOSBox-X at 386 speed; never tried on a real PC |
 | Windows | Not built or tried yet |
@@ -94,7 +109,6 @@ These do not work yet:
 
 - Printing and print preview.
 - Showing pictures: a named box stands in their place.
-- Style sheets: documents that rely on one look plain, and keep their styles when saved.
 - Footnotes at the foot of their page in Layout.
 - Linked spreadsheets.
 - More than one document open at a time.
@@ -102,7 +116,7 @@ These do not work yet:
 On a 386, some keys are still slower than in Word 5.5, mostly in long documents and in Layout view.
 Being as fast or faster on every key is a goal ([#28](https://github.com/ZeroBaud/electric-platen/issues/28)).
 
-After the Format menu come printing, pictures, a file format of our own, and saving for today's Word.
+Next come printing, pictures, a file format of our own, and saving for today's Word.
 What is planned and in progress is on the [project board](https://github.com/users/ZeroBaud/projects/5);
 the reasons are in the [design and roadmap](docs/design.md).
 
@@ -186,13 +200,25 @@ you type. Only fields you change affect the selection.
 **Format > Paragraph** (Alt+O, P) sets alignment, indents, spacing and what stays
 together on a page, for every paragraph the selection touches. Sizes can be typed in
 inches, `cm`, `pt` or `lines`. A field that is empty differs between the paragraphs, and
-stays as it is unless you fill it in. Paragraphs formatted by a Word style sheet can't be
-changed yet.
+stays as it is unless you fill it in. When the named style sheet is available, direct changes keep the style number
+and store the complete effective formatting. Missing sheets use the existing fallback.
 **Format > Tabs** (Alt+O, T) sets, moves and clears tab stops: left, center, right or on
 the decimal point, with dots, dashes or a line in the gap.
 **Format > Borders** (Alt+O, B) draws a box or single sides around paragraphs, and shades them.
 **Format > Margins** (Alt+O, M) sets the paper (Letter, Legal, A4 or your own size) and the
 margins of every section the selection touches.
+**Format > Header/Footer** (Alt+O, H) makes every touched paragraph Body text, Header or Footer.
+Choose First, Odd and Even pages independently, and whether it lines up with the left margin or the
+edge of the paper. Distance is from the top for a header and from
+the bottom for a footer; it belongs to the section. Draft marks the sources with H/F in the window gutter when borders are shown.
+Layout repeats them at rounded screen-cell positions, outside the body flow; use Draft to edit a
+source hidden by its current page choice. Headers span all columns.
+**Format > Position** (Alt+O, O) sets horizontal and vertical place and their reference frames,
+paragraph width and distance from text. Choose a named place or type inches, cm or pt.
+Mixed blanks preserve each paragraph's own setting. In line returns it to body flow.
+Layout shows fixed-cell frames and flows text around their rectangles; Draft keeps source order.
+Inside and Outside change sides between odd and even pages. See the
+[format coverage](docs/reference/word-doc-format/COVERAGE.md#format-position) for screen limits.
 **Format > Section** sets columns and spacing, where sections start, numbering and footnote placement.
 Numbering settings and footnote placement are saved but not shown on screen yet.
 **File > Printer Setup** chooses a font description, not a working printer.

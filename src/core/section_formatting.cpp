@@ -99,8 +99,8 @@ MarginPatch Editor::margin_values() const {
     for (size_t field = 0; field < values.size(); ++field) {
         bool first = true;
         for (const auto& ending : targets) {
-            const auto properties = ending ? document_.section_format(document_[ending->paragraph][ending->offset]) :
-                document_.has_section_table || document_.has_final_section ? document_.final_section : plain_section();
+            const auto properties = ending ? document_.shown_section_format(document_[ending->paragraph][ending->offset]) :
+                document_.has_section_table || document_.has_final_section ? document_.shown_final_section() : plain_section();
             const int value = margin_value(properties, static_cast<MarginField>(field));
             if (first) values[field] = value;
             else if (values[field] != value) values[field].reset();
@@ -142,8 +142,8 @@ SectionPatch Editor::section_values() const {
     for (size_t field = 0; field < values.size(); ++field) {
         bool first = true;
         for (const auto& ending : targets) {
-            const auto properties = ending ? document_.section_format(document_[ending->paragraph][ending->offset]) :
-                document_.has_section_table || document_.has_final_section ? document_.final_section : plain_section();
+            const auto properties = ending ? document_.shown_section_format(document_[ending->paragraph][ending->offset]) :
+                document_.has_section_table || document_.has_final_section ? document_.shown_final_section() : plain_section();
             const int value = section_value(properties, static_cast<SectionField>(field));
             if (first) values[field] = value;
             else if (values[field] != value) values[field].reset();

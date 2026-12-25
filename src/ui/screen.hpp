@@ -34,6 +34,19 @@ private:
     void margins_dialog();
     // Edit section starts, columns and documented numbering settings.
     void section_dialog();
+    // Edit running paragraphs using the shared mixed-value form.
+    void header_footer_dialog();
+    void position_dialog();
+    // Choose an existing sheet, create a new empty one, or detach.
+    void attach_styles_dialog();
+    // Pick a style in a described list, or drop the ribbon's compact list.
+    void apply_styles_dialog();
+    // Sheet editing is exposed only alongside complete close/save/discard handling.
+    void record_styles_dialog(bool blank = false);
+    // Manage definitions through the program's ordinary modal dialogs.
+    void define_styles_dialog();
+    bool confirm_sheet_discard();
+    void style_dropdown();
     // Apply the Preferences draft only on OK and save accepted changes.
     void preferences_dialog();
     // Save through the safe writer, reporting failure without losing the live choices.
@@ -49,6 +62,7 @@ private:
     void draw_base();
     // Its parts, each drawn when switched on. `everything` means the screen was cleared,
     // so that nothing may be skipped as unchanged.
+    int drawn_style_code_ = -2; // Last paragraph identity drawn on the ribbon.
     void draw_ribbon(const ui::ViewGeometry& view, bool everything);
     void draw_title(const ui::ViewGeometry& view, bool everything);
     void draw_ruler(const ui::ViewGeometry& view, bool everything);
@@ -99,7 +113,7 @@ private:
     void draw_layout_line(const LayoutPicture& tile);
     // Describe what belongs on a window row, given the line it shows.
     // `drawn` is what the row shows now; an unchanged paragraph's checksum is taken from it.
-    RowPicture picture_of(size_t row, size_t line_index, const RowPicture& drawn) const;
+    RowPicture picture_of(size_t row, size_t line_index, const RowPicture& drawn, const Line* fragment = nullptr) const;
     // Whether a window row still shows what it should; quicker than making its picture.
     bool row_unchanged(size_t row, size_t line_index, const RowPicture& drawn) const;
     // Put a typed letter, or the gap a deleted one leaves, on the screen before the
@@ -134,6 +148,15 @@ private:
     size_t drawn_position_size_ = 0;       // characters of the numbers in the status bar
     int drawn_printer_column_ = 0;
     int drawn_ruler_left_ = 0;              // where the ruler starts in the page, in Layout view
+    // Tab stops on the ruler (ruler_tabs.cpp).
+    std::optional<FormatBytes> ruler_preview_; // what the ruler shows while stops are being changed
+    bool drawn_ruler_preview_ = false;         // the ruler on the screen is such a preview
+    std::optional<int> ruler_grab_;            // ruler cell where the mouse button went down
+    int ruler_cell(int column) const;
+    void preview_ruler(const std::vector<TabEdit>& edits);
+    void apply_ruler(const std::vector<TabEdit>& edits, const std::string& done);
+    bool ruler_mouse(const ui::MouseEvent& event);
+    void ruler_keys();
     std::pair<int, uint32_t> drawn_ruler_;  // column width, and number of the paragraph's formatting
     int drawn_thumbs_[4] = {-1, -1, -1, -1};   // place and length of both scroll markers
     std::string picture_looked_up_;        // folder and name of the last picture looked for

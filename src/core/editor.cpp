@@ -1,6 +1,7 @@
 #include "core/editor.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <cctype>
 #include <ctime>
 #include <filesystem>
@@ -49,8 +50,8 @@ bool Editor::selected(Position position) const {
            position < std::max(*selection_start_, cursor_);
 }
 
-FormatBytes Editor::current_format() const {
-    if (pending_format_) return without_field_mark(*pending_format_);
+// Typing and the ribbon agree on which neighboring character supplies the format.
+Position Editor::format_source() const {
     Position source = cursor_;
     if (has_selection()) source = std::min(*selection_start_, cursor_);
     else if (source.offset > 0) --source.offset;
@@ -65,6 +66,12 @@ FormatBytes Editor::current_format() const {
         if (!number) { source.offset = 0; break; }
         source.offset = number - 1;
     }
+    return source;
+}
+
+FormatBytes Editor::current_format() const {
+    if (pending_format_) return without_field_mark(*pending_format_);
+    const Position source = format_source();
     // A field's appearance can be copied, but new text must stay ordinary text.
     const FormatBytes& format = source.offset < document_[source.paragraph].size()
                                     ? document_.char_format(source.paragraph, source.offset)
@@ -77,15 +84,16 @@ void Editor::format_character(CharacterField field, int value) {
     if (has_selection()) {
         document_.format_range(*selection_start_, cursor_, [&](const FormatBytes& format) {
             return character_change(format, field, value);
-        });
+        }, true);
         modified_ = true;
     } else {
-        pending_format_ = character_change(current_format(), field, value);
+        const auto base = direct_current_format();
+        pending_format_ = character_change(without_field_mark(base), field, value);
     }
 }
 
 void Editor::toggle_character(CharacterField field) {
-    bool all_on = character_value(current_format(), field) != 0;
+    bool all_on = character_value(current_display_format(), field) != 0;
     if (has_selection()) {
         all_on = true;
         const Position first = std::min(*selection_start_, cursor_);
@@ -94,10 +102,10 @@ void Editor::toggle_character(CharacterField field) {
             const size_t start = paragraph == first.paragraph ? first.offset : 0;
             const size_t end = paragraph == last.paragraph ? last.offset : document_[paragraph].size();
             for (size_t offset = start; offset < end; ++offset)
-                all_on = all_on && character_value(document_.char_format(paragraph, offset), field);
+                all_on = all_on && character_value(document_.shown_char_format(paragraph, offset), field);
             // The paragraph mark is selected too when the selection runs past it.
             if (paragraph < last.paragraph)
-                all_on = all_on && character_value(document_.mark_format(paragraph), field);
+                all_on = all_on && character_value(document_.shown_mark_format(paragraph), field);
         }
     }
     format_character(field, !all_on);
@@ -132,12 +140,19 @@ bool Editor::erase_selection() {
     return true;
 }
 
-std::string Editor::style_notice() const {
-    if (word_info_.style_sheet_name.empty()) return {};
-    for (size_t paragraph = 0; paragraph < document_.size(); ++paragraph)
-        if (paragraph_layout(document_.para_format(paragraph)).styled)
-            return "Styles from " + word_info_.style_sheet_name + " are not shown yet.";
-    return {};
+// The warning names the sheet even when no stored paragraph explicitly references it.
+std::string Editor::style_notice() const { return style_warning_; }
+
+// Use the same source as typing, then ask the document's already-resolved format table.
+FormatBytes Editor::current_display_format() const {
+    if (!document_.has_display_styles()) return current_format();
+    if (pending_format_ && !pending_style_reference_.empty() && *pending_format_ == pending_style_reference_)
+        return without_field_mark(pending_style_display_);
+    if (pending_format_ && !pending_format_->empty() && !(static_cast<unsigned char>(pending_format_->front()) & 1))
+        return without_field_mark(*pending_format_);
+    const Position source = format_source();
+    return without_field_mark(source.offset < document_[source.paragraph].size() ?
+        document_.shown_char_format(source.paragraph, source.offset) : document_.shown_mark_format(source.paragraph));
 }
 
 // Rewrap only when the view or its available width actually changes.
@@ -301,12 +316,22 @@ void Editor::vertical(long delta) {
 // Physical column order can differ from stored order around a linked picture.
 void Editor::up() {
     if (!page_.layout_width) { vertical(-1); return; }
+    if (!layout_.positioned_paragraphs().empty()) {
+        break_group(); pending_format_.reset();
+        cursor_ = page_view_.move(cursor_, -1, goal_column_, false, document_, layout_);
+        return;
+    }
     const auto target = page_view_.vertical_target(line(), false, document_, layout_);
     vertical(static_cast<long>(target) - static_cast<long>(line()));
 }
 // Continue at the next column's top when the current one ends.
 void Editor::down() {
     if (!page_.layout_width) { vertical(1); return; }
+    if (!layout_.positioned_paragraphs().empty()) {
+        break_group(); pending_format_.reset();
+        cursor_ = page_view_.move(cursor_, 1, goal_column_, false, document_, layout_);
+        return;
+    }
     const auto target = page_view_.vertical_target(line(), true, document_, layout_);
     vertical(static_cast<long>(target) - static_cast<long>(line()));
 }
@@ -314,6 +339,11 @@ void Editor::down() {
 void Editor::page_up(size_t rows) {
     const long distance = -static_cast<long>(std::max<size_t>(rows, 1));
     if (!page_.layout_width) { vertical(distance); return; }
+    if (!layout_.positioned_paragraphs().empty()) {
+        break_group(); pending_format_.reset();
+        cursor_ = page_view_.move(cursor_, distance, goal_column_, true, document_, layout_);
+        return;
+    }
     const size_t target = page_view_.screen_target(line(), distance, document_, layout_);
     vertical(static_cast<long>(target) - static_cast<long>(line()));
 }
@@ -321,6 +351,11 @@ void Editor::page_up(size_t rows) {
 void Editor::page_down(size_t rows) {
     const long distance = static_cast<long>(std::max<size_t>(rows, 1));
     if (!page_.layout_width) { vertical(distance); return; }
+    if (!layout_.positioned_paragraphs().empty()) {
+        break_group(); pending_format_.reset();
+        cursor_ = page_view_.move(cursor_, distance, goal_column_, true, document_, layout_);
+        return;
+    }
     const size_t target = page_view_.screen_target(line(), distance, document_, layout_);
     vertical(static_cast<long>(target) - static_cast<long>(line()));
 }
@@ -328,13 +363,21 @@ void Editor::page_down(size_t rows) {
 void Editor::line_start() {
     break_group();
     pending_format_.reset();
-    cursor_ = layout_.position_at(line(), 0);
+    if (page_.layout_width && !layout_.positioned_paragraphs().empty()) {
+        const auto place = page_view_.locate(cursor_, document_, layout_);
+        cursor_ = page_view_.position_at(place, 0, document_, layout_);
+    } else cursor_ = layout_.position_at(line(), 0);
     moved();
 }
 
 void Editor::line_end() {
     break_group();
     pending_format_.reset();
+    if (page_.layout_width && !layout_.positioned_paragraphs().empty()) {
+        const auto place = page_view_.locate(cursor_, document_, layout_);
+        cursor_ = page_view_.position_at(place, std::numeric_limits<size_t>::max(), document_, layout_);
+        moved(); return;
+    }
     const Line& current_line = layout_.line(line());
     const size_t text_end = current_line.start + current_line.length;
     const auto& paragraph = document_[current_line.paragraph];
@@ -366,6 +409,7 @@ void Editor::clear() {
     selection_start_.reset();
     pending_format_.reset();
     history_.clear(); history_bytes_ = 0; history_position_ = state_ = saved_state_ = 0; break_group();
+    style_session_.reset(); style_sessions_.clear();
     document_ = Document();
     cursor_ = {};
     goal_column_ = 0;
@@ -373,6 +417,7 @@ void Editor::clear() {
     filename_.clear();
     file_format_ = FileFormat::Word;
     word_info_ = WordInfo();
+    style_warning_.clear();
     relayout();
 }
 
@@ -390,6 +435,7 @@ std::string Editor::load(const std::string& path) {
     selection_start_.reset();
     pending_format_.reset();
     history_.clear(); history_bytes_ = 0; history_position_ = state_ = saved_state_ = 0; break_group();
+    style_session_.reset(); style_sessions_.clear();
     document_ = std::move(loaded);
     file_format_ = file_format;
     word_info_ = std::move(word_info);
@@ -397,6 +443,7 @@ std::string Editor::load(const std::string& path) {
     goal_column_ = 0;
     modified_ = false;
     filename_ = path;
+    load_display_styles();
     relayout();
     std::string warning;
     for (const auto& item : word_info_.not_understood) {
@@ -414,11 +461,18 @@ std::string Editor::save(const std::string& path, FileFormat file_format,
             throw std::runtime_error("Cannot save as Word: " + word_info_.not_understood.front() +
                                      " Save as plain text instead.");
         size_t lost_count = 0;
-        const auto bytes = format_word(document_, word_info_, lost_count);
+        auto saved_info = word_info_;
+        saved_info.style_sheet_name = moved_sheet_name(word_info_.style_sheet_name, style_session_, path);
+        const auto bytes = format_word(document_, saved_info, lost_count);
         if (lost_count && (!confirm || !confirm(std::to_string(lost_count) +
                 " characters cannot be written in the document code page. Replace them with ?")))
             throw std::runtime_error("Save cancelled; no file was written.");
         write_file(path, bytes);
+        // Undo steps hold sheet names too, which must also count from the new folder.
+        for (const auto& step : history_)
+            for (const auto& attachment : {step.attachment_before, step.attachment_after})
+                if (attachment) attachment->name = moved_sheet_name(attachment->name, attachment->session, path);
+        word_info_.style_sheet_name = saved_info.style_sheet_name;
         if (lost_count) note = std::to_string(lost_count) + " characters not in code page " +
                                  std::to_string(word_info_.code_page) +
                          " were saved as ?";

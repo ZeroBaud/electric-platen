@@ -163,13 +163,14 @@ void breaks_and_lazy_pages() {
     require(placements(pages, document, layout) == placements(fresh_pages, document, fresh), "geometry invalidates cache");
 }
 
-// A leading picture reserves the last column's foot and remains reachable in both directions.
+// A picture placed at the bottom right, as in Word's own NEWS.DOC, remains reachable in both directions.
 void floating_picture() {
     ep::ParagraphData figure;
     figure.text = U".G.ILLUSTRATION.SCR;1.0\";0.5\";Capture\vcaption";
     figure.char_formats.assign(figure.text.size(), {});
     for (size_t offset = 0; offset < 3; ++offset)
         figure.char_formats[offset] = ep::character_change({}, ep::CharacterField::Hidden, 1);
+    figure.para_format = ep::position_change({}, {-82, 1, -73, 0, -93, 240}); // Right and Bottom of the margins, as wide as the picture.
     ep::ParagraphData body;
     body.text = std::u32string(400, U'a');
     ep::Document document(std::vector<ep::ParagraphData>{figure, body});
@@ -348,6 +349,109 @@ void short_pages() {
 }
 }
 
+namespace {
+// Real edit history on a small newsletter: retained rectangles must agree after
+// typing, joins, splits, formatting and undo, including edits beside an obstacle.
+void framed_reuse() {
+    ep::ParagraphData frame;
+    frame.text = U"Title";
+    frame.para_format = ep::position_change({}, {-80, 1, -71, 0, 6 * 144, 0});
+    ep::ParagraphData body;
+    body.text = U"one two three four five six seven eight nine ten eleven twelve";
+    ep::Document document(std::vector<ep::ParagraphData>{frame, body, body, body});
+    document.has_final_section = true;
+    document.final_section.columns = 4;
+    document.final_section.column_width = 12 * 144;
+    document.final_section.text_height = 20 * 240;
+    ep::Layout layout;
+    ep::PageView pages;
+    const ep::PageSetup setup{.layout_width = 1};
+    const auto compare = [&] {
+        layout.build(document, setup);
+        ep::Layout fresh;
+        fresh.build(document, setup);
+        ep::PageView rebuilt;
+        size_t row = 0;
+        while (true) {
+            const auto& actual = pages.at_row(row, document, layout);
+            const auto& expected = rebuilt.at_row(row, document, fresh);
+            require(actual.lines == expected.lines && actual.next == expected.next &&
+                actual.next_offset == expected.next_offset && actual.next_spacing == expected.next_spacing,
+                "framed reuse differs from fresh page");
+            if (actual.next >= layout.line_count()) break;
+            row = actual.top + static_cast<size_t>(actual.height + 4);
+        }
+    };
+    compare();
+    size_t fragment_reuses = 0;
+    for (size_t offset = 0; offset < body.text.size(); ++offset) {
+        const auto saved = document.stored_paragraph(1);
+        document.insert({1, offset}, U"z");
+        ep::layout_work() = {};
+        compare();
+        const auto work = ep::layout_work();
+        if (work.reused_pages) {
+            // The independent rebuild also contributes counts; measure again alone.
+            document.restore(1, 1, {saved});
+            compare();
+            document.insert({1, offset}, U"z");
+            layout.build(document, setup);
+            ep::layout_work() = {};
+            (void)pages.locate(ep::Position{1, offset}, document, layout);
+            const auto local = ep::layout_work();
+            require(local.placed_lines == 0 && local.wrapped_fragments <= 8, "letter rebuilt a stable page");
+            if (local.wrapped_fragments) ++fragment_reuses;
+        }
+        document.restore(1, 1, {saved});
+        compare();
+    }
+    require(fragment_reuses > 0, "fragment reuse was exercised");
+    std::mt19937 random(19041);
+    for (size_t step = 0; step < 400; ++step) {
+        const size_t paragraph = random() % document.size();
+        const ep::Position position{paragraph, random() % (document[paragraph].size() + 1)};
+        const auto saved = document.stored_paragraph(paragraph);
+        const size_t old_size = document.size();
+        switch (random() % 5) {
+            case 0: document.insert(position, U"z"); break;
+            case 1: document.erase_before(position); break;
+            case 2: document.split(position); break;
+            case 3: document.set_para_format(paragraph, ep::position_change(document.para_format(paragraph),
+                {-80, 1, static_cast<int>(random() % 4) * 240, 0, 6 * 144, 0})); break;
+            default: document.set_para_format(paragraph, {}); break;
+        }
+        compare();
+        // Undo single-paragraph edits and splits through the document history API.
+        if (document.size() >= old_size) {
+            document.restore(paragraph, document.size() - old_size + 1, {saved});
+            compare();
+        }
+    }
+}
+}
+
+namespace {
+// Pages laid out before the document had its first positioned paragraph must still
+// answer Up and Down after one is added on a later page.
+void moving_before_first_frame() {
+    std::vector<ep::ParagraphData> paragraphs(150);
+    for (auto& paragraph : paragraphs) paragraph.text = U"line";
+    ep::Document document(std::move(paragraphs));
+    const ep::PageSetup setup{.layout_width = 1};
+    ep::Layout layout;
+    ep::PageView pages;
+    layout.build(document, setup);
+    (void)pages.locate(ep::Position{149, 0}, document, layout);
+    document.set_para_format(140, ep::position_change({}, {-82, 1, -71, 0, 6 * 144, 0}));
+    layout.build(document, setup);
+    ep::Position position{3, 0};
+    position = pages.move(position, 1, 0, false, document, layout);
+    require(position == ep::Position{4, 0}, "Down on a page older than the first frame");
+    position = pages.move(position, -1, 0, false, document, layout);
+    require(position == ep::Position{3, 0}, "Up on a page older than the first frame");
+}
+}
+
 // Independent test executable is registered with CTest beside the existing core suite.
 int main() {
     try {
@@ -362,6 +466,8 @@ int main() {
         editing();
         rows_above_text();
         short_pages();
+        framed_reuse();
+        moving_before_first_frame();
         std::cout << "page view tests passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

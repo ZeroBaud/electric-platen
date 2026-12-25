@@ -9,7 +9,7 @@
 
 namespace ep {
 // Open's choices also cover the two Save As formats.
-enum class FileFilter { Documents, Word, Text, All, Pictures };
+enum class FileFilter { Documents, Word, Text, All, Pictures, Styles };
 // Fold ASCII endings without changing UTF-8 bytes in names.
 inline std::string folded_name(std::string name) {
     for (char& character : name)
@@ -26,6 +26,7 @@ inline void sort_file_names(std::vector<std::string>& names) {
 // Filters affect the list only, never a name entered by hand.
 inline bool matches_file_filter(const std::string& name, FileFilter filter) {
     const auto ending = folded_name(std::filesystem::path(name).extension().string());
+    if (filter == FileFilter::Styles) return ending == ".sty";
     if (filter == FileFilter::Pictures) {
         static const char* const endings[] = {".scr", ".pcx", ".tif", ".tiff", ".pic", ".plt", ".hgl", ".eps", ".ps"};
         return std::find(std::begin(endings), std::end(endings), ending) != std::end(endings);
@@ -61,6 +62,19 @@ inline std::filesystem::path containing_folder(const std::filesystem::path& path
     const auto parent = path.parent_path();
     const auto name = parent.string();
     return drive_letters && name.size() == 2 && name[1] == ':' ? std::filesystem::path(name + "/") : parent;
+}
+// A file's name counted from a folder, or its full path if it is on another drive.
+// Worked out from the names alone: std::filesystem::relative always fails on DOS.
+inline std::filesystem::path name_from_folder(const std::filesystem::path& file, const std::filesystem::path& folder) {
+    const auto whole = full_path(file).lexically_normal();
+    auto name = whole.string();
+    const auto from = full_path(folder).lexically_normal();
+    if (starts_at_drive(name) && starts_at_drive(from.string())) {
+        if (folded_name(name.substr(0, 1)) != folded_name(from.string().substr(0, 1))) return whole;
+        name[0] = from.string()[0]; // "c:" and "C:" are the same drive.
+    }
+    const auto relative = std::filesystem::path(name).lexically_relative(from);
+    return relative.empty() ? whole : relative;
 }
 // Whether a folder has nothing above it.
 inline bool is_top_folder(const std::filesystem::path& folder, bool drive_letters = kDriveLettersNeedHelp) {

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 # The one place the version is set (the maintainer chooses it).
-project(electric_platen VERSION 0.3.2 LANGUAGES CXX)
+project(electric_platen VERSION 0.4.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,6 +9,11 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE RelWithDebInfo)
 endif()
 add_compile_options(-Wall -Wextra -Wpedantic)
+# With ccache installed, code that hasn't changed since any earlier build isn't compiled again.
+find_program(CCACHE_PROGRAM ccache)
+if(CCACHE_PROGRAM AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
+  set(CMAKE_CXX_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
+endif()
 if(EP_DOS)
   # Measured on DOS: about 5% quicker keys than -O2, for a program about 4% larger.
   add_compile_options($<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CONFIG:RelWithDebInfo>>:-O3>)
@@ -18,6 +23,11 @@ endif()
 add_library(ep_core STATIC
   src/core/settings.cpp
   src/core/character.cpp
+  src/core/header_footer_formatting.cpp
+  src/core/ruler.cpp
+  src/core/running_layout.cpp
+  src/core/position_formatting.cpp
+  src/core/position_layout.cpp
   src/core/formatting.cpp
   src/core/section_formatting.cpp
   src/core/paragraph_flow.cpp
@@ -26,6 +36,9 @@ add_library(ep_core STATIC
   src/core/document.cpp
   src/core/layout.cpp
   src/core/page_view.cpp
+  src/core/page_navigation.cpp
+  src/core/page_reuse.cpp
+  src/core/page_flow.cpp
   src/core/editing.cpp
   src/core/inserting.cpp
   src/core/entries.cpp
@@ -35,6 +48,16 @@ add_library(ep_core STATIC
   src/core/editor.cpp
   src/core/textio.cpp
   src/core/codepage.cpp
+  src/core/style_defining.cpp
+  src/core/style_recording.cpp
+  src/core/style_storage.cpp
+  src/core/style_application.cpp
+  src/core/style_description.cpp
+  src/core/style_attachment.cpp
+  src/core/style_display.cpp
+  src/core/style_loading.cpp
+  src/core/style_sheet.cpp
+  src/core/word_pages.cpp
   src/core/worddoc.cpp
 )
 target_include_directories(ep_core PUBLIC src)
@@ -66,10 +89,28 @@ add_library(ep_ui STATIC
   src/ui/bars_drawing.cpp
   src/ui/commands.cpp
   src/ui/form_dialog.cpp
+  src/ui/define_styles.cpp
+  src/ui/style_letters_form.cpp
+  src/ui/style_paragraph_form.cpp
+  src/ui/style_tabs_form.cpp
+  src/ui/style_borders_form.cpp
+  src/ui/style_position_form.cpp
+  src/ui/style_running_form.cpp
+  src/ui/style_section_form.cpp
+  src/ui/style_margins_form.cpp
+  src/ui/style_numbers_form.cpp
+  src/ui/record_styles.cpp
+  src/ui/style_saving.cpp
+  src/ui/style_list.cpp
+  src/ui/apply_styles.cpp
+  src/ui/attach_styles.cpp
+  src/ui/format_position.cpp
   src/ui/format_paragraph.cpp
   src/ui/format_tabs.cpp
+  src/ui/ruler_tabs.cpp
   src/ui/format_borders.cpp
   src/ui/format_margins.cpp
+  src/ui/format_header_footer.cpp
   src/ui/format_section.cpp
   # Menus, boxes and drawing, which know nothing of the document
   src/ui/tui.cpp
@@ -141,11 +182,19 @@ else()
   target_compile_definitions(insert_tests PRIVATE EP_DEMOS="${CMAKE_SOURCE_DIR}/demos")
 endif()
 add_test(NAME core COMMAND ep_tests)
+# Instrument only the independent layout tests and benchmark, keeping key paths
+# in the editor and ordinary tests free of counter updates.
+get_target_property(EP_CORE_SOURCES ep_core SOURCES)
+add_library(ep_core_measured STATIC ${EP_CORE_SOURCES})
+target_include_directories(ep_core_measured PUBLIC src)
+target_compile_definitions(ep_core_measured PUBLIC EP_LAYOUT_STATISTICS=1)
+add_executable(position_speed EXCLUDE_FROM_ALL tests/position_speed.cpp)
+target_link_libraries(position_speed PRIVATE ep_core_measured)
 # Layout has an independent made-up-text test program.
 add_executable(page_view_tests tests/page_view_tests.cpp)
-target_link_libraries(page_view_tests PRIVATE ep_core)
+target_link_libraries(page_view_tests PRIVATE ep_core_measured)
 add_test(NAME page_view COMMAND page_view_tests)
-add_executable(format_tests tests/format_tests.cpp tests/format_margins_tests.cpp tests/format_section_tests.cpp)
+add_executable(format_tests tests/format_tests.cpp tests/format_header_footer_tests.cpp tests/format_margins_tests.cpp tests/format_section_tests.cpp)
 target_link_libraries(format_tests PRIVATE ep_core)
 if(EP_DOS)
   target_compile_definitions(format_tests PRIVATE EP_FORMAT_SAMPLES="samples")
@@ -153,5 +202,19 @@ else()
   target_compile_definitions(format_tests PRIVATE EP_FORMAT_SAMPLES="${CMAKE_SOURCE_DIR}/var/samples/word55")
 endif()
 add_test(NAME format COMMAND format_tests)
+add_executable(style_tests tests/style_tests.cpp tests/style_attachment_tests.cpp tests/style_application_tests.cpp tests/style_recording_tests.cpp tests/style_defining_tests.cpp)
+target_link_libraries(style_tests PRIVATE ep_core_measured)
+if(EP_DOS)
+  target_compile_definitions(style_tests PRIVATE EP_STYLE_DEMOS="demos")
+else()
+  target_compile_definitions(style_tests PRIVATE EP_STYLE_DEMOS="${CMAKE_SOURCE_DIR}/demos")
+endif()
+add_test(NAME styles COMMAND style_tests)
+# The tests' own code needn't be quick, and optimizing it took most of the building time. What
+# they test is in the libraries, which keep the program's settings. DOS runs them slowly enough
+# that a little optimizing pays there.
+foreach(test_target ep_tests mouse_tests demo_tests shading_tests insert_tests page_view_tests format_tests style_tests)
+  target_compile_options(${test_target} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:$<IF:$<BOOL:${EP_DOS}>,-O1,-O0>>)
+endforeach()
 
 file(COPY printers DESTINATION "${CMAKE_BINARY_DIR}")

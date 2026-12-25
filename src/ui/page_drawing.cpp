@@ -118,14 +118,14 @@ bool Screen::row_unchanged(size_t row, size_t line_index, const RowPicture& draw
         same_arrangement(line, drawn.line);
 }
 
-Screen::RowPicture Screen::picture_of(size_t row, size_t line_index, const RowPicture& drawn) const {
+Screen::RowPicture Screen::picture_of(size_t row, size_t line_index, const RowPicture& drawn, const Line* fragment) const {
     const Layout& layout = editor_.layout();
     RowPicture picture;
     if (line_index >= layout.line_count()) {
         picture.kind = RowPicture::Empty;
         return picture;
     }
-    const Line& line = layout.line(line_index);
+    const Line& line = fragment ? *fragment : layout.line(line_index);
     if (row != layout.row_of(line_index)) {
         picture.kind = RowPicture::PageRule;
         picture.page_number = line.page_number;
@@ -279,7 +279,7 @@ void Screen::draw_text_line(int screen_row, const Line& line, const RowPicture& 
         if (!have_format || format_id != known_format) {
             have_format = true;
             known_format = format_id;
-            char_format = &document.char_format(line.paragraph, offset);
+            char_format = &document.shown_char_format(line.paragraph, offset);
             field_format = is_field(*char_format);
             capitals = with_capitals(U'a', *char_format) != U'a';
             format_attributes = screen_attributes(*char_format);
@@ -338,7 +338,8 @@ void Screen::draw_row(int window_row, const RowPicture& picture, size_t line_ind
     ui::fill(screen_row, 0, 1, settings.vertical_scroll ? COLS - 1 : COLS, ui::TEXT);
     if (settings.window_borders) {
         attrset(ui::attribute(ui::TEXT));
-        ui::text(screen_row, 0, ui::symbol(ui::Symbol::LeftEdge));
+        ui::text(screen_row, 0, picture.kind == RowPicture::Text && picture.line.running ?
+            (picture.line.running & 1 ? "F" : "H") : ui::symbol(ui::Symbol::LeftEdge));
     }
     if (picture.kind == RowPicture::Empty) return;
     // Clip page coordinates to the visible window without changing selection attributes.
@@ -351,7 +352,7 @@ void Screen::draw_row(int window_row, const RowPicture& picture, size_t line_ind
                                   LabelPlace::Right, first_column_, width), ui::attribute(ui::BREAK));
         return;
     }
-    const Line& line = layout.line(line_index);
+    const Line& line = picture.line;
     const auto& decoration = paragraph_layout_of(line.paragraph);
     const int section_width = picture.section_width;
     constexpr int twips_per_cell = 144; // Ten fixed screen cells per inch.
@@ -472,7 +473,8 @@ void Screen::draw_row(int window_row, const RowPicture& picture, size_t line_ind
     }
     // Paragraph marks occupy the existing end position, never a new layout cell.
     // The pilcrow is CP437 screen glyph 20; it is never inserted into the document.
-    const size_t mark_column = layout.screen_column(line_index, line.start + line.length);
+    const size_t mark_column = column_geometry_ ? (line.columns.empty() ? line.origin + line.length : line.columns.back()) :
+        layout.screen_column(line_index, line.start + line.length);
     if (line.last && (settings.paragraph_marks || picture.mark_selected) &&
         mark_column >= first_column_ && mark_column - first_column_ < static_cast<size_t>(width)) {
         attrset(ui::attribute(ui::TEXT) | (picture.mark_selected ? A_REVERSE : A_NORMAL));
@@ -485,7 +487,7 @@ void Screen::draw_row(int window_row, const RowPicture& picture, size_t line_ind
 // Scrolling, or a new line, moves rows without changing them. Moving is much
 // cheaper than drawing on a slow computer.
 const ParagraphLayout& Screen::paragraph_layout_of(size_t paragraph) const {
-    const FormatBytes& format = editor_.document().para_format(paragraph);
+    const FormatBytes& format = editor_.document().shown_para_format(paragraph);
     if (format != known_layout_format_) {
         known_layout_format_ = format;
         known_layout_ = paragraph_layout(format);
@@ -661,7 +663,7 @@ void Screen::show_key_first(int status, wint_t key) {
     if (paragraph_layout_of(line.paragraph).alignment != ParagraphLayout::Left) return;
     if (deletes && (offset <= line.start || is_break(text[offset - 1]))) return;
     const auto view = geometry();
-    const auto format = editor_.current_format();
+    const auto format = editor_.current_display_format();
     const size_t right_edge = first_column_ + static_cast<size_t>(view.text_width);
     const size_t column = line.origin + (offset - line.start); // of the cursor, in the document
     const size_t text_end = std::min(line.origin + line.length, right_edge);

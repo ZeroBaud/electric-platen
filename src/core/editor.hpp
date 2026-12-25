@@ -15,6 +15,7 @@
 #include "core/layout.hpp"
 #include "core/page_view.hpp"
 #include "core/worddoc.hpp"
+#include "core/style_session.hpp"
 
 namespace ep {
 
@@ -148,6 +149,8 @@ public:
     // format_character() changes the selection or, if there is none, the text
     // typed next.
     FormatBytes current_format() const;
+    // Resolved values for the ribbon and Character dialog, without materializing typed text.
+    FormatBytes current_display_format() const;
     void format_character(CharacterField field, int value);
     // Turns an on/off attribute off if the whole selection has it, otherwise on
     // for all of it. With no selection, flips it for the text typed next.
@@ -161,6 +164,14 @@ public:
     void format_paragraph(const ParagraphPatch& patch);
     // Apply a whole Tabs draft to the touched paragraphs in one history step.
     void format_tabs(const std::vector<TabEdit>& edits);
+    // Summarize running paragraph flags and distance, leaving mixed fields empty.
+    HeaderPatch header_footer_values() const;
+    // The distance from the edge a new header or footer would get here.
+    int header_distance(bool footer) const;
+    PositionPatch position_values() const;
+    void format_position(const PositionPatch& patch);
+    // Change paragraph flags and section distances together as one Undo step.
+    void format_header_footer(const HeaderPatch& patch);
     // Common border values for the touched paragraphs, with mixed fields empty.
     BorderPatch border_values() const;
     // Apply a complete Borders draft in one Undo step.
@@ -222,20 +233,44 @@ public:
                      const std::function<bool(const std::string&)>& confirm = {});   // throws std::runtime_error
     // Opening notice for external paragraph styles; never affects save eligibility.
     std::string style_notice() const;
+    // Attach a parsed sheet or detach, changing only the header reference and display cache.
+    void attach_style_sheet(const std::string& name, std::shared_ptr<const StyleSheet> sheet, const std::string& path = "");
+    // Apply a stored style reference to the appropriate selection, as one history step.
+    void apply_style(int code);
+    // Style identity at the paragraph cursor, without looking up the sheet.
+    int paragraph_style_code() const;
+    // Record effective cursor formatting without writing the sheet to disk.
+    Style style_at_cursor(int code, const std::string& key, const std::u32string& remark) const;
+    void record_style(int code, const std::string& key, const std::u32string& remark);
+    // Add or replace a validated definition, with one immutable history snapshot.
+    void put_style(const Style& style);
+    int next_free_style(StyleKind kind) const;
+    // Deleting a referenced definition is refused rather than guessing Word's replacement policy.
+    bool style_in_use(int code) const;
+    void delete_style(int code);
+    // All retained sheets are considered at close, including versions restored by undo.
+    std::vector<std::shared_ptr<StyleSession>> dirty_style_sheets() const;
+    void save_style_sheet(std::shared_ptr<StyleSession> session = {});
+    void decline_style_save(const std::shared_ptr<StyleSession>& session);
+    // The stored attachment name, preserved verbatim on saving.
+    const std::string& attached_style_name() const { return word_info_.style_sheet_name; }
     // Imported limitations remain attached even after exporting plain text.
     bool word_save_blocked() const { return !word_info_.not_understood.empty(); }
     FileFormat file_format() const { return file_format_; }
     static FileFormat file_format_for(const std::string& path);   // .DOC is Word; any other name plain text
 
     // Where the cursor is, for the status line (all 1-based).
-    size_t page_number() const { return page_.layout_width ? page_view_.locate(line(), document_, layout_).page : layout_.page_of(line()); }
+    size_t page_number() const { return page_.layout_width ? page_view_.locate_cursor(cursor_, line(), document_, layout_).page : layout_.page_of(line()); }
     // In Layout the line number is a physical row inside the printed body.
     size_t line_on_page() const {
         if (!page_.layout_width) return layout_.line_on_page(line());
-        const auto place = page_view_.locate(line(), document_, layout_);
+        const auto place = page_view_.locate_cursor(cursor_, line(), document_, layout_);
         return place.row - page_view_.at_row(place.row, document_, layout_).top;
     }
-    size_t column() const { return layout_.screen_column(line(), cursor_.offset) + 1; }
+    size_t column() const {
+        return (page_.layout_width && !layout_.positioned_paragraphs().empty() ?
+            page_view_.column(cursor_, document_, layout_) : layout_.screen_column(line(), cursor_.offset)) + 1;
+    }
     // Many parts of the screen ask, so the last answer is kept while it is still right.
     size_t line() const {
         if (line_revision_ != layout_.revision() || line_position_ != cursor_) {
@@ -252,8 +287,27 @@ private:
         size_t paragraph;
         StoredParagraph before, after;
     };
+    // Attachment snapshots are allocated only by the attachment command, never by typing.
+    struct Attachment {
+        std::string name, warning; // Header reference and presentation warning.
+        std::shared_ptr<const StyleSheet> sheet; // Immutable parsed data survives undo.
+        std::shared_ptr<StyleSession> session; // Disk baseline survives attachment and sheet-edit history.
+    };
+    // Restore an attachment without file I/O, including after its file has moved.
+    void restore_attachment(const Attachment& attachment);
+    // A session is registered only when loading or attaching, never during ordinary edits.
+    std::shared_ptr<StyleSession> track_style_sheet(const std::string& path, std::shared_ptr<const StyleSheet> sheet);
+    void replace_style_sheet(std::shared_ptr<const StyleSheet> sheet);
+    // The stored sheet name for a document saved at this path, which may be in another folder than before.
+    std::string moved_sheet_name(const std::string& name, const std::shared_ptr<StyleSession>& session, const std::string& path) const;
+    std::shared_ptr<StyleSession> style_session_; // Active disk baseline.
+    std::vector<std::shared_ptr<StyleSession>> style_sessions_; // Retained versions requiring close-time decisions.
     // A step owns only its changed paragraph range and both selection endpoints.
     struct Step {
+        // Only character-style insertion changes keep pending formats in history.
+        struct PendingStyle { std::optional<FormatBytes> before, after; };
+        std::shared_ptr<PendingStyle> pending_style;
+        std::shared_ptr<Attachment> attachment_before, attachment_after; // Empty for ordinary editing.
         std::vector<ParagraphChange> separate;
         size_t first = 0;
         std::vector<StoredParagraph> before, after;
@@ -320,6 +374,12 @@ private:
     std::vector<SectionProperties> clipboard_sections_;
     // Complete note paragraphs belonging to references on the clipboard.
     std::vector<std::vector<ParagraphData>> clipboard_notes_;
+    // Locate the neighboring letters shared by typing and the formatting controls.
+    Position format_source() const;
+    // Resolve insertion style only when it changes, not on every typed letter.
+    void refresh_pending_style();
+    FormatBytes direct_current_format() const;
+    FormatBytes pending_style_reference_, pending_style_display_; // Cached insertion-style letters.
     void relayout();
     void moved();                  // cursor moved by a non-vertical command
     void vertical(long delta);     // move by lines, keeping the column
@@ -338,6 +398,9 @@ private:
     bool modified_ = false;
     std::string filename_;
     FileFormat file_format_ = FileFormat::Word;
+    std::string style_warning_; // Missing or unreadable sheet, separate from save-blocking document issues.
+    // Resolve the attached name before the first layout, without modifying document bytes.
+    void load_display_styles();
     WordInfo word_info_;           // what to keep from the Word file that was opened
 };
 

@@ -3281,7 +3281,7 @@ TEST(paragraph_external_style_notice) {
     write_file(path.string(), format_word(Document({paragraph}), info, lost));
     Editor editor;
     editor.load(path.string());
-    CHECK(editor.style_notice() == "Styles from MONTHLY.STY are not shown yet.");
+    CHECK(editor.style_notice() == "Missing style sheet: MONTHLY.STY");
     CHECK(!editor.word_save_blocked());
     CHECK(editor.column() == 1);
     std::filesystem::remove(path);
@@ -4006,6 +4006,24 @@ TEST(sixteen_screen_colors_serve_every_scheme) {
     }
 }
 
+// A footer's dialog distance is from the bottom, but its Word value is from the top.
+TEST(header_footer_history_and_bottom_distance) {
+    Editor editor;
+    editor.type(U"Running text");
+    const auto original = editor.document().para_format(0);
+    HeaderPatch patch;
+    patch[0] = 2; patch[1] = 1; patch[2] = 1; patch[3] = 1; patch[4] = 720;
+    editor.format_header_footer(patch);
+    patch[5] = 0; // In line with the left margin, unless asked otherwise.
+    CHECK(editor.document().final_section.footer_top == 15120);
+    CHECK(editor.header_footer_values() == patch);
+    editor.undo();
+    CHECK(editor.document().para_format(0) == original);
+    CHECK(!editor.document().has_final_section);
+    editor.redo();
+    CHECK(editor.header_footer_values() == patch);
+}
+
 // Word gives 102 as the length of 108 bytes of paragraph properties; the last 6 say where a
 // positioned paragraph or picture stands. Up to 0.3.0 they were lost.
 TEST(word_files_keep_positions) {
@@ -4031,4 +4049,480 @@ TEST(word_files_keep_positions) {
     // The length in the file is Word's.
     const size_t at = bytes.find(positioned);
     CHECK(at != std::string::npos && static_cast<unsigned char>(bytes[at - 1]) == 102);
+}
+
+// Position changes only the published PAP masks and words, across every prefix length.
+TEST(position_bytes_and_atomic_history) {
+    PositionPatch patch; patch[0] = -82; patch[1] = 2; patch[2] = -73; patch[3] = 1; patch[4] = 2880; patch[5] = 180;
+    for (size_t length = 0; length <= 112; ++length) {
+        FormatBytes before(length, static_cast<char>(0xA0));
+        const auto after = position_change(before, patch);
+        for (size_t field = 0; field < patch.size(); ++field) CHECK(position_value(after, static_cast<PositionField>(field)) == patch[field]);
+        for (size_t offset = 0; offset < length; ++offset) {
+            if (offset == 19) CHECK((after[offset] & 0xF0) == (before[offset] & 0xF0));
+            else if (offset != 20 && offset != 21 && (offset < 102 || offset >= 108)) CHECK(after[offset] == before[offset]);
+        }
+        CHECK(position_change(after, patch) == after);
+    }
+    CHECK(position_value_valid(PositionField::Horizontal, -84) && !position_value_valid(PositionField::Horizontal, -85));
+    CHECK(!position_value_valid(PositionField::VerticalFrom, 2));
+    CHECK(!position_value_valid(PositionField::Width, 32768));
+    Editor editor; editor.type(U"frame"); editor.enter(); editor.type(U"other");
+    const auto original = editor.document().para_format(0);
+    editor.place_cursor({0,0}); editor.place_cursor({1,0}, true);
+    editor.format_position(patch);
+    CHECK(editor.position_values() == patch);
+    const auto after = editor.document().para_format(0);
+    editor.undo(); CHECK(editor.document().para_format(0) == original); CHECK(editor.document().para_format(1) == original);
+    editor.redo(); CHECK(editor.document().para_format(0) == after);
+    auto invalid = patch; invalid[5] = -1;
+    bool refused = false;
+    try { editor.format_position(invalid); } catch (const std::invalid_argument&) { refused = true; }
+    CHECK(refused && editor.document().para_format(0) == after);
+    editor.undo(); CHECK(editor.document().para_format(0) == original); // invalid request and no-op add no history
+    editor.redo(); editor.format_position(patch); editor.undo(); CHECK(editor.document().para_format(0) == original);
+}
+
+namespace {
+// Collect actual visible fragments and verify that every stored character occurs once.
+std::vector<PageLine> position_places(PageView& pages, const Document& document, const Layout& layout) {
+    std::vector<PageLine> result;
+    size_t row = 0;
+    for (size_t guard = 0; guard < layout.line_count() * 3 + 10; ++guard) {
+        const auto page = pages.at_row(row, document, layout);
+        result.insert(result.end(), page.lines.begin(), page.lines.end());
+        if (page.next >= layout.line_count()) break;
+        row = page.top + static_cast<size_t>(page.height + 4);
+    }
+    CHECK(pages.settled(layout));
+    return result;
+}
+void check_position_coverage(const Document& document, const Layout& layout, const std::vector<PageLine>& places) {
+    std::vector<std::vector<unsigned>> seen;
+    for (size_t paragraph = 0; paragraph < document.size(); ++paragraph) seen.emplace_back(document[paragraph].size(), 0);
+    for (const auto& place : places) {
+        const auto& line = place.text(layout);
+        if (line.blank || line.footnotes) continue;
+        for (size_t offset = line.start; offset < line.start + line.length; ++offset) ++seen[line.paragraph][offset];
+        CHECK(place.width > 0);
+    }
+    for (const auto& paragraph : seen) for (auto count : paragraph) CHECK(count == 1);
+}
+Document position_document(unsigned columns = 1) {
+    Document document;
+    document.insert({0,0}, U"FRAME WORDS\vsecond row\vthird row");
+    auto position = document.split({0,document[0].size()});
+    document.insert(position, U"Body words that flow beside the frame and continue at their usual width below its bottom. More words on this page to test wrapping.\tTab and words.");
+    for (size_t paragraph = 0; paragraph < 20; ++paragraph) {
+        position = document.split({document.size()-1,document[document.size()-1].size()});
+        document.insert(position, U"Several more words for the next page, with a useful length for column flow.");
+    }
+    document.has_section_table = document.has_final_section = true;
+    document.final_section = SectionProperties{};
+    document.final_section.columns = columns;
+    document.final_section.column_width = 2880;
+    document.final_section.text_height = 1920;
+    document.final_section.page_height = 4800;
+    PositionPatch patch; patch[0] = -80; patch[1] = 1; patch[2] = -71; patch[3] = 0; patch[4] = 1152; patch[5] = 0;
+    document.set_para_format(0, position_change({}, patch));
+    return document;
+}
+}
+
+TEST(position_exclusion_fragments_pages_and_mapping) {
+    for (unsigned columns : {1u,2u,4u}) {
+        auto document = position_document(columns);
+        Layout layout; layout.build(document, PageSetup{.layout_width=1});
+        PageView pages;
+        const auto places = position_places(pages, document, layout);
+        check_position_coverage(document, layout, places);
+        CHECK(places[0].left == 2); CHECK(places[0].width == 8);
+        const auto first_page = pages.at_row(0, document, layout);
+        const size_t bottom = static_cast<size_t>(first_page.body_top) + layout.paragraph_line(1);
+        bool alongside = false, below = false;
+        for (const auto& place : places) {
+            const auto& line = place.text(layout);
+            if (line.paragraph >= 1 && place.page == 1 && place.row >= bottom) { CHECK(place.width == 20); below = true; }
+            if (line.paragraph == 1) {
+                if (place.page == 1 && place.row < bottom) { CHECK(place.left >= 10); alongside = true; }
+                if (place.page == 1 && place.row >= bottom) { CHECK(place.width == 20); below = true; }
+                for (size_t offset = line.start; offset < line.start + line.length; ++offset) {
+                    const Position position{line.paragraph,offset};
+                    const auto mapped = pages.locate(position, document, layout);
+                    CHECK(mapped == place);
+                    const auto column = pages.column(position, document, layout);
+                    CHECK(pages.position_at(mapped, column, document, layout) == position);
+                }
+            }
+        }
+        CHECK(alongside); CHECK(below || columns > 1);
+    }
+}
+
+TEST(position_fixed_references_width_and_inline) {
+    auto document = position_document();
+    PositionPatch patch; patch[0] = -82; patch[2] = 720; patch[3] = 1; patch[5] = 144;
+    document.set_para_format(0, position_change(document.para_format(0), patch));
+    Layout layout; layout.build(document, PageSetup{.layout_width=1}); PageView pages;
+    const auto frame = pages.locate(size_t(0), document, layout);
+    CHECK(frame.left == 14); CHECK(frame.row == 3);
+    check_position_coverage(document, layout, position_places(pages, document, layout));
+    patch = {}; patch[2] = -70;
+    document.set_para_format(0, position_change(document.para_format(0), patch));
+    layout.build(document, PageSetup{.layout_width=1}); CHECK(layout.positioned_paragraphs().empty());
+    patch = {}; patch[0] = -80; patch[2] = -71; patch[4] = -91;
+    document.set_para_format(0, position_change(document.para_format(0), patch));
+    layout.build(document, PageSetup{.layout_width=1}); CHECK(layout.frame_width(document,0) == 45);
+    patch[4] = -92; document.set_para_format(0, position_change(document.para_format(0),patch));
+    layout.build(document, PageSetup{.layout_width=1}); CHECK(layout.frame_width(document,0) == 20);
+}
+
+TEST(position_roundtrip_samples_and_mixed_values) {
+    for (const char* name : {"NEWS.DOC", "REPORT.DOC", "LETTER.DOC"}) {
+        const auto path = std::filesystem::path(samples_dir()) / name;
+        if (!std::filesystem::exists(path)) { skipped = true; continue; }
+        WordInfo info; auto document = parse_word(read_file(path.string()), info);
+        const auto before = document.paragraph_data(0);
+        PositionPatch patch; patch[0] = -81; patch[1] = 1; patch[2] = -73; patch[3] = 0; patch[4] = 1440; patch[5] = 120;
+        document.set_para_format(0,position_change(before.para_format,patch));
+        size_t lost = 0; const auto reloaded = parse_word(format_word(document,info,lost),info);
+        CHECK(lost == 0); auto expected = before; expected.para_format = position_change(before.para_format,patch);
+        CHECK(reloaded.paragraph_data(0) == expected);
+        for (size_t paragraph = 1; paragraph < document.size(); ++paragraph) CHECK(reloaded.paragraph_data(paragraph) == document.paragraph_data(paragraph));
+    }
+    Editor editor; editor.type(U"first"); editor.enter(); editor.type(U"second");
+    PositionPatch patch; patch[0] = -81; patch[2] = -71; patch[4] = 1440;
+    editor.format_position(patch); editor.place_cursor({0,0}); editor.place_cursor({1,0},true);
+    CHECK(!editor.position_values()[0]); CHECK(!editor.position_values()[4]);
+    PositionPatch distance; distance[5] = 100; editor.format_position(distance);
+    CHECK(position_value(editor.document().para_format(0),PositionField::Width) == -90);
+    CHECK(position_value(editor.document().para_format(1),PositionField::Width) == 1440);
+}
+
+TEST(position_incremental_random_edits_match_fresh_pages) {
+    auto document = position_document(2);
+    Layout layout; PageSetup setup{.layout_width=1}; layout.build(document,setup); PageView pages;
+    std::mt19937 random(572);
+    for (size_t step = 0; step < (kSlowComputer ? 12u : 90u); ++step) {
+        size_t paragraph = random() % document.size(), offset = random() % (document[paragraph].size()+1);
+        switch (step % 4) {
+            case 0: document.insert({paragraph,offset},U"word "); break;
+            case 1: document.split({paragraph,offset}); break;
+            case 2: if (offset) document.erase_before({paragraph,offset}); break;
+            default: {
+                PositionPatch patch; patch[0] = -80 - static_cast<int>(random()%3); patch[2] = -71; patch[4] = 576 + random()%8*144;
+                document.set_para_format(paragraph,position_change(document.para_format(paragraph),patch)); break;
+            }
+        }
+        layout.build(document,setup); Layout fresh; fresh.build(document,setup); PageView rebuilt;
+        const auto actual = position_places(pages,document,layout), expected = position_places(rebuilt,document,fresh);
+        CHECK(actual == expected); check_position_coverage(document,layout,actual);
+    }
+}
+
+TEST(position_late_anchor_full_width_oversized_and_navigation) {
+    for (int width : {576,2880,6000}) {
+        auto document = position_document();
+        PositionPatch patch; patch[0] = -81; patch[2] = -72; patch[4] = width;
+        document.set_para_format(0,{});
+        document.set_para_format(2,position_change({},patch));
+        Layout layout; layout.build(document,PageSetup{.layout_width=1}); PageView pages;
+        auto places = position_places(pages,document,layout);
+        check_position_coverage(document,layout,places);
+    }
+    // A single base line can be split across a sheet; none of its characters disappear.
+    auto document = position_document();
+    document.final_section.text_height = 240;
+    Layout layout; layout.build(document,PageSetup{.layout_width=1}); PageView pages;
+    check_position_coverage(document,layout,position_places(pages,document,layout));
+    Editor editor; editor.type(U"frame\vrow\vrow"); editor.enter();
+    editor.type(U"Body words that wrap around the object and continue below it on the page.");
+    editor.place_cursor({0,0}); PositionPatch patch; patch[0]=-80; patch[2]=-71; patch[4]=2880;
+    editor.format_position(patch); editor.view_width(1); editor.place_cursor({1,0});
+    const auto first = editor.cursor(); editor.down(); CHECK(editor.cursor() != first); editor.up(); CHECK(editor.cursor() == first);
+    editor.line_end(); CHECK(editor.cursor().offset > first.offset); editor.line_start(); CHECK(editor.cursor() == first);
+    editor.page_down(20); CHECK(editor.cursor() != first);
+}
+
+TEST(position_picture_and_running_text_share_page_mapping) {
+    NEEDS_SAMPLES
+    WordInfo info; auto document = parse_word(sample("NEWS"),info);
+    size_t picture = 0;
+    while (picture < document.size() && !picture_place(document,picture)) ++picture;
+    CHECK(picture < document.size());
+    if (picture == document.size()) return;
+    PositionPatch patch; patch[0]=-82; patch[1]=1; patch[2]=-73; patch[4]=1440; patch[5]=144;
+    document.set_para_format(picture,position_change(document.para_format(picture),patch));
+    Layout layout; layout.build(document,PageSetup{.layout_width=1}); PageView pages;
+    const auto places = position_places(pages,document,layout);
+    CHECK(layout.line(layout.paragraph_line(picture)).picture_width <= static_cast<size_t>(layout.frame_width(document,picture)));
+    check_position_coverage(document,layout,places);
+    HeaderPatch running; running[0]=1;
+    document.set_para_format(0,header_change(document.para_format(0),running));
+    layout.build(document,PageSetup{.layout_width=1});
+    const auto first = pages.at_row(0,document,layout);
+    CHECK(!first.running.empty());
+    check_position_coverage(document,layout,position_places(pages,document,layout));
+}
+
+// Ordinary-page reuse must notice a column break even when the wrapped-line count stays equal.
+TEST(position_ordinary_page_reuse_keeps_column_breaks) {
+    Document document; document.insert({0,0},U"abc\vxyz");
+    const auto next = document.split({0,document[0].size()}); document.insert(next,U"body words");
+    document.has_final_section = document.has_section_table = true;
+    document.final_section.columns = 2;
+    Layout layout; const PageSetup setup{.layout_width=1}; layout.build(document,setup); PageView pages;
+    position_places(pages,document,layout);
+    document.erase_at({0,3}); document.insert({0,3},std::u32string(1,14)); layout.build(document,setup);
+    CHECK(!layout.same_page_shape());
+    Layout fresh; fresh.build(document,setup); PageView rebuilt;
+    CHECK(position_places(pages,document,layout) == position_places(rebuilt,document,fresh));
+    document.insert({1,1},U"q"); layout.build(document,setup);
+    CHECK(layout.same_page_shape());
+    Layout final; final.build(document,setup); PageView final_pages;
+    CHECK(position_places(pages,document,layout) == position_places(final_pages,document,final));
+}
+
+namespace {
+Document band_document(const std::u32string& body, int frame_width = 12, int frame_top = 0) {
+    ParagraphData frame; frame.text = U"BOX\vBOX";
+    frame.para_format = position_change({}, {-80, 0, frame_top, 0, frame_width * 144, 0});
+    ParagraphData text; text.text = body;
+    Document document(std::vector<ParagraphData>{frame, text});
+    document.has_final_section = document.has_section_table = true;
+    document.final_section.columns = 2;
+    document.final_section.column_width = 12 * 144;
+    document.final_section.column_spacing = 2 * 144;
+    document.final_section.text_height = 20 * 240;
+    return document;
+}
+Position append_band(Document& document, const std::u32string& words, unsigned columns) {
+    const size_t paragraph = document.size() - 1;
+    document.insert({paragraph, document[paragraph].size()},
+        std::u32string(1, document.import_section(document.final_section)));
+    auto next = document.split({paragraph, document[paragraph].size()});
+    document.insert(next, words);
+    const unsigned previous_columns = document.final_section.columns;
+    document.final_section.column_width = static_cast<uint16_t>(
+        (document.final_section.column_width * previous_columns + document.final_section.column_spacing *
+        (previous_columns - 1) - document.final_section.column_spacing * (columns - 1)) / columns);
+    document.final_section.columns = columns;
+    document.final_section.break_kind = 0;
+    return next;
+}
+}
+
+TEST(position_balances_available_rows_and_stacks_full_width_bands) {
+    auto document = band_document(U"one\vtwo\vthree\vfour\vfive\vsix");
+    const auto heading = append_band(document, U"Full width heading", 1);
+    const auto following = append_band(document, U"More body\vmore words", 2);
+    Layout layout; layout.build(document, PageSetup{.layout_width=1}); PageView pages;
+    const auto places = position_places(pages, document, layout);
+    check_position_coverage(document, layout, places);
+    const auto first = pages.locate(Position{1,0}, document, layout);
+    const auto second_column = pages.locate(Position{1,8}, document, layout);
+    const auto title = pages.locate(heading, document, layout);
+    const auto below = pages.locate(following, document, layout);
+    CHECK(first.row == 8); // Two full-width frame rows removed from the first column.
+    CHECK(second_column.left > first.left);
+    CHECK(second_column.row == 6); // The next column still starts at the band's top.
+    CHECK(title.left == 2 && title.width == 26 && title.row == 11);
+    CHECK(below.left == 2 && below.row > title.row && below.width == 12);
+    for (const auto& place : places)
+        if (place.text(layout).paragraph == 1) CHECK(!place.fragment);
+}
+
+TEST(position_wraps_paragraph_again_and_hangs_trailing_spaces) {
+    auto document = band_document(U"one two three four five six seven eight nine ten eleven twelve", 4);
+    document.final_section.columns = 1;
+    document.final_section.column_width = 12 * 144;
+    Layout layout; layout.build(document, PageSetup{.layout_width=1}); PageView pages;
+    const auto places = position_places(pages, document, layout);
+    check_position_coverage(document, layout, places);
+    std::vector<std::u32string> rows;
+    for (const auto& place : places) {
+        const auto& line = place.text(layout);
+        if (line.paragraph == 1) rows.push_back(document[1].substr(line.start, line.length));
+    }
+    CHECK(rows.size() >= 4);
+    CHECK(rows[0] == U"one two "); // Seven letters and one hanging space in a seven-cell gap.
+    CHECK(rows[1] == U"three ");
+    CHECK(rows[2] == U"four five "); // Joins the old end after "three" to the following old line.
+    CHECK(rows[3] == U"six seven ");
+    for (size_t offset = 0; offset <= document[1].size(); ++offset) {
+        const Position position{1,offset};
+        const auto place = pages.locate(position, document, layout);
+        CHECK(place.text(layout).paragraph == 1);
+        CHECK(pages.position_at(place, pages.column(position,document,layout),document,layout) == position);
+    }
+}
+
+TEST(position_middle_frame_removes_rows_from_its_column_only) {
+    auto document = band_document(U"one\vtwo\vthree\vfour\vfive\vsix\vseven\veight", 12, 2*240);
+    document.set_para_format(0, {});
+    const auto middle = document.split({1,8});
+    document.split({middle.paragraph,0});
+    document.insert(middle, U"FRAME\vFRAME");
+    document.set_para_format(middle.paragraph, position_change({}, {-80,0,2*240,0,12*144,0}));
+    Layout layout; layout.build(document, PageSetup{.layout_width=1}); PageView pages;
+    const auto places = position_places(pages, document, layout);
+    check_position_coverage(document,layout,places);
+    const auto frame = pages.locate(middle,document,layout);
+    for (const auto& place : places) {
+        const auto& line = place.text(layout);
+        if (line.paragraph == middle.paragraph || place.left != frame.left) continue;
+        CHECK(place.row < frame.row || place.row >= frame.row + 2);
+        CHECK(place.width == 12 && !place.fragment);
+    }
+}
+
+TEST(position_news_keeps_four_then_one_then_two_column_bands) {
+    NEEDS_SAMPLES
+    WordInfo info; const auto document = parse_word(sample("NEWS"),info);
+    Layout layout; layout.build(document, PageSetup{.layout_width=1}); PageView pages;
+    const auto places = position_places(pages,document,layout);
+    check_position_coverage(document,layout,places);
+    const auto page = pages.at_row(0,document,layout);
+    std::vector<int> columns;
+    size_t four_bottom = 0, heading_top = page.height, heading_bottom = 0, two_top = page.height;
+    for (const auto& place : page.lines) {
+        const auto& line = place.text(layout);
+        if (line.blank || line.break_rule || positioned_paragraph(document.para_format(line.paragraph))) continue;
+        const auto& section = layout.section_for(line.paragraph);
+        if (section.count == 4) {
+            four_bottom = std::max(four_bottom,place.row);
+            if (std::find(columns.begin(),columns.end(),place.left) == columns.end()) columns.push_back(place.left);
+            CHECK(!place.fragment); // Nothing stands beside this band in NEWS.
+        } else if (section.count == 1) {
+            heading_top = std::min(heading_top,place.row); heading_bottom = std::max(heading_bottom,place.row);
+            CHECK(place.width == section.width || place.fragment); // Its printed width, or beside the picture.
+        } else if (section.count == 2) two_top = std::min(two_top,place.row);
+    }
+    CHECK(columns.size() == 4);
+    const auto title = pages.locate(Position{1,0},document,layout);
+    const auto title_end = pages.locate(Position{2,0},document,layout);
+    CHECK(title_end.row > title.row); // The section marker stays below the title, without an extra body row.
+    CHECK(four_bottom < heading_top && heading_bottom < two_top);
+}
+
+TEST(position_keeps_and_explicit_breaks_use_available_columns) {
+    auto document = band_document(U"intro\vintro\vintro",4);
+    document.final_section.text_height = 6*240;
+    const auto kept = document.split({1,document[1].size()});
+    document.insert(kept,U"alpha beta gamma delta epsilon zeta eta theta");
+    auto format = position_change({}, {});
+    format.resize(2); format[0] = 60; format[1] = 4;
+    document.set_para_format(kept.paragraph,format);
+    Layout layout; layout.build(document,PageSetup{.layout_width=1}); PageView pages;
+    const auto places = position_places(pages,document,layout);
+    check_position_coverage(document,layout,places);
+    for (const auto& place : places) if (place.text(layout).paragraph == kept.paragraph) {
+        CHECK(place.left == 16 && place.page == 1);
+    }
+    document.set_para_format(kept.paragraph,{});
+    document.insert({1,0},U"one\16two\fthree ");
+    layout.build(document,PageSetup{.layout_width=1});
+    const auto after_column = pages.locate(Position{1,4},document,layout);
+    const auto after_page = pages.locate(Position{1,8},document,layout);
+    CHECK(after_column.left == 16 && after_column.page == 1 && after_column.row == 6);
+    CHECK(after_page.page == 2 && after_page.left == 2);
+    check_position_coverage(document,layout,position_places(pages,document,layout));
+}
+
+TEST(position_spacing_is_between_new_rows_and_unchanged_tail_is_reused) {
+    auto document = band_document(U"one two three four five six seven eight nine ten eleven twelve",4);
+    document.final_section.columns = 1;
+    auto format = position_change({}, {}); format.resize(12);
+    format[0] = 60; format[10] = static_cast<char>(480 & 255); format[11] = 480 >> 8;
+    document.set_para_format(1,format);
+    Layout layout; layout.build(document,PageSetup{.layout_width=1}); PageView pages;
+    const auto places = position_places(pages,document,layout);
+    check_position_coverage(document,layout,places);
+    size_t previous = 0;
+    for (const auto& place : places) {
+        const auto& line = place.text(layout);
+        if (line.paragraph != 1 || line.blank) continue;
+        if (previous) CHECK(place.row == previous + 2);
+        previous = place.row;
+    }
+    document.set_para_format(1,{});
+    std::u32string words;
+    for (size_t word = 0; word < 300; ++word) words += U"word ";
+    document.insert({1,0},words);
+    document.split({1,60}); // The edit is before the long unchanged paragraph on later pages.
+    layout.build(document,PageSetup{.layout_width=1});
+    position_places(pages,document,layout);
+    const auto& first = pages.at_row(0,document,layout);
+    const size_t second_row = first.top + first.height + 4;
+    const auto& second = pages.at_row(second_row,document,layout);
+    CHECK(!second.lines.empty());
+    const auto retained = second.lines.data();
+    document.erase_at({1,0}); document.insert({1,0},U"W");
+    layout.build(document,PageSetup{.layout_width=1});
+    pages.at_row(0,document,layout);
+    const auto& reused = pages.at_row(second_row,document,layout);
+    CHECK(reused.lines.data() == retained);
+    Layout fresh; fresh.build(document,PageSetup{.layout_width=1}); PageView rebuilt;
+    CHECK(position_places(pages,document,layout) == position_places(rebuilt,document,fresh));
+}
+
+TEST(position_body_edit_preserves_preceding_oversized_frame_pages) {
+    auto document = band_document(U"Body words after an oversized frame.",12);
+    std::u32string rows;
+    for (size_t row = 0; row < 100; ++row) rows += U"row\v";
+    document.insert({0,0},rows);
+    Layout layout; layout.build(document,PageSetup{.layout_width=1}); PageView pages;
+    position_places(pages,document,layout);
+    const auto retained = pages.at_row(0,document,layout).lines.data();
+    document.erase_at({1,0}); document.insert({1,0},U"b");
+    layout.build(document,PageSetup{.layout_width=1});
+    CHECK(pages.at_row(0,document,layout).lines.data() == retained);
+    Layout fresh; fresh.build(document,PageSetup{.layout_width=1}); PageView rebuilt;
+    CHECK(position_places(pages,document,layout) == position_places(rebuilt,document,fresh));
+}
+
+TEST(position_random_section_band_edits_match_fresh_pages) {
+    auto document = band_document(U"alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu",4);
+    append_band(document,U"A heading across the page",1);
+    append_band(document,U"More words beside another frame and beyond it. Several lines follow.",2);
+    Layout layout; PageView pages; const PageSetup setup{.layout_width=1};
+    std::mt19937 random(60429);
+    for (size_t step = 0; step < (kSlowComputer ? 20u : 200u); ++step) {
+        const size_t paragraph = random() % document.size();
+        const size_t offset = random() % (document[paragraph].size()+1);
+        switch (random()%6) {
+            case 0: document.insert({paragraph,offset},U" some words "); break;
+            case 1: document.split({paragraph,offset}); break;
+            case 2: document.erase_at({paragraph,offset}); break;
+            case 3: document.insert({paragraph,offset},U"\16"); break;
+            case 4: {
+                PositionPatch patch; patch[2] = static_cast<int>(random()%6)*240;
+                patch[4] = static_cast<int>(1+random()%12)*144; patch[5] = 0;
+                document.set_para_format(paragraph,position_change(document.para_format(paragraph),patch)); break;
+            }
+            default: document.insert({paragraph,offset},U"\f"); break;
+        }
+        layout.build(document,setup); Layout fresh; fresh.build(document,setup); PageView rebuilt;
+        const auto actual = position_places(pages,document,layout);
+        const auto expected = position_places(rebuilt,document,fresh);
+        CHECK(actual == expected);
+        check_position_coverage(document,layout,actual);
+    }
+}
+
+TEST(position_adjacent_paragraphs_share_their_frame_without_losing_rows) {
+    auto document = band_document(U"second frame row",12);
+    document.set_para_format(1,document.para_format(0));
+    const auto body = document.split({1,document[1].size()});
+    document.insert(body,U"Body after the shared frame, then more words.");
+    document.set_para_format(body.paragraph,{});
+    Layout layout; layout.build(document,PageSetup{.layout_width=1}); PageView pages;
+    const auto places = position_places(pages,document,layout);
+    check_position_coverage(document,layout,places);
+    const auto first = pages.locate(Position{0,0},document,layout);
+    const auto second = pages.locate(Position{1,0},document,layout);
+    CHECK(second.row == first.row + layout.paragraph_line(1));
+    CHECK(second.left == first.left);
+    for (const auto& place : places) if (place.text(layout).paragraph == body.paragraph && place.left == first.left)
+        CHECK(place.row >= first.row + layout.paragraph_line(body.paragraph));
 }

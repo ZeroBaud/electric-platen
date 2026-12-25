@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "core/utf8.hpp"
+#include "core/style_sheet.hpp"
 #include "ui/appearance.hpp"
 #include "ui/mouse_furniture.hpp"
 
@@ -21,12 +22,15 @@ static bool differs(Part& drawn, const Part& wanted, bool everything) {
 }
 
 int Screen::ribbon_font_width() const {
-    return std::min(ui::width_of(font_label(printer_, editor_.current_format())) + 2, 29);
+    return std::min(ui::width_of(font_label(printer_, editor_.current_display_format())) + 2, 29);
 }
 
 void Screen::draw_ribbon(const ui::ViewGeometry& view, bool everything) {
-    const FormatBytes current_format = editor_.current_format();
-    if (differs(drawn_ribbon_, printer_.name + '\n' + current_format, everything)) {
+    const FormatBytes current_format = editor_.current_display_format();
+    const int style_code = editor_.document().has_display_styles() ? editor_.paragraph_style_code() : -1;
+    const bool style_changed = style_code != drawn_style_code_;
+    drawn_style_code_ = style_code;
+    if (differs(drawn_ribbon_, printer_.name + '\n' + current_format, everything || style_changed)) {
         const auto font = font_label(printer_, current_format);
         ui::fill(view.ribbon_row, 0, 1, COLS, ui::RIBBON);
         attrset(ui::attribute(ui::RIBBON));
@@ -44,6 +48,14 @@ void Screen::draw_ribbon(const ui::ViewGeometry& view, bool everything) {
         attrset(ui::attribute(ui::FIELD));
         ui::text(size_box.top, size_box.left + 1, size_label(current_format), size_box.width - 3);
         ui::text(size_box.top, size_box.left + size_box.width - 1, "▼");
+        const auto style_area = ui::ribbon_style_area(view.ribbon_row, font_width, COLS);
+        if (style_area.width && style_code >= 0) {
+            attrset(ui::attribute(ui::RIBBON)); ui::text(style_area.top, style_area.left, "Style");
+            ui::fill(style_area.top, style_area.left+6, 1, style_area.width-6, ui::FIELD);
+            attrset(ui::attribute(ui::FIELD));
+            ui::text(style_area.top, style_area.left+7, style_name(style_code), style_area.width-9);
+            ui::text(style_area.top, style_area.left+style_area.width-1, "▼");
+        }
         if (COLS >= 36) {
             // Bold, italic and underline indicators at the right, lit when on.
             const CharacterField fields[] = {CharacterField::Bold, CharacterField::Italic, CharacterField::Underline};
@@ -75,16 +87,16 @@ void Screen::draw_title(const ui::ViewGeometry& view, bool everything) {
 void Screen::draw_ruler(const ui::ViewGeometry& view, bool everything) {
     const Layout& layout = editor_.layout();
     const int width = view.text_width;
-    // Measure the actual page without implying editable tab stops or alignment controls.
     const size_t paragraph = editor_.cursor().paragraph;
     const std::pair<int, uint32_t> shown_for{layout.columns_for(paragraph), editor_.document().para_format_id(paragraph)};
     // In Layout the text stands inside the sheet's edge, in one of several columns: the ruler goes over it.
     const int column_left = !settings_.view.layout ? 0 :
-        editor_.page_view().locate(editor_.line(), editor_.document(), layout).left;
-    const bool moved = column_left != drawn_ruler_left_;
+        editor_.page_view().locate(editor_.cursor(), editor_.document(), layout).left;
+    const bool moved = column_left != drawn_ruler_left_ || ruler_preview_ || drawn_ruler_preview_;
     drawn_ruler_left_ = column_left;
+    drawn_ruler_preview_ = ruler_preview_.has_value();
     if (differs(drawn_ruler_, shown_for, everything || moved)) {
-        const auto ruler = ruler_text(shown_for.first, editor_.document().para_format(paragraph));
+        const auto ruler = ruler_text(shown_for.first, ruler_preview_ ? *ruler_preview_ : editor_.document().shown_para_format(paragraph));
         ui::fill(view.ruler_row, view.text_left, 1, width, ui::RULER);
         attrset(ui::attribute(ui::RULER));
         const int start = column_left - static_cast<int>(first_column_); // Negative when scrolled sideways.

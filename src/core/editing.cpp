@@ -7,6 +7,13 @@ namespace ep {
 namespace {
 // Temporary note-link identity, used only inside a compound change.
 constexpr char kReferenceTag[] = "\x01reference";
+// Count sheet snapshots conservatively, only when a sheet command retains one.
+size_t sheet_history_bytes(const StyleSheet& sheet) {
+    size_t bytes=sizeof(StyleSheet);
+    for (const auto& style : sheet.styles)
+        bytes+=sizeof(Style)+style.key.size()+style.remark.size()*sizeof(char32_t)+style.characters.size()+style.paragraph.size();
+    return bytes;
+}
 // Estimate the memory one paragraph of history holds.
 size_t paragraph_bytes(const StoredParagraph& paragraph) {
     size_t bytes = sizeof(StoredParagraph) + paragraph.text.size() * (sizeof(char32_t) + sizeof(uint32_t));
@@ -103,6 +110,10 @@ void Editor::extend_typing(const std::function<void()>& operation) {
 void Editor::change(const std::string& kind, const std::function<void()>& operation, std::pair<size_t, size_t> others) {
     if (kind == "typing" && extends_last_typing()) { extend_typing(operation); return; }
     Step step;
+    if (kind == "apply character style" && !has_selection())
+        step.pending_style = std::make_shared<Step::PendingStyle>(Step::PendingStyle{pending_format_, {}});
+    if (kind == "attach style sheet" || kind == "style sheet edit")
+        step.attachment_before = std::make_shared<Attachment>(Attachment{word_info_.style_sheet_name, style_warning_, document_.display_sheet(), style_session_});
     const size_t original_size = document_.size();
     size_t first = cursor_.paragraph, last = cursor_.paragraph;
     if (has_selection()) {
@@ -120,7 +131,8 @@ void Editor::change(const std::string& kind, const std::function<void()>& operat
     if (kind == "delete" && last + 1 < original_size && (has_selection() || deletes_end)) ++last;
     if (kind == "replace all") { first = 0; last = original_size - 1; }
     // Dividing a section also changes the break that ends it, however far on that is.
-    const bool divides = kind == "section break" || kind == "margins" || kind == "section format" || kind == "page numbers" || kind == "list";
+    const bool divides = kind == "apply section style" || kind == "section break" || kind == "margins" || kind == "section format" || kind == "page numbers" || kind == "list" ||
+        kind == "header footer";
     // Pasted breaks can give the document its first sections.
     const bool sections = divides || kind == "paste";
     if (divides)
@@ -229,13 +241,19 @@ void Editor::change(const std::string& kind, const std::function<void()>& operat
         step.section_before = section_before;
         step.section_after = last_section();
     }
-    if (step.before.empty() && step.after.empty() && !step.section_after) { break_group(); modified_ = state_ != saved_state_; return; }
+    if (step.pending_style) step.pending_style->after = pending_format_;
+    if (step.attachment_before)
+        step.attachment_after = std::make_shared<Attachment>(Attachment{word_info_.style_sheet_name, style_warning_, document_.display_sheet(), style_session_});
+    if (step.before.empty() && step.after.empty() && !step.section_after && !step.attachment_after && !step.pending_style) { break_group(); modified_ = state_ != saved_state_; return; }
     while (history_.size() > history_position_) {
         history_bytes_ -= history_.back().bytes;
         history_.pop_back();
     }
     step.cursor_after = cursor_; step.selection_after = selection_start_;
-    step.state_after = state_ = next_state_++;
+    // A sheet-only or insertion-only change has history but does not dirty document bytes.
+    const bool sheet_only = step.attachment_before && step.attachment_after &&
+        step.attachment_before->name==step.attachment_after->name && step.before.empty() && step.after.empty();
+    step.state_after = sheet_only || step.pending_style ? state_ : (state_ = next_state_++);
     if (!history_.empty() && group_ == kind && step.first == history_.back().first &&
         // The same state and range mean the same text, without comparing every character.
         step.state_before == history_.back().state_after && step.before.size() == history_.back().after.size() &&
@@ -259,6 +277,10 @@ void Editor::change(const std::string& kind, const std::function<void()>& operat
     }
     history_bytes_ -= retained.bytes; // Nothing yet for a new step.
     retained.bytes = sizeof(Step);
+    if (retained.attachment_before && retained.attachment_before->sheet)
+        retained.bytes+=sheet_history_bytes(*retained.attachment_before->sheet)+retained.attachment_before->name.size();
+    if (retained.attachment_after && retained.attachment_after->sheet)
+        retained.bytes+=sheet_history_bytes(*retained.attachment_after->sheet)+retained.attachment_after->name.size();
     for (const auto& paragraph : retained.before) retained.bytes += paragraph_bytes(paragraph);
     for (const auto& paragraph : retained.after) retained.bytes += paragraph_bytes(paragraph);
     for (const auto& paragraph : retained.separate)
@@ -273,11 +295,13 @@ void Editor::change(const std::string& kind, const std::function<void()>& operat
 // Drop the oldest complete steps until the byte budget is satisfied, but keep the newest.
 void Editor::history_limit(size_t bytes) {
     history_limit_ = bytes;
-    while (history_bytes_ > bytes && history_.size() > 1) {
-        history_bytes_ -= history_.front().bytes;
-        history_.erase(history_.begin());
-        if (history_position_) --history_position_;
-    }
+    if (history_bytes_ <= bytes) return;
+    // Forget an eighth more than needed: moving all later steps up is slow, so it mustn't happen on every key.
+    const size_t wanted = bytes - bytes / 8;
+    size_t forgotten = 0;
+    while (history_bytes_ > wanted && forgotten + 1 < history_.size()) history_bytes_ -= history_[forgotten++].bytes;
+    history_.erase(history_.begin(), history_.begin() + static_cast<std::ptrdiff_t>(forgotten));
+    history_position_ -= std::min(history_position_, forgotten);
 }
 
 // Restore the selection as well as the document so replacement can be undone naturally.
@@ -288,9 +312,12 @@ void Editor::undo() {
     if (step.separate.empty()) document_.restore(step.first, step.after.size(), step.before);
     else for (const auto& paragraph : step.separate)
         document_.restore(paragraph.paragraph, 1, {paragraph.before});
+    if (step.attachment_before) restore_attachment(*step.attachment_before);
     if (step.section_before) { set_last_section(*step.section_before); layout_.invalidate(); }
     cursor_ = step.cursor_before; selection_start_ = step.selection_before; state_ = step.state_before;
-    pending_format_.reset(); modified_ = state_ != saved_state_; relayout(); moved();
+    pending_format_.reset();
+    if (step.pending_style) { pending_format_ = step.pending_style->before; refresh_pending_style(); }
+    modified_ = state_ != saved_state_; relayout(); moved();
 }
 
 // Replay retained bytes without running the original command again.
@@ -301,9 +328,12 @@ void Editor::redo() {
     if (step.separate.empty()) document_.restore(step.first, step.before.size(), step.after);
     else for (const auto& paragraph : step.separate)
         document_.restore(paragraph.paragraph, 1, {paragraph.after});
+    if (step.attachment_after) restore_attachment(*step.attachment_after);
     if (step.section_after) { set_last_section(*step.section_after); layout_.invalidate(); }
     cursor_ = step.cursor_after; selection_start_ = step.selection_after; state_ = step.state_after;
-    pending_format_.reset(); modified_ = state_ != saved_state_; relayout(); moved();
+    pending_format_.reset();
+    if (step.pending_style) { pending_format_ = step.pending_style->after; refresh_pending_style(); }
+    modified_ = state_ != saved_state_; relayout(); moved();
 }
 
 // Select all paragraphs including their intervening marks.

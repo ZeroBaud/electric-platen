@@ -1,5 +1,6 @@
 // Paragraph formatting, file evidence and incremental layout have independent checks.
 #include "core/editor.hpp"
+#include "core/ruler.hpp"
 #include "core/formatting.hpp"
 #include "core/textio.hpp"
 #include <cstdio>
@@ -516,6 +517,41 @@ void tabs_layout() {
     }
 }
 
+// What a press, a drag and a release on the ruler do to the stops.
+void ruler_actions() {
+    const auto mark = [](const FormatBytes& format, int cell) { return ruler_text(65, format)[static_cast<size_t>(cell)]; };
+    const auto set = ruler_drag({}, 22, 22, false);
+    require(set && set->position == 22 * kRulerCellTwips && set->kind == 0u && !set->previous_position, "a click sets a left stop");
+    auto format = tabs_change({}, {*set, {TabEdit::Set, 5760, {}, 2, 1}});
+    require(mark(format, 22) == U'L' && mark(format, 40) == U'R', "the marks stand where the stops are");
+    require(!ruler_drag(format, 22, 22, false) && !ruler_drag(format, 22, 40, false) && !ruler_drag(format, 10, 40, false) &&
+            !ruler_drag(format, 40, 0, false) && !ruler_drag(format, 10, 12, true), "nothing to change, or it would lose a stop");
+    // A stop between two cells keeps its exact place until it is moved, and its kind and leader after that.
+    format = tabs_change(format, {{TabEdit::Set, 5800, 5760, {}, {}}});
+    const auto grabbed = stop_at_cell(format, 40);
+    require(grabbed && grabbed->position == 5800, "a mark finds its stop between the cells");
+    format = tabs_change(format, {*ruler_drag(format, 40, 50, false)});
+    const auto moved = stop_at_cell(format, 50);
+    require(moved && moved->position == 7200 && moved->kind == 2u && moved->leader == 1u && !stop_at_cell(format, 40), "a dragged stop keeps its kind");
+    require(next_stop_cell(format, 0, 1) == 22 && next_stop_cell(format, 22, 1) == 50 && next_stop_cell(format, 50, -1) == 22 &&
+            !next_stop_cell(format, 50, 1) && !next_stop_cell(format, 22, -1), "from stop to stop");
+    format = tabs_change(format, {*ruler_drag(format, 50, 50, true)});
+    require(!stop_at_cell(format, 50) && stop_at_cell(format, 22), "dragged off the ruler");
+    // Whatever is dragged where, the mark ends up under the pointer.
+    std::mt19937 random(0x52554C45);
+    for (int step = 0; step < 3000; ++step) {
+        const int from = 1 + static_cast<int>(random() % 63), to = 1 + static_cast<int>(random() % 63);
+        const bool off = random() % 5 == 0, grabbed_one = stop_at_cell(format, from).has_value();
+        const size_t before = tab_states({format}).size();
+        const auto change = ruler_drag(format, from, to, off);
+        if (!change || (before == 19 && change->action == TabEdit::Set && !grabbed_one)) continue;
+        format = tabs_change(format, {*change});
+        const size_t after = tab_states({format}).size();
+        require(off ? after + 1 == before && !stop_at_cell(format, from) :
+            stop_at_cell(format, to) && after == before + !grabbed_one, "a random drag");
+    }
+}
+
 // Random mixed-target tab edits compare cached layout and saved data with full rebuilds.
 void random_tabs() {
     std::mt19937 random(0x7AB5);
@@ -621,13 +657,16 @@ void random_borders() {
 } // namespace
 
 // A separate CTest target keeps this feature's evidence independent of the older suite.
+// Run Header/Footer behavior with the other Format operations.
+void format_header_footer_tests();
 int main() {
     try {
+        format_header_footer_tests();
         format_margins_tests();
         format_section_tests();
         measurements(); property_bytes(); every_field_history(); selection_and_history(); saved_properties();
         keep_pagination(); page_field_keeps(); visible_measurements(); random_operations(); random_documents(); styled_paragraphs(); sample_evidence();
-        tabs_operations(); tabs_layout(); random_tabs(); borders_operations(); random_borders();
+        tabs_operations(); tabs_layout(); ruler_actions(); random_tabs(); borders_operations(); random_borders();
         std::cout << "Format tests passed\n";
     } catch (const std::exception& error) {
         std::cout << "Format tests: " << error.what() << '\n';

@@ -72,11 +72,12 @@ void Screen::draw_layout() {
     const auto& layout = editor_.layout();
     const auto& document = editor_.document();
     auto& pages = editor_.page_view();
-    const auto cursor = pages.locate(editor_.line(), document, layout);
+    const auto cursor = pages.locate(editor_.cursor(), document, layout);
     const size_t previous_row = drawn_layout_first_row_, previous_column = drawn_layout_first_column_;
     if (!mouse_viewport_) {
     // Bring the bar and space above the text into view too; the cursor itself comes first.
-    first_row_ = std::min(first_row_, pages.top_row(editor_.line(), document, layout));
+    first_row_ = std::min(first_row_, layout.positioned_paragraphs().empty() ?
+        pages.top_row(editor_.line(), document, layout) : cursor.row);
     if (cursor.row >= first_row_ + static_cast<size_t>(view.text_height))
         first_row_ = cursor.row - static_cast<size_t>(view.text_height) + 1;
     const size_t cursor_column = static_cast<size_t>(cursor.left) + editor_.column() - 1;
@@ -113,7 +114,12 @@ void Screen::draw_layout() {
     size_t sheet_row = first_row_;
     while (sheet_row < last_row) {
         const auto& page = pages.at_row(sheet_row, document, layout);
-        for (const auto& place : page.lines) {
+        // The body list also maps suppressed source rows for cursor navigation.
+        std::vector<PageLine> visible;
+        for (const auto& place : page.lines)
+            if (!layout.line(place.line).running || layout.line(place.line).break_rule) visible.push_back(place);
+        visible.insert(visible.end(), page.running.begin(), page.running.end());
+        for (const auto& place : visible) {
             if (place.row < first_row_ || place.row >= last_row) continue;
             const int left = view.text_left + place.left - 1 - static_cast<int>(first_column_);
             const int clipped_left = std::max(left, view.text_left);
@@ -136,7 +142,8 @@ void Screen::draw_layout() {
                 seed.line.length = line.length;
                 old = &seed;
             }
-            RowPicture picture = picture_of(layout.row_of(place.line), place.line, *old);
+            RowPicture picture = picture_of(layout.row_of(place.line), place.line, *old, place.fragment);
+            if (place.fragment || positioned_paragraph(document.shown_para_format(picture.line.paragraph))) picture.section_width = place.width;
             if (layout.has_fields(picture.line.paragraph)) picture.page_number = place.page;
             wanted.push_back({place, std::move(picture), row, clipped_left, clipped_right - clipped_left});
         }

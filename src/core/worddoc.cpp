@@ -7,14 +7,11 @@
 #include <vector>
 
 #include "core/codepage.hpp"
+#include "core/word_pages.hpp"
 
 namespace ep {
 
 namespace {
-
-// A Word file is made of 128-byte pages: a header page, the text, pages of
-// character formatting, then pages of paragraph formatting.
-constexpr size_t kPageSize = 128;
 
 // Where each field sits in the header, in bytes. The name the format documents
 // use is given beside it. (Write ch. 8.1 counts in 16-bit words, not bytes.)
@@ -48,87 +45,6 @@ constexpr size_t kDocumentOptions = 108;
 // The autosave flags follow the version byte; bit zero is fAsvFormatted.
 constexpr size_t kAutosaveFlags = 117;
 
-// Numbers in the file are stored low byte first.
-uint16_t read_u16(std::string_view bytes, size_t offset) {
-    return static_cast<uint16_t>(static_cast<unsigned char>(bytes[offset]) |
-                                 static_cast<unsigned char>(bytes[offset + 1]) << 8);
-}
-uint32_t read_u32(std::string_view bytes, size_t offset) {
-    return read_u16(bytes, offset) | static_cast<uint32_t>(read_u16(bytes, offset + 2)) << 16;
-}
-void put16(std::string& bytes, size_t offset, uint16_t value) {
-    bytes[offset] = static_cast<char>(value & 0xFF);
-    bytes[offset + 1] = static_cast<char>(value >> 8);
-}
-void put32(std::string& bytes, size_t offset, uint32_t value) {
-    put16(bytes, offset, static_cast<uint16_t>(value & 0xFFFF));
-    put16(bytes, offset + 2, static_cast<uint16_t>(value >> 16));
-}
-
-[[noreturn]] void damaged(const std::string& why) { throw std::runtime_error("Damaged Word file: " + why); }
-
-// A run: a stretch of text with the same formatting. It starts where the run
-// before it ends. Positions count bytes from the start of the file (the
-// format documents call a position "fc", and run_end "fcLim").
-struct Run {
-    uint32_t run_end;     // the first position after the run
-    FormatBytes format;
-};
-
-// Where a positioned paragraph or picture stands is in the last 6 of the 108 bytes of paragraph
-// properties. Word 5.5 writes all 108, but gives their length as 102, and reads them back the same way.
-// Seen in files it saved with Format > Position, and in its own NEWS.DOC.
-constexpr size_t kPositionedLength = 102;
-constexpr size_t kPositionedSize = 108;
-// What Word writes there for an ordinary paragraph: left (-80), in line (-70), one column wide (-90).
-constexpr std::string_view kStandardPosition("\xB0\xFF\xBA\xFF\xA6\xFF", 6);
-
-// Reads the runs in the formatting pages from first_page up to, not including,
-// last_page, stopping once they reach stop_at. Each page ("FOD page") holds:
-//   bytes 0-3    position of the first text it covers
-//   from byte 4  the runs, 6 bytes each ("FOD"): run_end (4 bytes), then where
-//                its formatting is (2 bytes, "bfprop"), counted from byte 4;
-//                0xFFFF means default formatting (not in the Write chapter,
-//                but used by Word's own files)
-//   then         the formatting ("FPROP"): a length byte, then that many bytes
-//   byte 127     how many runs the page holds
-std::vector<Run> read_format_pages(std::string_view bytes, size_t first_page, size_t last_page, uint32_t stop_at) {
-    std::vector<Run> runs;
-    const size_t whole_pages = bytes.size() / kPageSize;
-    for (size_t page_number = first_page; page_number < std::min(last_page, whole_pages); ++page_number) {
-        std::string_view page = bytes.substr(page_number * kPageSize, kPageSize);
-        if (read_u32(page, 0) != (runs.empty() ? kPageSize : runs.back().run_end))
-            damaged("formatting page starts at an unexpected text position");
-        size_t run_count = static_cast<unsigned char>(page[127]);
-        if (4 + run_count * 6 > 127) damaged("formatting page " + std::to_string(page_number));
-        for (size_t run_index = 0; run_index < run_count; ++run_index) {
-            uint32_t run_end = read_u32(page, 4 + 6 * run_index);
-            uint16_t format_offset = read_u16(page, 8 + 6 * run_index);
-            FormatBytes format;
-            if (format_offset != 0xFFFF) {
-                size_t length_at = 4 + static_cast<size_t>(format_offset);
-                if (length_at >= 127) damaged("formatting entry on page " + std::to_string(page_number));
-                size_t length = static_cast<unsigned char>(page[length_at]);
-                if (length_at + 1 + length > 127) damaged("formatting entry on page " + std::to_string(page_number));
-                if (length == kPositionedLength && length_at + 1 + kPositionedSize <= 127) {
-                    // Electric Platen up to 0.3.0 left the 6 bytes out: other formatting may begin there.
-                    bool taken = false;
-                    for (size_t other = 0; other < run_count; ++other) {
-                        const size_t start = 4 + static_cast<size_t>(read_u16(page, 8 + 6 * other));
-                        taken = taken || (start > length_at && start < length_at + 1 + kPositionedSize);
-                    }
-                    if (!taken) length = kPositionedSize;
-                }
-                format.assign(page.substr(length_at + 1, length));
-            }
-            if (!runs.empty() && run_end <= runs.back().run_end) damaged("formatting out of order");
-            runs.push_back({run_end, std::move(format)});
-        }
-        if (!runs.empty() && runs.back().run_end >= stop_at) break;
-    }
-    return runs;
-}
-
 // What Word takes for the section bytes a file leaves out. The page size and margins are on pp. 113-114
 // of the Write reference. The rest was seen in Word 5.5: it wrote only 17 bytes for a number at the top,
 // and all of these for a number at the bottom, while its box showed the same values both times.
@@ -153,7 +69,7 @@ std::string standard_section() {
 }
 
 // Expand FSEP against default SEP values (MS 1989, FSEP and SEP).
-SectionProperties decode_section(std::string_view prefix, WordInfo& info) {
+SectionProperties decode_section_prefix(std::string_view prefix, WordInfo& info) {
     std::string expanded = standard_section();
     expanded.replace(0, std::min(prefix.size(), expanded.size()), prefix.substr(0, 34));
     if (prefix.size() > 34) info.not_understood.push_back("Section properties exceed the documented 34 bytes.");
@@ -196,7 +112,7 @@ SectionProperties decode_section(std::string_view prefix, WordInfo& info) {
 }
 
 // Compress named SEP values by omitting the default suffix, as FSEP requires.
-std::string encode_section(const SectionProperties& section) {
+std::string encode_section_prefix(const SectionProperties& section) {
     std::string result(34, '\0');
     result[0] = static_cast<char>(static_cast<unsigned char>(result[0]) | (section.styled << 0));
     result[0] = static_cast<char>(static_cast<unsigned char>(result[0]) | (section.style << 1));
@@ -311,56 +227,16 @@ std::vector<Section> read_sections(std::string_view bytes, WordInfo& info) {
 // Word writes all zeros for a height it hasn't worked out, and so do we.
 constexpr size_t kParagraphHeightSize = 6;
 
-// Adds formatting pages holding `runs` to the end of `output`, in the layout
-// read_format_pages describes. Runs fill a page from the top and formatting
-// from the bottom, until they meet; identical formatting is stored once per
-// page.
-void write_format_pages(std::string& output, const std::vector<Run>& runs, uint32_t page_text_start, size_t height_size) {
-    size_t run_index = 0;
-    do {
-        std::string page(kPageSize, static_cast<char>(0xDC));
-        put32(page, 0, page_text_start);
-        std::vector<std::pair<FormatBytes, size_t>> stored_formats;   // each with its offset
-        size_t run_count = 0;
-        size_t next_run_at = 4;       // moves down the page
-        size_t formats_start = 127;   // moves up the page
-        while (run_index < runs.size()) {
-            Run run = runs[run_index];
-            // Without them Word would take whatever follows for a position.
-            if (run.format.size() >= kPositionedLength && run.format.size() < kPositionedSize)
-                run.format.append(kStandardPosition.substr(run.format.size() - kPositionedLength));
-            size_t format_offset = 0xFFFF;
-            size_t space_needed = 6 + height_size;
-            auto found = std::find_if(stored_formats.begin(), stored_formats.end(),
-                                      [&](const auto& stored) { return stored.first == run.format; });
-            if (!run.format.empty() && found == stored_formats.end()) space_needed += 1 + run.format.size();
-            if (next_run_at + run_count * height_size + space_needed > formats_start) break;
-            if (!run.format.empty()) {
-                if (found != stored_formats.end()) {
-                    format_offset = found->second;
-                } else {
-                    formats_start -= 1 + run.format.size();
-                    page[formats_start] = static_cast<char>(run.format.size() == kPositionedSize ? kPositionedLength : run.format.size());
-                    page.replace(formats_start + 1, run.format.size(), run.format);
-                    format_offset = formats_start - 4;
-                    stored_formats.emplace_back(run.format, format_offset);
-                }
-            }
-            put32(page, next_run_at, run.run_end);
-            put16(page, next_run_at + 4, static_cast<uint16_t>(format_offset));
-            next_run_at += 6;
-            ++run_count;
-            page_text_start = run.run_end;
-            ++run_index;
-        }
-        if (run_count == 0 && run_index < runs.size()) throw std::runtime_error("Formatting too large to save");
-        page.replace(next_run_at, run_count * height_size, run_count * height_size, '\0');
-        page[127] = static_cast<char>(run_count);
-        output += page;
-    } while (run_index < runs.size());
-}
-
 // Decode the FIB names and document options into values, without retaining its bytes.
+}  // namespace
+
+// Style recording uses exactly the same section encoder as document saving.
+std::string encode_section(const SectionProperties& section) { return encode_section_prefix(section); }
+
+// Share the existing SEP decoder with style display without duplicating file-format rules.
+SectionProperties decode_section(std::string_view prefix, WordInfo& info) {
+    return decode_section_prefix(prefix, info);
+}
 void read_header_values(std::string_view bytes, WordInfo& info) {
     // Decode names rather than retaining the header or its padding.
     info = WordInfo();
@@ -403,8 +279,10 @@ void read_header_values(std::string_view bytes, WordInfo& info) {
         info.not_understood.push_back("Document options use an unexplained revision display code.");
     if (options & 0xFE00) info.not_understood.push_back("Document options contain unexplained reserved bits.");
 }
+namespace {
 
 // Read the summary offsets, strings, dates and recorded text length.
+}  // namespace
 void read_summary(std::string_view bytes, WordInfo& info) {
     const size_t summary_at = read_u16(bytes, kSummaryPageField) * kPageSize;
     const size_t summary_end = read_u16(bytes, kPageCountField) * kPageSize;
@@ -442,6 +320,7 @@ void read_summary(std::string_view bytes, WordInfo& info) {
         }
     }
 }
+namespace {
 
 // Report property prefixes whose sizes or reserved bits are unexplained.
 void check_format_properties(const std::vector<Run>& char_runs,
@@ -884,6 +763,7 @@ Document read_document_text(std::string_view bytes, uint32_t text_end, const std
 }
 
 // Build a fresh FIB from named values; table pointers are filled after writing their parts.
+}  // namespace
 std::string write_header_values(const WordInfo& info, uint32_t text_end) {
     // Rebuild the FIB from values. No imported header bytes survive opening.
     if (info.style_sheet_name.size() >= kStyleSheetEnd - kStyleSheet ||
@@ -910,6 +790,7 @@ std::string write_header_values(const WordInfo& info, uint32_t text_end) {
 
     return output;
 }
+namespace {
 
 // Write FSEP records and their SETB descriptors, including the final dummy.
 size_t write_sections(std::string& output, const std::vector<Section>& sections, size_t text_length) {
@@ -944,6 +825,7 @@ size_t write_sections(std::string& output, const std::vector<Section>& sections,
 }
 
 // Rebuild summary fields and recompute lcchDoc from the serialized text.
+}  // namespace
 void write_summary(std::string& output, const WordInfo& info, size_t text_length) {
     if (info.has_summary) {
         const size_t summary_at = output.size();
@@ -974,6 +856,7 @@ void write_summary(std::string& output, const WordInfo& info, size_t text_length
         output.resize((output.size() + 127) / 128 * 128, static_cast<char>(0xDC));
     }
 }
+namespace {
 
 // Text and property runs reconstructed from the document for writing.
 struct EncodedText {

@@ -94,8 +94,9 @@ measurements (Write chapter 8, printed pp. 112–113). Write's default byte 0 of
 format. Existing identity and variant bytes are preserved. Inferring the direct
 Standard base for omitted fields is an interpretation of that documentation
 and the explicit Word records; it has not been checked by opening newly edited
-files in Word. External style resolution is not inferred: styled targets refuse
-the whole edit rather than clearing their style flag or silently ignoring it.
+files in Word. Without a readable attached sheet, styled targets still refuse the whole edit
+rather than clearing their style flag or silently ignoring it. With a sheet,
+the resolved properties supply the direct edit base (see Style display below).
 
 MS 1989 also names fSideBySide (byte 1, mask 10). Its bit is preserved, but
 side-by-side editing and rendering are not implemented. The document establishes
@@ -247,7 +248,7 @@ more kinds is not known.
 ### Remaining implementation
 
 Header names, document options, code page, fAsvFormatted, summary fields and section properties are decoded
-as values and rebuilt from the document; saves use version 3 and omit pagination caches.
+as values and rebuilt from the document; saves use version 7 and omit page/running-head caches.
 Footnotes, annotations, bookmarks and sequences are decoded as paragraph anchors and rebuilt after editing.
 Sections list break-ended sections and a closing dummy; a final explicit section is kept only when imported.
 Unsupported content is listed on opening and blocks Word saving under every name.
@@ -269,7 +270,7 @@ note, bookmark, sequence and summary tables report limitations while body text
 remains visible. CHP/PAP prefixes retain documented bits; oversized records and
 reserved bits are reported. Unknown sequence actions are reported.
 
-FIB version is deliberately rebuilt as 3. Page/running-head tables and paragraph
+FIB version is deliberately rebuilt as 7 (see the Word 5.5 check above). Page/running-head tables and paragraph
 heights are pagination caches (MS 1989); SETB/FNTB allocation counts and SED fn
 are explicitly meaningless on disk. Name terminators/padding, page filler and
 bytes beyond pnMac are storage leftovers, not document values. Summary text
@@ -277,3 +278,136 @@ length and all pointers/counts are recomputed. No original file bytes are retain
 Empty bookmarks disappear only inside a selection, with text deleted on both
 sides (DEL2); an edge spot stays (DEL1). Backwards bookmarks are removed only
 when the selection covers both ends and the intervening text.
+
+### Header/Footer editing and Layout
+
+MS 1989 Appendix A PAP defines byte 16 low bits: bottom 01, odd 02, even 04, first 08.
+The upper border bits and every other byte survive edits. Its fStyled definition explicitly
+exempts running-head flags from style inheritance, so flags may be edited even on a styled
+paragraph; a styled section refuses distance changes. SEP words 18/20 (length byte omitted)
+are header/footer distances **from the top**. The footer dialog converts from its bottom edge;
+720 twips on Letter therefore stores 15120, using the standard values established above.
+Byte 1 bit 20 lines the text up with the left margin; without it, with the edge of the paper. Word 5.5
+sets it for a new header (bytes `3d 20 ... 06`; with Edge of Paper `3d 00 ... 06`, seen 2026-12-24).
+Word puts a new header on odd and even pages but not on the first; ours starts on all of them.
+
+A census of LETTER, MEMO, NEWS, OCTOBER, REPORT and WINNERS found OCTOBER paragraph 0 with low flags
+07: footer, odd/even, not first. Tests change only its first-page bit and compare the entire
+paragraph data after saving and reloading. REPORT also has project-written running paragraphs. Tests preserve all prefixes 0–108, mixed flags, section values and unrelated
+bits, and round-trip both kinds through the existing encoder. Word 5.5 opened a header and a footer
+made here, showed the same choices, and saved them without differences (2026-12-24). No printer was used. First-page precedence, section-local repetition and
+stacking matching paragraphs are editor layout policies, not further byte claims; inherited heads,
+overlap policies and mirror alignment are preserved but not rendered. Screen distances are
+rounded to fixed rows and columns. The remaining Position properties have not been changed.
+
+New running paragraphs default to all pages when only their kind is changed; existing
+running paragraphs retain their own page choices in mixed selections. This is an editor default.
+
+## Format Position
+
+The MS 1989 Appendix PAP structure establishes these offsets (internal bytes,
+without the FPAP length byte): byte 19 bits 0–1 `pcVert`, bits 2–3 `pcHorz`;
+signed word 20 `dxaFromText`; signed words 102, 104 and 106 `dxaAbs`, `dyaAbs`
+and `dxaWidth`. Other byte-19 bits hold shading/reserved data and are preserved.
+The form offers horizontal Column/Margins/Page (0/1/2), vertical Margins/Page
+(0/1), Left/Center/Right/Inside/Outside (-80/-81/-82/-83/-84), In line/Top/Center/Bottom
+(-70/-71/-72/-73), and One column/Two columns/Between margins/Picture width
+(-90/-91/-92/-93). Nonnegative numeric positions and widths and distance from
+text use signed-word twips, restricted to 0..32767. A change stores the whole record, as Word does.
+Styled and running paragraphs are refused by the editing operation.
+
+Checked in Word 5.5: files it saved with typed measurements, Center, Right, Inside (-83), Outside (-84),
+Top, Center and Bottom, and both reference frames, hold exactly these values. A paragraph without a position
+shows Left, Inline, 0.167" and Single Column in its box, and Word fills in those values when it writes the
+whole record. Zero is a real measurement. A record that ends before byte 102 has no position.
+
+There is no verified independent vertical text distance, frame height, wrap-side, page-lock or table-object
+property. A table made of tab-separated text can be a positioned paragraph. Picture width without a
+picture is shown as one column. In line paragraphs stay in the text on screen, whatever their horizontal place and width:
+how Word prints those hasn't been checked.
+
+NEWS has three positioned paragraphs: two title paragraphs measured from the page, and its picture at the
+right and bottom of the margins.
+Position round-trip tests edit NEWS, REPORT and LETTER and compare complete
+paragraph data and all untouched paragraphs after writing and parsing again.
+
+Layout rounds to fixed screen cells. Adjacent positioned paragraphs with the same six
+Position values in the same section share one block; NEWS's empty upper-rule paragraph
+and title then occupy consecutive rows. This is a layout interpretation of the sample
+and Word preview, not a new byte mapping. A frame uses its original paragraph's
+wrapped lines, decorations, fields and picture box. The page composer balances continuous section bands over the rows and widths
+left free by the rectangles. Full-column frames remove rows without changing
+the text's existing wrapping. Paragraphs that meet a narrower free interval
+are wrapped again from their stored text, returning to full width below the
+frame; old line ends do not constrain their new rows. Hanging spaces remain
+on the preceding row. Tabs and fields remain whole editable characters, with
+tab stops and alignment measured for the new row. Breaks, keeps, spacing and
+running text use the shared section pass. One distance
+is applied to the exclusion rectangle on both axes as a screen convention.
+Frames stay with their source page; an anchor pushed out by exclusions starts
+the next page. Oversized frames continue on later sheets; horizontal positions
+outside the displayed text area clamp to its edge, and overwide frames are clipped. Multiple frames may overlap each
+other; body text avoids the union of their rectangles. These are editor display
+policies, not claims about Word's exact pagination or a physical print engine.
+
+Partial-column rectangles keep one screen cell clear for the insertion cursor and border strokes,
+in addition to the rounded stored text distance. A frame that exactly fills a column removes
+its rows without taking an extra cursor cell from an adjoining column. Margin-relative coordinates retain the
+section margin origin even when a running header reserves more body space.
+
+### Style display (2026-12-24)
+
+The existing style-sheet reader/writer is reused. The maintainer's observations in
+`var/work/styles/FACTS.md` establish one-byte odd references (stc*2+1), empty
+character runs inheriting paragraph-style letters, implicit Normal (30), and full
+direct properties with fStyled clear and the style number retained. The Word-made
+`word/sa.DOC`, `sb.DOC` and `sc.DOC` are checked in place by `style_tests FOLDER`;
+they and the ten Word sheets are never included in the repository. The exact
+external inputs are recorded in [STYLE-SAMPLES.sha256](STYLE-SAMPLES.sha256). Heading suffix
+bytes stay stored unchanged. The observed heading level in reference byte 3 also
+survives resolution and direct changes. The remaining paragraph geometry takes
+the sheet's whole formatting; no unobserved delta is inferred from the suffix.
+
+Direct full PAPs retain their paragraph properties while empty CHP runs still
+inherit letters from that PAP's style. Unknown style codes and missing sheets
+retain the previous display. Character styles inside styled paragraphs use the
+whole character style, without combining it with the paragraph's letters: this
+is a cautious policy, not a Word observation. Explicit section fStyled/stc fields
+select the existing documented SEP decoder; this path has synthetic tests only.
+No implicit section default, recursive style inheritance or direct section overlay
+is inferred. Missing-sheet messages and quiet missing NORMAL.STY are editor policy
+requested by the maintainer, not observations of Word. Display resolution never
+changes saved document properties or its sheet name.
+
+The named SAMPLE.STY lacks code 36 referenced by sb.DOC and code 1 referenced
+by sc.DOC. Those documents therefore also exercise unknown-reference fallback;
+the tests do not assume these styles exist in the named sheet. The separately
+saved sb.STY contains the recorded character style.
+
+Only the observed one-byte character reference is substituted. Longer flagged
+CHP prefixes keep their existing interpretation, including fSpecial field marks;
+style substitution for such records has not been established by these observations.
+
+### Recording and sheet saves
+
+Recorded character properties are direct (first byte zero, without fSpecial).
+Paragraph definitions retain all resolved properties and set their own direct stc
+and character variant. Section definitions use the existing SEP encoder. Unknown
+external references are refused rather than expanded from guessed formatting.
+Section application keeps standard SEP defaults behind its explicit style code;
+the existing writer retains its usual SEP prefix, without copying sheet geometry
+into the document.
+
+The maintainer observed that Word hangs on FFFF style-format entries. The corrected
+style_sheet writer and its regression remain unchanged: empty style properties
+are written as explicit one-byte zero records. New Record/Save operations use this
+same codec. Style saves keep the old file as .BAK, as observed in Word. The timing
+of save questions is our explicit safety policy, not a newly claimed Word behavior.
+
+Checked in Word 5.5 itself, run in DOSBox-X on 2026-12-24, with a document and sheet
+made by Attach, Apply, Record and Define. Word listed all seven styles with the right
+formatting and wrapped the text at the column width of the applied section style. The
+document it saved again had no differences. In the sheet it saved, one paragraph style
+with borders and a tab stop was shorter: Word left out the bytes after its tab stop,
+which hold only standard values. Not checked in Word: styles with a position or with
+header/footer settings.

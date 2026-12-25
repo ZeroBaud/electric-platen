@@ -13,6 +13,7 @@
 #include "core/textio.hpp"
 #include "core/formatting.hpp"
 #include "core/worddoc.hpp"
+#include "core/style_sheet.hpp"
 
 namespace {
 using namespace ep;
@@ -73,8 +74,8 @@ public:
     Paragraph& rules(int sides, int style) { byte(16, (data(16) & 15) | 2 << 4 | style << 6); byte(17, sides); return *this; }
     Paragraph& shade(int percent) { byte(18, percent); return *this; }
     // Print at the top or bottom of every page instead of here.
-    Paragraph& header() { byte(16, data(16) | 2 | 4); return *this; }
-    Paragraph& footer() { byte(16, data(16) | 1 | 2 | 4 | 8); return *this; }
+    Paragraph& header() { byte(1, data(1) | 32); byte(16, data(16) | 2 | 4); return *this; }
+    Paragraph& footer() { byte(1, data(1) | 32); byte(16, data(16) | 1 | 2 | 4 | 8); return *this; }
     Paragraph& tabs(const std::vector<Tab>& stops) {
         size_t place = 22;
         for (const auto& stop : stops) {
@@ -420,12 +421,36 @@ void handbook(const std::string& folder) {
     editor.make_list(ListKind::Contents, look);
     save(folder, "HANDBOOK.DOC", "Table of contents and index", editor.document());
 }
+// Our own sheet demonstrates inherited letters and one-byte references without borrowed records.
+void styles(const std::string& folder) {
+    StyleSheet sheet;
+    sheet.info.author = "Electric Platen";
+    auto normal = paragraph_change({}, ParagraphField::After, 240);
+    auto title = paragraph_change({}, ParagraphField::Alignment, 1);
+    title = paragraph_change(title, ParagraphField::After, 480);
+    sheet.styles.push_back({30, "N", U"Body text", {}, normal});
+    sheet.styles.push_back({88, "H1", U"Centered bold title", character_change({}, CharacterField::Bold, 1), title});
+    sheet.styles.push_back({1, "EM", U"Italic emphasis", character_change({}, CharacterField::Italic, 1), {}});
+    write_file(folder + "/PLATEN.STY", format_style_sheet(sheet));
+    ParagraphData heading{U"A sheet of our own", {}, {}, FormatBytes("\xB1", 1)};
+    ParagraphData body{U"The title gets its centering and bold letters from PLATEN.STY. This paragraph uses its Normal style. Try Format > Apply Style: type H1, then Enter. Undo returns the paragraph to Normal. Record Style captures formatting without applying it; save the sheet when prompted. Attach Style Sheet can detach and reattach PLATEN.STY.", {}, {}, {}};
+    ParagraphData emphasis{U"These words use a character style. The document keeps only the reference.", {}, {}, {}};
+    emphasis.char_formats.assign(emphasis.text.size(), FormatBytes("\x03", 1));
+    WordInfo information;
+    information.style_sheet_name = "PLATEN.STY";
+    information.has_summary = true;
+    information.title = "A sheet of our own";
+    information.author = "Electric Platen";
+    size_t lost = 0;
+    write_file(folder + "/STYLES.DOC", format_word(Document(std::vector<ParagraphData>{heading, body, emphasis}), information, lost));
+    if (lost) throw std::runtime_error("Style demo has characters Word cannot store");
+}
 }  // namespace
 
 int main(int count, char** arguments) {
     if (count != 2) { std::cerr << "Usage: make_demos FOLDER\n"; return 2; }
     try {
-        for (const auto make : {letter, characters, paragraphs, invoice, newsletter, report, handbook, picture}) make(arguments[1]);
+        for (const auto make : {letter, characters, paragraphs, invoice, newsletter, report, handbook, picture, styles}) make(arguments[1]);
         std::cout << "Demo documents written to " << arguments[1] << "\n";
         return 0;
     } catch (const std::exception& error) { std::cerr << error.what() << "\n"; return 1; }

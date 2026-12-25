@@ -49,6 +49,11 @@ struct WordInfo {
     std::vector<std::string> not_understood; // Plain explanations that prevent Word saving.
 };
 
+// Encode established section fields for recording a section style.
+std::string encode_section(const SectionProperties& section);
+// Decode documented section fields for document and style-sheet display alike.
+SectionProperties decode_section(std::string_view prefix, WordInfo& info);
+
 bool is_word_file(std::string_view bytes);
 
 // Throws std::runtime_error for a damaged file or a format not handled.

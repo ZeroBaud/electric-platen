@@ -104,6 +104,7 @@ uint32_t Document::find_or_add(std::vector<FormatBytes>& formats, const FormatBy
     auto found = std::find(formats.begin(), formats.end(), format);
     if (found != formats.end()) return static_cast<uint32_t>(found - formats.begin());
     formats.push_back(format);
+    if (style_sheet_) extend_style_formats();
     return static_cast<uint32_t>(formats.size() - 1);
 }
 
@@ -131,11 +132,11 @@ SectionStart Document::section_after(Position position) const {
         if (!section_counts_[paragraph]) continue;
         for (size_t offset = start; offset < text.size(); ++offset) {
             if (!is_section_break(text[offset])) continue;
-            const int columns = static_cast<int>(section_format(text[offset]).columns);
+            const int columns = static_cast<int>(shown_section_format(text[offset]).columns);
             return {number, std::max(columns, 1), is_empty};
         }
     }
-    return {number, std::max(static_cast<int>(final_section.columns), 1), is_empty};
+    return {number, std::max(static_cast<int>(shown_final_section().columns), 1), is_empty};
 }
 
 Position Document::clamp(Position position) const {
@@ -325,7 +326,7 @@ Position Document::insert_formatted(Position position, std::u32string_view text,
 }
 
 void Document::format_range(Position first, Position last,
-                            const std::function<FormatBytes(const FormatBytes&)>& change) {
+                            const std::function<FormatBytes(const FormatBytes&)>& change, bool resolve_styles) {
     first = clamp(first);
     last = clamp(last);
     if (last < first) std::swap(first, last);
@@ -335,12 +336,12 @@ void Document::format_range(Position first, Position last,
         const size_t range_end = paragraph == last.paragraph ? last.offset : paragraphs_[paragraph].size();
         for (size_t char_index = range_start; char_index < range_end; ++char_index) {
             uint32_t& format_id = char_format_ids_[paragraph][char_index];
-            const FormatBytes changed = change(char_formats_[format_id]);
+            const FormatBytes changed = change(resolve_styles ? direct_char_format(paragraph, char_index) : char_formats_[format_id]);
             format_id = find_or_add(char_formats_, changed);
         }
         // The mark is in the range if the range goes on into the next paragraph.
         if (paragraph < last.paragraph) {
-            const FormatBytes changed = change(char_formats_[mark_format_ids_[paragraph]]);
+            const FormatBytes changed = change(resolve_styles ? direct_char_format(paragraph, paragraphs_[paragraph].size()) : char_formats_[mark_format_ids_[paragraph]]);
             mark_format_ids_[paragraph] = find_or_add(char_formats_, changed);
         }
         touch(paragraph);

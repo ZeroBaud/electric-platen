@@ -65,7 +65,10 @@ PageNumberPatch Editor::page_number_values() const {
     const auto targets = section_targets();
     for (size_t field = 0; field < values.size(); ++field)
         for (size_t target = 0; target < targets.size(); ++target) {
-            const int value = page_number_value(section_at(targets[target]), static_cast<PageNumberField>(field));
+            const auto& ending = targets[target];
+            const auto properties = ending ? document_.shown_section_format(document_[ending->paragraph][ending->offset]) :
+                document_.has_section_table || document_.has_final_section ? document_.shown_final_section() : plain_section();
+            const int value = page_number_value(properties, static_cast<PageNumberField>(field));
             if (!target) values[field] = value;
             else if (values[field] != value) values[field].reset();
         }

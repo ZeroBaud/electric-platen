@@ -15,6 +15,10 @@ unsigned default_byte(size_t offset) {
     if (offset == 0) return 60; // Standard paragraph identity, direct properties.
     if (offset == 2) return 30; // Standard character variant.
     if (offset == 10) return 240; // Single line (12 pt).
+    if (offset == 20) return 240; // Distance from text: 1/6 inch in Word's Position box.
+    // Position, as Word 5.5 writes it for a paragraph that has none: left (-80), in line (-70), one column (-90).
+    constexpr unsigned char standard_position[] = {0xB0, 0xFF, 0xBA, 0xFF, 0xA6, 0xFF};
+    if (offset >= 102 && offset < 108) return standard_position[offset - 102];
     return 0;
 }
 // Read even a prefix ending in the middle of a measurement word.
@@ -40,6 +44,13 @@ std::string_view trimmed(std::string_view text) {
     return text;
 }
 } // namespace
+
+// Extend a prefix using the same direct Standard defaults as other paragraph edits.
+FormatBytes paragraph_prefix(const FormatBytes& bytes, size_t length) {
+    auto result = bytes;
+    while (result.size() < length) result.push_back(static_cast<char>(default_byte(result.size())));
+    return result;
+}
 
 // Microsoft Word 5.0 Binary File Format (19 May 1989), Appendix PAP:
 // bytes 0/1 hold fStyled/stc and jc; words 4,6,8,10,12,14 hold
@@ -221,9 +232,9 @@ ParagraphPatch Editor::paragraph_values() const {
     const auto [first, last] = paragraph_targets();
     for (size_t field_index = 0; field_index < values.size(); ++field_index) {
         const auto field = static_cast<ParagraphField>(field_index);
-        values[field_index] = paragraph_value(document_.para_format(first), field);
+        values[field_index] = paragraph_value(document_.shown_para_format(first), field);
         for (size_t paragraph = first + 1; paragraph <= last && values[field_index]; ++paragraph)
-            if (*values[field_index] != paragraph_value(document_.para_format(paragraph), field)) values[field_index].reset();
+            if (*values[field_index] != paragraph_value(document_.shown_para_format(paragraph), field)) values[field_index].reset();
     }
     return values;
 }
@@ -241,13 +252,13 @@ void Editor::format_paragraph(const ParagraphPatch& patch) {
     const auto [first, last] = paragraph_targets();
     // External styles supply all geometry: direct edits must wait for style resolution.
     for (size_t paragraph = first; paragraph <= last; ++paragraph) {
-        const auto& bytes = document_.para_format(paragraph);
+        const auto bytes = document_.direct_para_format(paragraph);
         if (!bytes.empty() && (static_cast<unsigned char>(bytes[0]) & 1))
             throw std::invalid_argument("Paragraph uses an external style; its properties cannot yet be edited");
     }
     change("paragraph format", [&] {
         for (size_t paragraph = first; paragraph <= last; ++paragraph) {
-            auto bytes = document_.para_format(paragraph);
+            auto bytes = document_.direct_para_format(paragraph);
             for (size_t field_index = 0; field_index < patch.size(); ++field_index)
                 if (patch[field_index]) bytes = paragraph_change(bytes, static_cast<ParagraphField>(field_index), *patch[field_index]);
             document_.set_para_format(paragraph, bytes);
@@ -365,7 +376,7 @@ void Editor::format_tabs(const std::vector<TabEdit>& edits) {
     const auto [first,last] = paragraph_targets();
     std::vector<FormatBytes> replacement;
     for (size_t paragraph = first; paragraph <= last; ++paragraph) {
-        const auto& bytes = document_.para_format(paragraph);
+        const auto bytes = document_.direct_para_format(paragraph);
         if (!bytes.empty() && (static_cast<unsigned char>(bytes[0]) & 1))
             throw std::invalid_argument("Paragraph uses an external style; its tab stops cannot yet be edited");
         replacement.push_back(tabs_change(bytes,edits));
@@ -442,9 +453,9 @@ BorderPatch Editor::border_values() const {
     const auto [first,last]=paragraph_targets();
     for (size_t field=0;field<values.size();++field) {
         const auto property=static_cast<BorderField>(field);
-        values[field]=border_value(document_.para_format(first),property);
+        values[field]=border_value(document_.shown_para_format(first),property);
         for (size_t paragraph=first+1;paragraph<=last && values[field];++paragraph)
-            if (*values[field]!=border_value(document_.para_format(paragraph),property)) values[field].reset();
+            if (*values[field]!=border_value(document_.shown_para_format(paragraph),property)) values[field].reset();
     }
     return values;
 }
@@ -455,7 +466,7 @@ void Editor::format_borders(const BorderPatch& patch) {
     const auto [first,last]=paragraph_targets();
     std::vector<FormatBytes> replacement;
     for (size_t paragraph=first;paragraph<=last;++paragraph) {
-        const auto& bytes=document_.para_format(paragraph);
+        const auto bytes=document_.direct_para_format(paragraph);
         if (!bytes.empty() && (static_cast<unsigned char>(bytes[0])&1))
             throw std::invalid_argument("Paragraph uses an external style; its borders cannot yet be edited");
         replacement.push_back(borders_change(bytes,patch));
