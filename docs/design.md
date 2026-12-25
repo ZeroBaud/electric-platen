@@ -3,6 +3,41 @@
 How Electric Platen works, the choices behind it, and what is planned.
 For building and using it, see the [README](../README.md).
 
+Most of this describes the C++ version, which ended with 0.5.0. Its aims, file facts and choices
+hold for the [C version](#the-c-version) too; its code layout does not.
+
+## The C version
+
+Written again from scratch in C, not translated. The C++ version took about 2.8 MB with a short
+document open, while DOS and a disk cache leave about 2 MB on a PC with 4 MB.
+
+- **Memory comes first.** The program, an open document, the screen and undo must fit in 2 MB.
+  Every step has a limit, and a step that breaks it isn't done. All memory is asked for through
+  `memory.h`, so that it can be counted. No floating point: a maths chip isn't needed.
+- **Documents** are kept as UTF-8 text. Each different format is kept once, as Word's own bytes, and
+  stretches of letters refer to it by number. A paragraph is a single block of memory.
+- **Word files** are read piece by piece, never whole. Damaged formatting tables lose the formatting,
+  not the text, and are noted as a reason not to save.
+- **Lines** for the screen are worked out when needed and not kept.
+- **The screen** has one small interface, `screen.h`, with a file for each system: straight into video
+  memory on DOS, ncurses on Linux. PDCurses is not used.
+- The C++ version is the answer key: `make -C c compare` reads Word files with both and compares
+  every letter, format and section.
+
+Steps:
+
+1. **Built:** open a Word file, show it in Draft view and scroll. With NEWS.DOC, a Word 5.5 sample,
+   it uses about 200 KB on a 4 MB PC in DOSBox-X (limit 1 MB); `EP.EXE` is 76 KB. Lines use the
+   whole window, and style sheets are not applied. Footnote and bookmark links are not kept yet.
+2. Typing, undo and saving. Every Word sample must come back equal.
+3. Menus, dialog boxes, letter and paragraph formatting.
+4. Pages, sections, columns, headers and footnotes.
+5. Style sheets.
+6. Search, bookmarks, pictures, settings and colours.
+7. Fonts and Print Preview, as a piece that is loaded only when needed.
+
+PDF, printers and Print Merge come after these, also as loaded pieces.
+
 ## Aims
 
 - A word processor that feels like the DOS word processors of the 1980s,
@@ -484,6 +519,8 @@ printers/     printer font descriptions (printing fields to come)
 ```
 
 ## Roadmap
+
+This was the C++ version's. The order of work is now in [The C version](#the-c-version).
 
 Done:
 

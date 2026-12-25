@@ -19,8 +19,12 @@ Draft view, shortened and without colours:
  Esc  Menus    F1  About    Ctrl+S  Save    Ctrl+F  Search
 ```
 
-Version 0.4.0. Early days: editing and Word files work, printing does not yet.
+Version 0.5.0. Editing, Word files and Print Preview work; printing does not yet.
 See [where it stands](#where-it-stands).
+
+**Electric Platen is being written again in C**, because this version, in C++, needs too much
+memory for a DOS PC with 4 MB. Version 0.5.0 is no longer developed, but it is the one to use:
+the [C version](#the-c-version) only opens, shows and scrolls a Word file so far.
 
 ## Features
 
@@ -101,7 +105,7 @@ a newsletter in columns and a report with footnotes.
 
 ## Where it stands
 
-As of December 24, 2026. The latest version is 0.4.0.
+As of December 25, 2026. This is the C++ version, 0.5.0, which is no longer developed.
 
 | Part | State |
 |---|---|
@@ -109,7 +113,8 @@ As of December 24, 2026. The latest version is 0.4.0.
 | Word for DOS files, opened and saved | Working; checked against Word 5.5 itself |
 | Insert menu | Finished, in 0.3.0 |
 | Format menu | Finished, in 0.4.0 |
-| Printing | Not started; next |
+| Print Preview | Finished, in 0.5.0 |
+| Printing | Not built; planned for the C version |
 | Linux | The main system: built and tested there |
 | MS-DOS | Runs in DOSBox-X at 386 speed; never tried on a real PC |
 | Windows | Not built or tried yet |
@@ -127,15 +132,27 @@ These do not work yet:
 - More than one document open at a time.
 
 On a 386, some keys are still slower than in Word 5.5, mostly in long documents and in Layout view.
-Being as fast or faster on every key is a goal ([#28](https://github.com/ZeroBaud/electric-platen/issues/28)).
 
-Next come printing, pictures, a file format of our own, and saving for today's Word.
-What is planned and in progress is on the [project board](https://github.com/users/ZeroBaud/projects/5);
-the reasons are in the [design and roadmap](docs/design.md).
+### The C version
+
+It is in the folder [`c`](c). The goal is the whole word processor, with a document open, in 2 MB on
+a DOS PC with 4 MB. The first step is built: open a Word for DOS file, show it and scroll through it.
+It can't edit or save yet. With one of Word 5.5's sample documents open in DOSBox-X, it uses about
+200 KB; the C++ version used about 2.8 MB. It has not been tried on a real PC.
+
+The steps to come are in the [design](docs/design.md#the-c-version).
 
 ## Build
 
-On Linux, needs a C++20 compiler, CMake 3.20 or later and wide-character ncurses.
+The C version needs a C compiler, make and wide-character ncurses on Linux, and DJGPP for DOS:
+
+```
+make -C c               # Linux: c/build/ep
+make -C c dos           # DOS: c/build/dos/EP.EXE; put CWSDPMI.EXE beside it
+c/build/ep demos/NEWSLET.DOC
+```
+
+The C++ version, on Linux, needs a C++20 compiler, CMake 3.20 or later and wide-character ncurses.
 
 ```
 cmake -S . -B build
@@ -161,6 +178,8 @@ DOS tests look for the Word samples in `samples`, or in the folder named by
 `EP_SAMPLES`.
 
 ## Use
+
+This is about the C++ version. The C version shows its few keys at the bottom of the screen.
 
 ```
 build/ep                # new document
