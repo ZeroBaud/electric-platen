@@ -22,13 +22,66 @@ PrinterFont parse_font_row(std::istringstream& row, std::set<int>& codes_used) {
     PrinterFont font;
     const bool complete = static_cast<bool>(row >> font.code >> std::quoted(font.name) >> font.pitch >> font.half_points);
     if (!complete || font.code < 0 || font.code > 63 || font.name.empty() ||
-        font.pitch < 1 || font.pitch > 1000 || font.half_points < 1 || font.half_points > 255 ||
+        font.pitch < 0 || font.pitch > 1000 || font.half_points < 1 || font.half_points > 255 ||
         !codes_used.insert(font.code).second)   // false if the code was already there
         throw std::runtime_error("Invalid or duplicate printer font");
     return font;
 }
 
+// Reads the rest of a "widths" row: font number, style, first letter's number, then widths of it and those after it.
+void parse_widths_row(std::istringstream& row, PrinterDescription& printer) {
+    int code = 0, letter = 0;
+    std::string style;
+    const std::array<std::string, 4> styles{"regular", "bold", "italic", "bold-italic"};
+    const bool complete = static_cast<bool>(row >> code >> style >> letter);
+    const auto font = std::find_if(printer.fonts.begin(), printer.fonts.end(), [&](const auto& known) { return known.code == code; });
+    const auto place = std::find(styles.begin(), styles.end(), style);
+    if (!complete || font == printer.fonts.end() || place == styles.end() || letter < 32 || letter > 0x10FFFF)
+        throw std::runtime_error("Invalid font widths");
+    auto& widths = font->widths[static_cast<size_t>(place - styles.begin())];
+    int width = 0;
+    bool any = false;
+    for (; row >> width; ++letter) {
+        if (width < 1 || width > 5000) throw std::runtime_error("Invalid font widths");
+        any = true;
+        if (letter < 256) widths.usual[static_cast<size_t>(letter)] = static_cast<uint16_t>(width);
+        else widths.others.emplace_back(static_cast<char32_t>(letter), static_cast<uint16_t>(width));
+    }
+    if (!any || !row.eof()) throw std::runtime_error("Invalid font widths");
+    row.clear();
+}
+
+int width_in(const LetterWidths& widths, char32_t letter) {
+    if (letter < 256) return widths.usual[letter];
+    const auto found = std::lower_bound(widths.others.begin(), widths.others.end(), letter,
+        [](const auto& known, char32_t wanted) { return known.first < wanted; });
+    return found != widths.others.end() && found->first == letter ? found->second : 0;
+}
+
 }  // namespace
+
+bool PrinterDescription::measured() const {
+    return std::any_of(fonts.begin(), fonts.end(), [](const PrinterFont& font) { return font.measured() || font.pitch != 10; });
+}
+
+const PrinterFont& PrinterDescription::font_for(int code) const {
+    const int wanted = code >= 0 && code < 64 ? stand_ins[static_cast<size_t>(code)] : 0;
+    const auto found = std::find_if(fonts.begin(), fonts.end(), [&](const PrinterFont& font) { return font.code == wanted; });
+    return found == fonts.end() ? fonts.front() : *found;
+}
+
+int PrinterDescription::letter_width(int code, bool bold, bool italic, int half_points, char32_t letter) const {
+    const auto& font = font_for(code);
+    if (!font.measured()) return 1440 / std::max(1, font.pitch); // The printer has one size of it.
+    int width = font.every_letter;
+    if (!width) {
+        const auto& own = font.widths[(bold ? 1U : 0U) + (italic ? 2U : 0U)];
+        const auto& widths = own.usual[U' '] ? own : font.widths[0];
+        width = width_in(widths, letter);
+        if (!width) width = widths.usual[U'0'] ? widths.usual[U'0'] : 600; // A letter the font hasn't got.
+    }
+    return std::max(1, (width * half_points + 50) / 100); // A half point is 10 twips.
+}
 
 PrinterDescription parse_printer(std::string_view file_text) {
     std::istringstream file{std::string(file_text)};
@@ -53,6 +106,22 @@ PrinterDescription parse_printer(std::string_view file_text) {
                 throw std::runtime_error("Invalid printer name");
         } else if (keyword == "font") {
             printer.fonts.push_back(parse_font_row(row, codes_used));
+        } else if (keyword == "use") {
+            // use FONT for FIRST LAST: another font prints for these numbers.
+            int font = 0, first = 0, last = 0;
+            std::string word;
+            if (!(row >> font >> word >> first >> last) || word != "for" || !codes_used.contains(font) || first < 0 || last > 63 || first > last)
+                throw std::runtime_error("Invalid stand-in font");
+            for (int code = first; code <= last; ++code)
+                if (!codes_used.contains(code)) printer.stand_ins[static_cast<size_t>(code)] = font;
+        } else if (keyword == "every-letter") {
+            int code = 0, width = 0;
+            const bool complete = static_cast<bool>(row >> code >> width);
+            const auto font = std::find_if(printer.fonts.begin(), printer.fonts.end(), [&](const auto& known) { return known.code == code; });
+            if (!complete || font == printer.fonts.end() || width < 1 || width > 5000) throw std::runtime_error("Invalid font width");
+            font->every_letter = width;
+        } else if (keyword == "widths") {
+            parse_widths_row(row, printer);
         } else {
             throw std::runtime_error("Unknown font description field: " + keyword);
         }
@@ -64,8 +133,11 @@ PrinterDescription parse_printer(std::string_view file_text) {
 
     if (!version_seen || printer.name.empty() || printer.fonts.empty() || !is_printable_ascii(printer.name))
         throw std::runtime_error("Incomplete font description");
-    for (const auto& font : printer.fonts)
+    for (auto& font : printer.fonts) {
         if (!is_printable_ascii(font.name)) throw std::runtime_error("Font names must be ASCII");
+        if (!font.pitch && !font.measured()) throw std::runtime_error("A font needs a pitch or letter widths");
+        for (auto& style : font.widths) std::sort(style.others.begin(), style.others.end());
+    }
     return printer;
 }
 

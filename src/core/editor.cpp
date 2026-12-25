@@ -164,8 +164,7 @@ void Editor::view_width(int width) {
 }
 
 void Editor::relayout() {
-    constexpr int default_tab_twips = 720; // A half inch, as used by a new document.
-    const int tab_width = word_info_.default_tab_width ? word_info_.default_tab_width : default_tab_twips;
+    const int tab_width = default_tab_twips();
     // Asking DOS for the time is slow, so it is asked only while a field shows it.
     // One reading serves the whole rebuild, so every field agrees.
     const auto read_clock = [&] {

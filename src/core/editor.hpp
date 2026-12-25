@@ -49,6 +49,8 @@ public:
     // Page rectangles are lazy even through const status queries.
     PageView& page_view() const { return page_view_; }
     const PageSetup& page() const { return page_; }
+    // How far apart tab stops stand where a paragraph sets none, in twips.
+    int default_tab_twips() const { return word_info_.default_tab_width ? word_info_.default_tab_width : 720; }
     Position cursor() const { return cursor_; }
     bool modified() const { return modified_; }
     const std::string& filename() const { return filename_; }

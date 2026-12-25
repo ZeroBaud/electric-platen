@@ -25,12 +25,13 @@ int Layout::position_width(const Document& document, size_t paragraph, int colum
     const auto& geometry = sections_[paragraph];
     const int whole = geometry.width * geometry.count + geometry.gap * (geometry.count - 1);
     const int value = position_value(bytes, PositionField::Width);
-    if (value > 0) return std::clamp(static_cast<int>(static_cast<long long>(value) * whole / std::max(1, geometry.text_twips)), 1, 1000);
-    if (value == -91) return std::min(1000, 2 * column_width + geometry.gap);
-    if (value == -92) return std::min(1000, whole);
+    const int widest = 1000 * (144 / unit_);
+    if (value > 0) return std::clamp(static_cast<int>(static_cast<long long>(value) * whole / std::max(1, geometry.text_twips)), 1, widest);
+    if (value == -91) return std::min(widest, 2 * column_width + geometry.gap);
+    if (value == -92) return std::min(widest, whole);
     if (value == -93) if (const auto picture = picture_place(document, paragraph))
         return std::clamp(static_cast<int>(static_cast<long long>(picture->width) * 1440 * whole /
-            (1000LL * std::max(1, geometry.text_twips))), 1, 1000);
+            (1000LL * std::max(1, geometry.text_twips))), 1, widest);
     return column_width; // Omitted width, one column, or a graphic width without a graphic.
 }
 namespace {

@@ -43,6 +43,9 @@ See [where it stands](#where-it-stands).
 - **Format > Apply Style** lists names, keys, remarks and formatting descriptions.
   Type a style key to select it, then Enter to apply it. The status bar shows
   the paragraph's style; click it for a list.
+- **File > Print Preview** shows the finished pages on paper. Printing itself is not built yet.
+  Choose PDF in **File > Printer Setup** to see lines break by the real letter widths of Courier,
+  Helvetica and Times.
 - The ribbon shows the alignment (◄ left, ↔ center, ► right, ≡ justified); click to change it.
 - **Format > Define Styles** lists the sheet's styles and adds, changes, deletes and saves them.
   A style that is in use can't be deleted.

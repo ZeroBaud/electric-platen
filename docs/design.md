@@ -337,6 +337,28 @@ files. A description holds:
 - Every job ends with a form feed and is titled `Electric Platen`, so other
   programs sharing a printer can recognise its jobs.
 
+### Built so far: pages and preview
+
+`core/print_pages` turns a document into printed pages: runs of letters that look alike, and
+shaded areas, placed in twips from the paper's corner. Outputs get only these, so PDF, printers
+and Windows' own printing can share them. It uses Layout view's line and page breaks. Hidden text
+and optional hyphens are first left out of a private copy, which can move those breaks, as on paper.
+File > Print Preview draws the pages. For now:
+
+- With the PDF printer, lines break by the real widths of Courier, Helvetica and Times at their sizes
+  (`printers/pdf.epf`). TTY's letters are all a tenth of an inch wide, as on screen.
+- Lines are a sixth of an inch high. Word's automatic line spacing adds whole lines above taller
+  letters; other spacings are kept as they are, so large letters can touch the line above.
+  Beside a frame no lines are added.
+- Small capitals print at four fifths of the size: our own choice.
+- The preview narrows its columns when letters are small, so that a line fits. Words wider on screen
+  than on paper push on those after them; places are exact on paper, not in the preview.
+- The editor still breaks lines by screen cells, so its page count can differ from the preview's.
+- Footnotes print where Layout shows them, at the end, not at the foot of their page.
+- A picture prints as a box with its name.
+- A page number that rounding puts on a footer's line moves to the next line towards the paper's edge.
+- The preview shows strikethrough as underlining, and raised, lowered or larger letters as plain.
+
 ### Printer families planned
 
 | Family | Examples |
@@ -365,8 +387,8 @@ they are used only as a checklist, never as a source of codes.
 - The screen shows every font in the same terminal cells; the ribbon names
   the font and size. The editor still wraps in terminal cells; physical font
   widths and printer pagination belong to the printing engine.
-- The planned print engine will substitute the closest available font with
-  a note, and print preview will show the result.
+- A description names a stand-in for font numbers its printer hasn't got. The
+  print engine uses its widths; telling the user about it is still to come.
 - Font identity is Word's printer-relative font code (`ftc`, 0–63), kept in
   the document unchanged. Each printer description assigns those codes to
   its fonts; the screen resolves names through the selected description.

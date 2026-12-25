@@ -207,6 +207,7 @@ private:
     void about();
     void character_dialog();     // Format > Character
     void printer_dialog();       // File > Printer Setup
+    void print_preview();        // File > Print Preview, until Esc
     void message(const std::string& text) { message_ = text; }   // shown on the help line until the next key
     // A box may ask where the cursor is, to stay clear of the text it stands in.
     ui::Redraw redraw() { return [this] { draw_behind(); move_to_cursor(); }; }

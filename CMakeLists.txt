@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 # The one place the version is set (the maintainer chooses it).
-project(electric_platen VERSION 0.4.1 LANGUAGES CXX)
+project(electric_platen VERSION 0.4.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -58,6 +58,7 @@ add_library(ep_core STATIC
   src/core/style_display.cpp
   src/core/style_loading.cpp
   src/core/style_sheet.cpp
+  src/core/print_pages.cpp
   src/core/word_pages.cpp
   src/core/worddoc.cpp
 )
@@ -88,6 +89,7 @@ add_library(ep_ui STATIC
   src/ui/layout_view.cpp
   src/ui/page_drawing.cpp
   src/ui/bars_drawing.cpp
+  src/ui/print_preview.cpp
   src/ui/commands.cpp
   src/ui/form_dialog.cpp
   src/ui/define_styles.cpp
@@ -149,6 +151,9 @@ target_link_libraries(make_demos PRIVATE ep_core)
 add_executable(demo_tests tests/demo_tests.cpp)
 target_link_libraries(demo_tests PRIVATE ep_core)
 add_test(NAME demos COMMAND demo_tests)
+add_executable(print_tests tests/print_tests.cpp)
+target_link_libraries(print_tests PRIVATE ep_core)
+add_test(NAME print COMMAND print_tests)
 add_executable(shading_tests tests/shading_tests.cpp)
 target_link_libraries(shading_tests PRIVATE ep_ui)
 add_test(NAME shading COMMAND shading_tests)
@@ -177,10 +182,12 @@ if(EP_DOS)
   target_compile_definitions(ep_tests PRIVATE EP_SAMPLES="samples")
   target_compile_definitions(demo_tests PRIVATE EP_DEMOS="demos")
   target_compile_definitions(insert_tests PRIVATE EP_DEMOS="demos")
+  target_compile_definitions(print_tests PRIVATE EP_DEMOS="demos" EP_PRINTERS="printers")
 else()
   target_compile_definitions(ep_tests PRIVATE EP_SAMPLES="${CMAKE_SOURCE_DIR}/var/samples/word55")
   target_compile_definitions(demo_tests PRIVATE EP_DEMOS="${CMAKE_SOURCE_DIR}/demos")
   target_compile_definitions(insert_tests PRIVATE EP_DEMOS="${CMAKE_SOURCE_DIR}/demos")
+  target_compile_definitions(print_tests PRIVATE EP_DEMOS="${CMAKE_SOURCE_DIR}/demos" EP_PRINTERS="${CMAKE_SOURCE_DIR}/printers")
 endif()
 add_test(NAME core COMMAND ep_tests)
 # Instrument only the independent layout tests and benchmark, keeping key paths
@@ -214,7 +221,7 @@ add_test(NAME styles COMMAND style_tests)
 # The tests' own code needn't be quick, and optimizing it took most of the building time. What
 # they test is in the libraries, which keep the program's settings. DOS runs them slowly enough
 # that a little optimizing pays there.
-foreach(test_target ep_tests mouse_tests demo_tests shading_tests insert_tests page_view_tests format_tests style_tests)
+foreach(test_target ep_tests mouse_tests demo_tests shading_tests insert_tests print_tests page_view_tests format_tests style_tests)
   target_compile_options(${test_target} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:$<IF:$<BOOL:${EP_DOS}>,-O1,-O0>>)
 endforeach()
 

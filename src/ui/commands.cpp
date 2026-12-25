@@ -79,7 +79,7 @@ std::vector<ui::Menu> menus(const ViewSettings& settings, const Editor& editor) 
             {"Save &As...", SAVE_AS, "Saves the document under a new name"},
             {"", 0, ""},
             {"&Print...", PRINT, "Prints the document", false},
-            {"Print Pre&view", PRINT_PREVIEW, "Shows the pages as they will print", false},
+            {"Print Pre&view", PRINT_PREVIEW, "Shows the pages as they will print"},
             {"Printer Set&up...", PRINTER_SETUP, "Selects a printer font description"},
             {"", 0, ""},
             {"E&xit", EXIT, "Leaves Electric Platen"},
@@ -297,6 +297,7 @@ void Screen::command(int id) {
             break;
         }
         case PRINTER_SETUP: printer_dialog(); break;
+        case PRINT_PREVIEW: print_preview(); break;
         default: break;
     }
 }

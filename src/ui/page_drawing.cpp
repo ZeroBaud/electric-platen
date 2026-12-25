@@ -380,6 +380,13 @@ void Screen::draw_row(int window_row, const RowPicture& picture, size_t line_ind
             if (last > first)
                 ui::put(screen_row, view.text_left + first - static_cast<int>(first_column_),
                         std::u32string(static_cast<size_t>(last - first), from_utf8(ui::symbol(horizontal)).front()));
+            // The lines of a table's columns join the frame around it.
+            const bool above = line.border_rule == ParagraphLayout::BorderAbove;
+            for (const auto& stop : decoration.tabs)
+                if (const int column = (stop.position + twips_per_cell/2)/twips_per_cell;
+                    stop.kind == ParagraphLayout::BarTab && !solid && column >= first && column < last)
+                    stroke(column, doubled ? (above ? ui::Symbol::BorderDoubleJoinsBelow : ui::Symbol::BorderDoubleJoinsAbove) :
+                        (above ? ui::Symbol::BorderJoinsBelow : ui::Symbol::BorderJoinsAbove));
         }
         if (left_side) stroke(border_left - 1, vertical);
         if (right_side) stroke(border_right, vertical);

@@ -67,6 +67,7 @@ int width_of(const std::string& utf8_text);
 int border_attribute(unsigned color);
 // Tint a paragraph surface while preserving formatting and selection attributes.
 void paragraph_shade(int row, int left, int width, unsigned percent, unsigned color = 8);
+void paper_shade(int row, int left, int width, unsigned percent); // The same on the print preview's paper.
 // Darken existing cells while retaining their characters.
 void shadow(int top, int left, int height, int width);
 // Draw a sunken control, with a truthful optional vertical scroll thumb.

@@ -2,6 +2,8 @@
 // Printer descriptions: one plain-text .epf file per printer, listing its
 // fonts. The file format is explained in printers/README.md. Printer control
 // codes will come with the printing engine.
+#include <array>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -11,16 +13,34 @@
 
 namespace ep {
 
+// How wide each letter of one style is, in thousandths of the font's size.
+struct LetterWidths {
+    std::array<uint16_t, 256> usual{}; // Letters below 256; 0 where the description says nothing.
+    std::vector<std::pair<char32_t, uint16_t>> others; // The rest, in order.
+};
+
 struct PrinterFont {
     int code = 0;           // the number Word stores in a document for this font
     std::string name;       // shown in the ribbon and in Format Character
     int half_points = 24;   // nominal size: 24 half points is 12 point
-    int pitch = 10;         // characters per inch
+    int pitch = 10;         // characters per inch; 0 if its letters have widths of their own
+    // For fonts that grow with their size: either one width for all letters or a table for each style.
+    int every_letter = 0;
+    std::array<LetterWidths, 4> widths{}; // Regular, bold, italic, bold italic.
+    bool measured() const { return every_letter || widths[0].usual[U' ']; }
 };
 
 struct PrinterDescription {
     std::string name;
     std::vector<PrinterFont> fonts;
+    std::array<int, 64> stand_ins; // The font printed for each of Word's numbers.
+    PrinterDescription() { for (int code = 0; code < 64; ++code) stand_ins[static_cast<size_t>(code)] = code; }
+    // Whether letters have real widths, rather than all being a tenth of an inch wide.
+    bool measured() const;
+    // The font that prints a number: its own, its stand-in, or else the first.
+    const PrinterFont& font_for(int code) const;
+    // One letter's width in twips.
+    int letter_width(int code, bool bold, bool italic, int half_points, char32_t letter) const;
 };
 
 // Reads the text of an .epf file. Throws std::runtime_error if it is invalid.

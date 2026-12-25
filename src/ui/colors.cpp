@@ -291,12 +291,9 @@ static Color paragraph_surface(unsigned percent, unsigned color) {
 }
 
 // Colour screens use stable ink/surface pairs; limited screens pattern blank cells with CP437 shades.
-void paragraph_shade(int row, int left, int width, unsigned percent,unsigned color) {
-    if (!percent) return;
-    const bool coloured=usable_colors() && COLORS>=256 && COLOR_PAIRS>2048 && !monochrome_theme();
-    if (!coloured && color>=8) return; // Existing field labels keep their cheap limited-screen path.
-    const auto page = effective_color(active_palette, ColorPart::Text);
-    const auto surface = coloured ? paragraph_surface(percent,color) : page.background;
+static bool shades_in_color() { return usable_colors() && COLORS>=256 && COLOR_PAIRS>2048 && !monochrome_theme(); }
+
+static void shade_cells(int row, int left, int width, unsigned percent, bool coloured, Color surface) {
     const auto shade=from_utf8(symbol(percent<34 ? Symbol::ShadeLight : percent<67 ? Symbol::ShadeMedium : Symbol::ShadeDark));
 #if defined(__DJGPP__)
     if (!coloured) {
@@ -343,6 +340,25 @@ void paragraph_shade(int row, int left, int width, unsigned percent,unsigned col
         setcchar(&cell, characters, attributes, derived, nullptr);
         mvadd_wch(row, column, &cell);
     }
+}
+
+void paragraph_shade(int row, int left, int width, unsigned percent,unsigned color) {
+    if (!percent) return;
+    const bool coloured=shades_in_color();
+    if (!coloured && color>=8) return; // Existing field labels keep their cheap limited-screen path.
+    const auto page = effective_color(active_palette, ColorPart::Text);
+    shade_cells(row, left, width, percent, coloured, coloured ? paragraph_surface(percent,color) : page.background);
+}
+
+// Gray on the preview's paper, which has the color of a dialog field.
+void paper_shade(int row, int left, int width, unsigned percent) {
+    if (!percent) return;
+    const auto paper = effective_color(active_palette, ColorPart::Field).background;
+    const int shown = static_cast<int>(terminal_rgb(shade_index(paper, 256)));
+    constexpr unsigned lightest = 12; // Less can't be told from the paper.
+    const int light = 100 - static_cast<int>(std::clamp(percent, lightest, 100u));
+    const auto mixed = [&](int shift) { return ((shown >> shift) & 255) * light / 100; };
+    shade_cells(row, left, width, percent, shades_in_color(), rgb_color(mixed(16), mixed(8), mixed(0)));
 }
 
 // Change attributes only: covered letters remain recognisable beneath the shadow.

@@ -42,4 +42,7 @@ FormatBytes without_field_mark(FormatBytes format);
 // The opposite: marks a character as a field, so that it shows a number or a date.
 FormatBytes with_field_mark(FormatBytes format);
 
+// Small capitals print as capitals of four fifths the size; the share is our own choice.
+constexpr int small_capital_size(int half_points) { return half_points * 4 / 5 > 0 ? half_points * 4 / 5 : 1; }
+
 }  // namespace ep

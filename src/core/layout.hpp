@@ -11,6 +11,7 @@
 #include "core/settings.hpp"
 
 namespace ep {
+struct PrinterDescription;
 
 // Cumulative work counters for reproducible layout benchmarks.
 struct LayoutWork {
@@ -31,6 +32,9 @@ struct PageSetup {
     int bottom_margin = 6;   // 1 inch
     int columns = 65;        // 6.5-inch line at 10 characters per inch
     int layout_width = 0; // Zero is Draft; anything else is Layout, which always has the printed width.
+    // Set for printing with fonts whose letters have real widths: Layout then measures across the page
+    // in twips instead of screen cells. It must outlive the layout.
+    const PrinterDescription* printer = nullptr;
     int body_lines() const { return form_lines - top_margin - bottom_margin; }
 };
 
@@ -119,6 +123,7 @@ struct PageNumbering {
     uint16_t start = 65535; // first number, or 65535 to go on from the section before
     int left = 0; // from the left margin, in twips; can be negative
     int text_width = 1; // all columns together, in twips
+    int top = 720; // from the top of the paper, in twips, even at the bottom of the page
 };
 struct SectionGeometry {
     int count = 1; // Newspaper columns, bounded for damaged files.
@@ -134,6 +139,7 @@ struct SectionGeometry {
     int paper_height = 66; // Paper rows, used only where running text needs real margins.
     int header_row = 3; // Header distance from the top, rounded to a screen row.
     int left_margin = 13; // Screen cells from the paper edge to the text.
+    int paper_twips = 12240, left_twips = 1800; // The same two as stored; sections' screen cells are rounded differently.
     int footer_row = 63; // Footer distance from the top, as stored by Word.
     PageNumbering numbers; // Insert > Page Numbers.
 };
@@ -204,6 +210,10 @@ public:
     size_t field_value(const Document& document, Position position, size_t page) const {
         return is_note_number(document[position.paragraph][position.offset]) ? note_number(document, position) : page;
     }
+    // Twips in one step across the page: 144 for a screen cell, 1 for printing with real widths.
+    int unit() const { return unit_; }
+    // One letter's width in those steps, as it prints.
+    size_t letter_width(const Document& document, size_t paragraph, size_t offset, char32_t letter) const;
     // The number a footnote's special character stands for.
     size_t note_number(const Document& document, Position position) const;
 
@@ -306,6 +316,21 @@ private:
     // Update sparse running sources in the replaced paragraph interval.
     void update_running(const Document& document, size_t before, size_t old_end, size_t new_end);
     GapList<SectionGeometry> sections_; // Cached section facts for Layout view only.
+    const PrinterDescription* printer_ = nullptr; // Whose letter widths are used; none for the screen.
+    int unit_ = 144;
+    // The last character format looked up, since most neighbours share it.
+    struct KnownLook {
+        size_t paragraph = static_cast<size_t>(-1);
+        uint32_t format = 0;
+        int font = 0, half_points = 24;
+        bool bold = false, italic = false, capitals = false, small_capitals = false;
+    };
+    mutable KnownLook known_look_;
+    // How far a character reaches: one cell on the screen, its real width in print.
+    size_t reach(const Document& document, size_t paragraph, size_t offset) const;
+    size_t reach(const Document& document, size_t paragraph, size_t offset, const std::u32string& shown) const;
+    // Rows a line needs above its own for letters taller than one row.
+    int extra_rows(const Document& document, const Line& line) const;
     std::tm clock_{}; // One clock snapshot for the entire layout.
     int tab_cells_ = 5; // Half-inch fallback at ten cells per inch.
     GapList<std::vector<size_t>> view_field_pages_; // Printed field widths follow paragraph edits locally.

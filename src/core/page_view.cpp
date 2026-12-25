@@ -84,18 +84,20 @@ std::vector<Line> Layout::picture_lines(const Document& doc, size_t paragraph_in
     const int page_width = layout_width_ && positioned_paragraph(doc.shown_para_format(paragraph_index)) ?
         position_width(doc, paragraph_index, paragraph_columns_[paragraph_index]) : paragraph_columns_[paragraph_index];
     // The caption uses the same wrapping engine but begins below the box.
-    auto paragraph_lines = wrap(doc[paragraph_index].substr(picture.end), paragraph_index,
-        static_cast<size_t>(page_width - left - right));
-    for (auto& line : paragraph_lines) line.start += picture.end;
+    auto paragraph_lines = printer_ ?
+        expanded_lines(doc, paragraph_index, paragraph_layout(doc.shown_para_format(paragraph_index)), left, right, left, picture.end) :
+        wrap(doc[paragraph_index].substr(picture.end), paragraph_index, static_cast<size_t>(page_width - left - right));
+    if (!printer_) for (auto& line : paragraph_lines) line.start += picture.end;
     // Ten cells and six lines per inch; a picture wider than its column shrinks in proportion.
-    constexpr int cells_per_inch = 10, lines_per_inch = 6, per_inch = 1000;
+    constexpr int lines_per_inch = 6, per_inch = 1000;
+    const int cells_per_inch = 1440 / unit_;
     const int available = page_width - left - right;
     const bool shrink = picture.width * cells_per_inch > available * per_inch;
     const int wanted_width = shrink ? available : (picture.width * cells_per_inch + per_inch / 2) / per_inch;
     // Heights go up to a million thousandths, so shrinking needs the longer type.
     const long long divisor = shrink ? static_cast<long long>(picture.width) * cells_per_inch : per_inch;
     const long long height = static_cast<long long>(picture.height) * lines_per_inch * (shrink ? available : 1);
-    const size_t minimum_width = std::max(picture.name.size() + 4, std::max(picture.size.size() + 2, size_t(16)));
+    const size_t minimum_width = std::max(picture.name.size() + 4, std::max(picture.size.size() + 2, size_t(16))) * static_cast<size_t>(144 / unit_);
     const size_t box_width = std::min(static_cast<size_t>(available),
         std::max(minimum_width, static_cast<size_t>(wanted_width)));
     const size_t box_height = std::max<size_t>(5, static_cast<size_t>((height + divisor / 2) / divisor));
@@ -124,22 +126,29 @@ std::vector<Line> Layout::picture_lines(const Document& doc, size_t paragraph_in
 // Decode section dimensions once when wrapping is rebuilt, keeping Draft's cache small.
 void Layout::measure_sections(const Document& document, const PageSetup& page,
                              GapList<int>& widths, GapList<int>& heights) {
-    int width = std::max(page.columns, 1), height = std::max(page.body_lines(), 1);
+    int width = std::max(page.columns, 1) * (144 / unit_), height = std::max(page.body_lines(), 1);
     SectionGeometry geometry;
     geometry.height = height;
+    if (printer_) {
+        geometry.paper_width = geometry.paper_twips;
+        geometry.left_margin = geometry.left_twips;
+    }
+    const auto across = [&](int twips) { return (twips + unit_ / 2) / unit_; };
     // Recalculate dimensions only at section boundaries, preserving Draft's build cost.
     const auto measure = [&](const SectionProperties& properties) {
-        width = std::max(1, (properties.column_width + 72) / 144);
+        width = std::max(1, across(properties.column_width));
         height = std::max(1, (properties.text_height + 120) / 240);
         geometry = SectionGeometry{};
         geometry.count = std::clamp(static_cast<int>(properties.columns), 1, 16);
-        geometry.gap = (properties.column_spacing + 72) / 144;
+        geometry.gap = across(properties.column_spacing);
         geometry.height = std::clamp(height, 1, 600);
         geometry.start = properties.break_kind;
         geometry.width = width;
         geometry.top_margin = (properties.top_margin + 120) / 240;
-        geometry.left_margin = (properties.left_margin + 72) / 144;
-        geometry.paper_width = (properties.page_width + 72) / 144;
+        geometry.left_margin = across(properties.left_margin);
+        geometry.paper_width = across(properties.page_width);
+        geometry.paper_twips = properties.page_width;
+        geometry.left_twips = properties.left_margin;
         geometry.text_twips = geometry.count * properties.column_width + (geometry.count - 1) * properties.column_spacing;
         geometry.column_twips = properties.column_width;
         geometry.paper_height = (properties.page_height + 120) / 240;
@@ -150,9 +159,10 @@ void Layout::measure_sections(const Document& document, const PageSetup& page,
         geometry.numbers = {static_cast<unsigned char>(page_number_value(properties, PageNumberField::Place)),
                             static_cast<unsigned char>(properties.page_number_alignment),
                             static_cast<unsigned char>(properties.page_number_format), properties.first_page_number,
-                            properties.page_number_left - properties.left_margin, std::max(1, text_width)};
+                            properties.page_number_left - properties.left_margin, std::max(1, text_width),
+                            properties.page_number_top};
         // Rounded up, two columns can be a character wider than the page; the last letters would be cut.
-        const int page_cells = (text_width + 72) / 144;
+        const int page_cells = across(text_width);
         if (width * geometry.count + geometry.gap * (geometry.count - 1) > page_cells)
             width = std::max(1, (page_cells - geometry.gap * (geometry.count - 1)) / geometry.count);
         // The page keeps its printed width whatever the window's size, so lines break as on paper.
