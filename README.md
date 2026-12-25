@@ -135,7 +135,7 @@ On a 386, some keys are still slower than in Word 5.5, mostly in long documents 
 
 ### The C version
 
-It is in the folder [`c`](c). The goal is the whole word processor, with a document open, in 2 MB on
+It is in the folder [`src`](src); the C++ version has moved to [`archive/cpp`](archive/cpp). The goal is the whole word processor, with a document open, in 2 MB on
 a DOS PC with 4 MB. The first step is built: open a Word for DOS file, show it and scroll through it.
 It can't edit or save yet. With one of Word 5.5's sample documents open in DOSBox-X, it uses about
 200 KB; the C++ version used about 2.8 MB. It has not been tried on a real PC.
@@ -147,27 +147,27 @@ The steps to come are in the [design](docs/design.md#the-c-version).
 The C version needs a C compiler, make and wide-character ncurses on Linux, and DJGPP for DOS:
 
 ```
-make -C c               # Linux: c/build/ep
-make -C c dos           # DOS: c/build/dos/EP.EXE; put CWSDPMI.EXE beside it
-c/build/ep demos/NEWSLET.DOC
+make                    # Linux: build/ep
+make dos                # DOS: build/dos/EP.EXE; put CWSDPMI.EXE beside it
+build/ep demos/NEWSLET.DOC
 ```
 
 The C++ version, on Linux, needs a C++20 compiler, CMake 3.20 or later and wide-character ncurses.
 
 ```
-cmake -S . -B build
-cmake --build build
-build/ep_tests          # run the core tests
-build/ep demos/NEWSLET.DOC   # open a demo document
-ctest --test-dir build --output-on-failure  # all test programs, including Format
+cmake -S archive/cpp -B archive/cpp/build
+cmake --build archive/cpp/build
+archive/cpp/build/ep_tests     # run the core tests
+archive/cpp/build/ep demos/NEWSLET.DOC   # open a demo document
+ctest --test-dir archive/cpp/build --output-on-failure  # all test programs, including Format
 ```
 
-### Cross-building for DOS
+### Cross-building the C++ version for DOS
 
 Use DJGPP's `i386-pc-msdosdjgpp-g++` and an already built DOS PDCurses tree:
 
 ```
-cmake -S . -B var/build-dos -DCMAKE_TOOLCHAIN_FILE=cmake/djgpp.cmake -DEP_PDCURSES_DIR=/path/to/pdcurses
+cmake -S archive/cpp -B var/build-dos -DCMAKE_TOOLCHAIN_FILE=archive/cpp/cmake/djgpp.cmake -DEP_PDCURSES_DIR=/path/to/pdcurses
 cmake --build var/build-dos
 ```
 
@@ -182,9 +182,9 @@ DOS tests look for the Word samples in `samples`, or in the folder named by
 This is about the C++ version. The C version shows its few keys at the bottom of the screen.
 
 ```
-build/ep                # new document
-build/ep letter.doc     # open a file
-build/ep --version
+archive/cpp/build/ep                # new document
+archive/cpp/build/ep letter.doc     # open a file
+archive/cpp/build/ep --version
 ```
 
 Any key skips the start-up screen. Opening a file skips it too.

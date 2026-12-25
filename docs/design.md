@@ -4,7 +4,8 @@ How Electric Platen works, the choices behind it, and what is planned.
 For building and using it, see the [README](../README.md).
 
 Most of this describes the C++ version, which ended with 0.5.0. Its aims, file facts and choices
-hold for the [C version](#the-c-version) too; its code layout does not.
+hold for the [C version](#the-c-version) too; its code layout does not. Its code is in
+`archive/cpp`, and paths below that start with `src/` are inside that folder.
 
 ## The C version
 
@@ -21,7 +22,7 @@ document open, while DOS and a disk cache leave about 2 MB on a PC with 4 MB.
 - **Lines** for the screen are worked out when needed and not kept.
 - **The screen** has one small interface, `screen.h`, with a file for each system: straight into video
   memory on DOS, ncurses on Linux. PDCurses is not used.
-- The C++ version is the answer key: `make -C c compare` reads Word files with both and compares
+- The C++ version is the answer key: `make compare` reads Word files with both and compares
   every letter, format and section.
 
 Steps:
