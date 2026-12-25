@@ -2,6 +2,7 @@
  * each through a small window, so that the file is never in memory as a whole.
  * Facts and sources: docs/reference/word-doc-format/README.md */
 #include "word_file.h"
+#include "word_parts.h"
 #include "codepage.h"
 #include "memory.h"
 
@@ -15,38 +16,12 @@
 #define O_BINARY 0
 #endif
 
-enum { PAGE_SIZE = 128, WINDOW_SIZE = 2048, LONGEST_RUN = 65535 };
-#define NO_SECTION_FORMAT 0xFFFFFFFFu
-
-/* Places in the header page. The name in the format documents stands beside each. */
-enum {
-    HEADER_IDENTITY = 0,         /* wIdent */
-    HEADER_FILE_TYPE = 2,        /* dty: 0 is a document */
-    HEADER_TEXT_END = 14,        /* fcMac */
-    HEADER_PARAGRAPH_PAGE = 18,  /* pnPara */
-    HEADER_NOTE_PAGE = 20,       /* pnFntb */
-    HEADER_BOOKMARK_PAGE = 22,   /* pnBkmk */
-    HEADER_SECTION_PAGE = 24,    /* pnSetb */
-    HEADER_AFTER_SECTIONS = 26,  /* pnBftb */
-    HEADER_WRITE_PAGES = 96,     /* pnMac in a Write file, 0 in Word's */
-    HEADER_AUTOSAVE = 117,       /* Bit 1: saved in pieces */
-    HEADER_BOOKMARKS_END = 120,
-    HEADER_CODE_PAGE = 126
-};
+enum { LONGEST_RUN = 65535 };
 
 static const char no_memory[] = "There isn't enough memory to open this document.";
 static const char lost_formatting[] = "Some of the formatting in the file is damaged.";
 static const char lost_sections[] = "The list of sections in the file is damaged.";
-static const char lost_links[] = "The document has footnotes or bookmarks, which can't be kept yet.";
-
-/* A view of a few KB of the file that moves along with the reading. */
-typedef struct {
-    int file;         /* The system's number for the open file. */
-    uint32_t start;   /* Place in the file of the first byte. */
-    size_t length;    /* How many bytes are valid. */
-    int failed;       /* 1 after a read that didn't work. */
-    uint8_t bytes[WINDOW_SIZE];
-} Window;
+static const char unknown_parts[] = "The file has parts that Electric Platen doesn't know.";
 
 /* Goes through one format table (characters or paragraphs) run by run. A run is a stretch of
    the text with one format; it starts where the run before it ends. */
@@ -77,8 +52,6 @@ typedef struct {
     RunReader letters, paragraphs;
     Section *sections;
     size_t section_count, section_room, next_section;
-    uint32_t notes_start;     /* Place in the file of the first footnote's text, or 0. */
-    size_t main_paragraphs;   /* How many paragraphs come before the footnotes. */
     /* The paragraph being put together. */
     char *text;
     size_t text_length, text_room;
@@ -86,11 +59,7 @@ typedef struct {
     size_t run_count, run_room;
 } Reader;
 
-static unsigned number16(const uint8_t *bytes) { return bytes[0] | (unsigned)bytes[1] << 8; }
-static uint32_t number32(const uint8_t *bytes) { return number16(bytes) | (uint32_t)number16(bytes + 2) << 16; }
-
-/* `length` bytes (at most a page) of the file from `place`, or NULL if they can't be read. */
-static const uint8_t *window_bytes(Window *window, uint32_t place, size_t length) {
+const uint8_t *window_bytes(Window *window, uint32_t place, size_t length) {
     if (place < window->start || place - window->start + length > window->length) {
         long received = -1;
         window->length = 0;
@@ -125,15 +94,14 @@ static void rewind_runs(RunReader *runs) {
    format as 108 bytes but gives 102 as its length. Electric Platen up to 0.3.0 left the last 6 out,
    so they only count if no other format begins there. */
 static size_t stored_length(const uint8_t *page, unsigned run_count, size_t place) {
-    enum { WRITTEN_LENGTH = 102, REAL_LENGTH = 108 };
     const size_t length = page[place];
     unsigned run;
-    if (length != WRITTEN_LENGTH || place + 1 + REAL_LENGTH > PAGE_SIZE - 1) return length;
+    if (length != POSITIONED_LENGTH || place + 1 + POSITIONED_SIZE > PAGE_SIZE - 1) return length;
     for (run = 0; run < run_count; ++run) {
         const size_t other = 4 + (size_t)number16(page + 8 + 6 * run);
-        if (other > place && other < place + 1 + REAL_LENGTH) return length;
+        if (other > place && other < place + 1 + POSITIONED_SIZE) return length;
     }
-    return REAL_LENGTH;
+    return POSITIONED_SIZE;
 }
 
 /* Goes to the next run; returns 0 if the table is damaged there. A page holds the place of its
@@ -201,7 +169,7 @@ static void open_runs(Reader *reader, RunReader *runs, Window *window, FormatTab
     if (!sound) runs->finished = 1;
 }
 
-/* ---- Sections and footnotes ---- */
+/* ---- Sections ---- */
 
 /* Reads one entry of the list of sections: where it ends (4 bytes, counted from the start of the
    text), 2 bytes without use, and where its format is (4 bytes). Returns 0 if it is damaged. */
@@ -270,22 +238,6 @@ static void read_sections(Reader *reader) {
     }
 }
 
-/* Finds where the footnotes' text begins. The table has a 4-byte heading and then, for each note,
-   the place of its number in the text and the place of its own text, counted from the text's start. */
-static void find_notes(Reader *reader) {
-    const uint32_t table_start = number16(reader->header + HEADER_NOTE_PAGE) * (uint32_t)PAGE_SIZE;
-    const uint32_t table_end = number16(reader->header + HEADER_BOOKMARK_PAGE) * (uint32_t)PAGE_SIZE;
-    const unsigned bookmarks_end = number16(reader->header + HEADER_BOOKMARKS_END);
-    const uint8_t *bytes;
-    if (bookmarks_end && bookmarks_end != number16(reader->header + HEADER_BOOKMARK_PAGE)) note_loss(reader, lost_links);
-    if (table_start == table_end) return;
-    note_loss(reader, lost_links);
-    if (table_start < reader->text_end || table_start > table_end || table_end > reader->file_size) return;
-    bytes = window_bytes(&reader->text_window, table_start, 12);
-    if (bytes && number16(bytes) >= 2 && number32(bytes + 8) < reader->text_end - PAGE_SIZE)
-        reader->notes_start = PAGE_SIZE + number32(bytes + 8);
-}
-
 /* ---- Text ---- */
 
 /* Adds a letter to the paragraph being put together; returns 0 when that isn't possible. */
@@ -319,7 +271,7 @@ static uint16_t section_ending_at(Reader *reader, uint32_t place) {
    Its format is the one stored for the LF, the form feed, or the place behind the text.
    Returns 1 after the last paragraph, 0 if more follow, -1 if reading had to stop. */
 static int read_paragraph(Reader *reader, uint32_t *place) {
-    Paragraph heading;
+    Paragraph heading, *paragraph;
     uint32_t at = *place;
     int finished = 0;
     memset(&heading, 0, sizeof heading);
@@ -358,7 +310,9 @@ static int read_paragraph(Reader *reader, uint32_t *place) {
     }
     heading.text_length = (uint32_t)reader->text_length;
     heading.run_count = (uint16_t)reader->run_count;
-    if (!document_add(reader->document, &heading, reader->runs, reader->text)) {
+    paragraph = paragraph_new(&heading, NULL, reader->runs, reader->text);
+    if (!paragraph || !document_replace(reader->document, reader->document->paragraph_count, 0, NULL, 1, &paragraph)) {
+        memory_free(paragraph);
         reader->problem = no_memory;
         return -1;
     }
@@ -366,36 +320,51 @@ static int read_paragraph(Reader *reader, uint32_t *place) {
     return finished;
 }
 
-/* Takes the paragraph with this number out of the list. */
+/* Takes the paragraph with this number out of the document. */
 static void remove_paragraph(Document *document, size_t number) {
-    memory_free(document->paragraphs[number]);
-    --document->paragraph_count;
-    memmove(document->paragraphs + number, document->paragraphs + number + 1,
-            (document->paragraph_count - number) * sizeof *document->paragraphs);
+    Paragraph *removed;
+    document_replace(document, number, 1, &removed, 0, NULL);
+    memory_free(removed);
+}
+
+/* How many paragraphs come before the first footnote's text. */
+static size_t main_paragraphs(const Document *document) {
+    size_t number = 0;
+    while (number < document->paragraph_count && !has_link(document->paragraphs[number], NOTE_TEXT)) ++number;
+    return number;
 }
 
 /* Word ends its last section with a break too, and an empty paragraph after it. Without them the
-   user can go on typing at the end in the same section; saving puts them back. */
-static void take_closing_break(Document *document, size_t main_paragraphs) {
-    Paragraph *last;
-    LetterRun *runs;
-    char *text;
-    if (main_paragraphs < 2) return;
-    last = document->paragraphs[main_paragraphs - 2];
-    if (document->paragraphs[main_paragraphs - 1]->text_length || !last->section) return;
-    document->final_section = last->section;
-    last->section = 0;
+   user can go on typing at the end in the same section; saving puts them back.
+   Returns 0 when there is no memory. */
+static int take_closing_break(Document *document) {
+    const size_t main_end = main_paragraphs(document);
+    const Paragraph *behind;
+    Paragraph *last, *fresh, heading;
+    const LetterRun *final_run;
+    if (main_end < 2) return 1;
+    behind = document->paragraphs[main_end - 1];
+    last = document->paragraphs[main_end - 2];
+    if (behind->text_length || behind->link_count || !last->section) return 1;
+    /* A link behind the break would have no place any more. */
+    if (last->link_count && paragraph_links(last)[last->link_count - 1].place >= last->text_length) return 1;
     /* The break letter is one byte. Its format goes to the mark that takes its place. */
-    runs = (LetterRun *)(last + 1);
-    text = (char *)(runs + last->run_count);
-    last->mark_format = runs[last->run_count - 1].format;
-    --last->text_length;
-    if (--runs[last->run_count - 1].length == 0) {
-        /* The text starts right after the runs, so it moves up. */
-        --last->run_count;
-        memmove(runs + last->run_count, text, last->text_length);
-    }
-    remove_paragraph(document, main_paragraphs - 1);
+    final_run = paragraph_runs(last) + last->run_count - 1;
+    heading = *last;
+    heading.section = 0;
+    heading.mark_format = final_run->format;
+    --heading.text_length;
+    if (final_run->length == 1) --heading.run_count;
+    fresh = paragraph_new(&heading, paragraph_links(last), paragraph_runs(last), paragraph_text(last));
+    if (!fresh) return 0;
+    if (final_run->length > 1) --((LetterRun *)paragraph_runs(fresh))[heading.run_count - 1].length;
+    document->final_section = last->section;
+    document->closing_mark_format = behind->mark_format;
+    document->closing_paragraph_format = behind->paragraph_format;
+    document->paragraphs[main_end - 2] = fresh;
+    memory_free(last);
+    remove_paragraph(document, main_end - 1);
+    return 1;
 }
 
 /* Reads all text, then puts the document's end right. */
@@ -404,28 +373,33 @@ static int read_text(Reader *reader) {
     uint32_t place = PAGE_SIZE;
     int finished = 0;
     const uint8_t *ending;
+    const Paragraph *last;
+    const char *lost;
     while (!finished) {
-        if (reader->notes_start && place == reader->notes_start) reader->main_paragraphs = document->paragraph_count;
         finished = read_paragraph(reader, &place);
         if (finished < 0) return 0;
     }
     if (reader->letter_window.failed || reader->paragraph_window.failed) note_loss(reader, lost_formatting);
+    lost = word_read_links(document, &reader->text_window, reader->header, reader->file_size);
+    if (lost) note_loss(reader, lost);
     /* The CR LF at the end of the last footnote closes it; no new paragraph starts there. */
+    last = document->paragraphs[document->paragraph_count - 1];
     if (number16(reader->header + HEADER_NOTE_PAGE) != number16(reader->header + HEADER_BOOKMARK_PAGE) &&
-        document->paragraph_count > 1 && !document->paragraphs[document->paragraph_count - 1]->text_length) {
+        document->paragraph_count > 1 && !last->text_length && !last->link_count) {
         ending = window_bytes(&reader->text_window, reader->text_end - 2, 2);
         if (ending && ending[0] == '\r' && ending[1] == '\n') remove_paragraph(document, document->paragraph_count - 1);
     }
-    if (!reader->main_paragraphs || reader->main_paragraphs > document->paragraph_count)
-        reader->main_paragraphs = document->paragraph_count;
     /* The last section can end with the text itself, without a break. */
     if (reader->section_count && reader->sections[reader->section_count - 1].end == reader->text_end) {
-        const Paragraph *last = document->paragraphs[document->paragraph_count - 1];
+        last = document->paragraphs[document->paragraph_count - 1];
         if (last->text_length || document->paragraph_count == 1 ||
             !document->paragraphs[document->paragraph_count - 2]->section)
             document->final_section = (uint16_t)(reader->sections[reader->section_count - 1].format + 1);
     }
-    take_closing_break(document, reader->main_paragraphs);
+    if (!take_closing_break(document)) {
+        reader->problem = no_memory;
+        return 0;
+    }
     return 1;
 }
 
@@ -435,7 +409,7 @@ static int read_text(Reader *reader) {
 static const char *refusal(const Reader *reader) {
     const uint8_t *header = reader->header;
     const unsigned identity = number16(header + HEADER_IDENTITY);
-    if (identity != 0xBE31 && identity != 0xBE32) return "This is not a Word for DOS document.";
+    if (identity != WORD_IDENTITY && identity != WORD_IDENTITY_LINKED) return "This is not a Word for DOS document.";
     if (number16(header + HEADER_WRITE_PAGES)) return "This is a Windows Write file, not a Word document.";
     switch (number16(header + HEADER_FILE_TYPE)) {
         case 0: break;
@@ -467,27 +441,77 @@ static int read_header(Reader *reader, int file) {
     return !reader->problem;
 }
 
+/* Reads the summary: title, author, dates and so on. It is kept as it is, if its places are sound. */
+static void read_summary(Reader *reader) {
+    const uint32_t start = number16(reader->header + HEADER_SUMMARY_PAGE) * (uint32_t)PAGE_SIZE;
+    const uint32_t end = number16(reader->header + HEADER_PAGE_COUNT) * (uint32_t)PAGE_SIZE;
+    const uint32_t size = end - start;
+    Document *document = reader->document;
+    const uint8_t *bytes;
+    unsigned value;
+    if (start == end) return;
+    if (start > end || end > reader->file_size || size > WINDOW_SIZE ||
+        !(bytes = window_bytes(&reader->text_window, start, size))) {
+        note_loss(reader, "The summary in the file is damaged.");
+        return;
+    }
+    for (value = 0; value < SUMMARY_VALUES; ++value) {
+        const unsigned place = number16(bytes + value * 2);
+        /* The last value, the length of the text, takes four bytes. */
+        if (place < SUMMARY_HEADING || place + (value + 1 == SUMMARY_VALUES ? 4 : 0) > size) {
+            note_loss(reader, "The summary in the file is damaged.");
+            return;
+        }
+    }
+    document->summary = memory_resize(NULL, size);
+    if (!document->summary) {
+        reader->problem = no_memory;
+        return;
+    }
+    memcpy(document->summary, bytes, size);
+    document->summary_size = size;
+}
+
+/* Keeps what the header page itself says, and looks for anything in it that we don't know. */
+static void read_details(Reader *reader) {
+    static const uint8_t no_pieces[8] = {0};
+    Document *document = reader->document;
+    const uint8_t *header = reader->header;
+    const unsigned version = header[HEADER_VERSION];
+    const unsigned code_page = number16(header + HEADER_CODE_PAGE);
+    if (code_page == 0 || code_page == 850) document->code_page = (int)code_page;
+    else if (code_page != 437) note_loss(reader, "The document's letters belong to an unknown code page.");
+    memcpy(document->style_sheet, header + HEADER_STYLE_SHEET, sizeof document->style_sheet);
+    if (document->style_sheet[sizeof document->style_sheet - 1]) note_loss(reader, unknown_parts);
+    document->style_sheet[sizeof document->style_sheet - 1] = 0;
+    memcpy(document->printer, header + HEADER_PRINTER, sizeof document->printer);
+    memcpy(document->options, header + HEADER_OPTIONS, sizeof document->options);
+    document->autosave_flags = header[HEADER_AUTOSAVE];
+    if ((version != 0 && version != 3 && version != 4 && version != 7) || (header[HEADER_AUTOSAVE] & 0xFC) ||
+        number16(header + HEADER_TOOL) != WORD_TOOL || memcmp(header + HEADER_PIECES, no_pieces, 8) != 0 ||
+        number16(header + HEADER_AUTOSAVE_NAMES) ||
+        number16(header + HEADER_AFTER_SECTIONS) != number16(header + HEADER_SUMMARY_PAGE)) note_loss(reader, unknown_parts);
+}
+
 /* Reads everything after the header. */
 static int read_document(Reader *reader, int file) {
     Document *document = reader->document;
     const uint32_t letter_page = (reader->text_end + PAGE_SIZE - 1) / PAGE_SIZE;
     const uint32_t paragraph_page = number16(reader->header + HEADER_PARAGRAPH_PAGE);
     const uint32_t note_page = number16(reader->header + HEADER_NOTE_PAGE);
-    const unsigned code_page = number16(reader->header + HEADER_CODE_PAGE);
     reader->text_window.file = reader->letter_window.file = reader->paragraph_window.file = file;
-    if (!document->letter_formats.count || !document->paragraph_formats.count || !document->section_formats.count) {
+    if (!document->letter_formats.count || !document->paragraph_formats.count || !document->section_formats.count || !document->names.count) {
         reader->problem = no_memory;
         return 0;
     }
-    if (code_page == 850) document->code_page = 850;
-    else if (code_page && code_page != 437) note_loss(reader, "The document's letters belong to an unknown code page.");
+    read_details(reader);
     open_runs(reader, &reader->letters, &reader->letter_window, &document->letter_formats,
               letter_page, paragraph_page, reader->text_end);
     /* The last paragraph's mark isn't stored, but its format covers one place past the text. */
     open_runs(reader, &reader->paragraphs, &reader->paragraph_window, &document->paragraph_formats,
               paragraph_page, note_page, reader->text_end + 1);
     read_sections(reader);
-    find_notes(reader);
+    read_summary(reader);
     if (reader->problem) return 0;
     reader->text_window.failed = 0; /* A damaged table doesn't make the text unreadable. */
     return read_text(reader);

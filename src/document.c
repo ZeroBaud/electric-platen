@@ -13,6 +13,7 @@ void document_begin(Document *document) {
     format_number(&document->letter_formats, no_bytes, 0);
     format_number(&document->paragraph_formats, no_bytes, 0);
     format_number(&document->section_formats, no_bytes, 0);
+    format_number(&document->names, no_bytes, 0);
 }
 
 static void free_formats(FormatTable *table) {
@@ -27,20 +28,44 @@ void document_free(Document *document) {
     free_formats(&document->letter_formats);
     free_formats(&document->paragraph_formats);
     free_formats(&document->section_formats);
+    free_formats(&document->names);
+    memory_free(document->summary);
     memset(document, 0, sizeof *document);
 }
 
-int document_add(Document *document, const Paragraph *heading, const LetterRun *runs, const char *text) {
-    const size_t runs_size = heading->run_count * sizeof *runs;
-    Paragraph *paragraph;
-    if (!memory_grow((void **)&document->paragraphs, &document->paragraph_room,
-                     document->paragraph_count + 1, sizeof *document->paragraphs)) return 0;
-    paragraph = memory_resize(NULL, sizeof *paragraph + runs_size + heading->text_length);
-    if (!paragraph) return 0;
+Paragraph *paragraph_new(const Paragraph *heading, const Link *links, const LetterRun *runs, const char *text) {
+    Paragraph *paragraph = memory_resize(NULL, paragraph_size(heading));
+    char *place = (char *)(paragraph + 1);
+    if (!paragraph) return NULL;
     *paragraph = *heading;
-    if (runs_size) memcpy(paragraph + 1, runs, runs_size);
-    if (heading->text_length) memcpy((char *)(paragraph + 1) + runs_size, text, heading->text_length);
-    document->paragraphs[document->paragraph_count++] = paragraph;
+    if (heading->link_count) memcpy(place, links, heading->link_count * sizeof *links);
+    place += heading->link_count * sizeof *links;
+    if (heading->run_count) memcpy(place, runs, heading->run_count * sizeof *runs);
+    place += heading->run_count * sizeof *runs;
+    if (heading->text_length) memcpy(place, text, heading->text_length);
+    return paragraph;
+}
+
+size_t paragraph_size(const Paragraph *paragraph) {
+    return sizeof *paragraph + paragraph->link_count * sizeof(Link) +
+           paragraph->run_count * sizeof(LetterRun) + paragraph->text_length;
+}
+
+int paragraph_ends_in_break(const Paragraph *paragraph) {
+    return paragraph->text_length && paragraph_text(paragraph)[paragraph->text_length - 1] == LETTER_BREAK;
+}
+
+int document_replace(Document *document, size_t first, size_t removed, Paragraph **old,
+                     size_t added, Paragraph *const *fresh) {
+    const size_t behind = document->paragraph_count - first - removed;
+    if (added > removed && !memory_grow((void **)&document->paragraphs, &document->paragraph_room,
+                                        document->paragraph_count + added - removed, sizeof *document->paragraphs)) return 0;
+    if (removed) memcpy(old, document->paragraphs + first, removed * sizeof *old);
+    if (added != removed && behind)
+        memmove(document->paragraphs + first + added, document->paragraphs + first + removed, behind * sizeof *old);
+    if (added) memcpy(document->paragraphs + first, fresh, added * sizeof *fresh);
+    document->paragraph_count += added;
+    document->paragraph_count -= removed;
     return 1;
 }
 

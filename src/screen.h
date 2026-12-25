@@ -10,7 +10,7 @@ enum { BLACK, BLUE, GREEN, CYAN, RED, MAGENTA, BROWN, LIGHT_GRAY, DARK_GRAY, LIG
 
 /* Keys that aren't letters. Control letters are 1 to 26, Enter 13, Escape 27. */
 enum { KEY_NONE = 0, KEY_UP = 0x110000, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_HOME, KEY_END, KEY_PAGE_UP, KEY_PAGE_DOWN,
-       KEY_CONTROL_HOME, KEY_CONTROL_END, KEY_RESIZED };
+       KEY_CONTROL_HOME, KEY_CONTROL_END, KEY_DELETE, KEY_RESIZED };
 
 int screen_open(void);   /* 0 if there is no usable screen. */
 void screen_close(void); /* Puts back what was there: mode, colors, cursor. */

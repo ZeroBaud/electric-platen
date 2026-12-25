@@ -20,17 +20,27 @@ document open, while DOS and a disk cache leave about 2 MB on a PC with 4 MB.
 - **Word files** are read piece by piece, never whole. Damaged formatting tables lose the formatting,
   not the text, and are noted as a reason not to save.
 - **Lines** for the screen are worked out when needed and not kept.
+- **Editing** never changes a paragraph in memory: it makes a new one in its place, and undo keeps the
+  old. So a step costs one paragraph, and undoing can't run out of memory. The oldest steps are
+  forgotten above 128 KB. Links (footnotes, bookmarks) are part of their paragraph and move with it.
+  Deleting a footnote's number deletes the footnote.
+- **Saving** writes in small pieces to a temporary file beside the document, which then takes its place.
+- **The window** redraws only the rows that changed.
 - **The screen** has one small interface, `screen.h`, with a file for each system: straight into video
   memory on DOS, ncurses on Linux. PDCurses is not used.
 - The C++ version is the answer key: `make compare` reads Word files with both and compares
-  every letter, format and section.
+  every letter, format, link and section, then the files that both save. `make check` does thousands of
+  random edits and undoes them, and presses random keys on a made-up screen.
 
 Steps:
 
 1. **Built:** open a Word file, show it in Draft view and scroll. With NEWS.DOC, a Word 5.5 sample,
    it uses about 200 KB on a 4 MB PC in DOSBox-X (limit 1 MB); `EP.EXE` is 76 KB. Lines use the
-   whole window, and style sheets are not applied. Footnote and bookmark links are not kept yet.
-2. Typing, undo and saving. Every Word sample must come back equal.
+   whole window, and style sheets are not applied.
+2. **Built:** typing, undo and saving. All 26 Word samples and the demos come back equal: the saved
+   file has the same contents as the C++ version's, nearly always the same bytes. On a 386 in
+   DOSBox-X a letter takes 5 to 15 ms and saving NEWS.DOC 0.2 s, with about 270 KB in use. `EP.EXE` is
+   102 KB.
 3. Menus, dialog boxes, letter and paragraph formatting.
 4. Pages, sections, columns, headers and footnotes.
 5. Style sheets.

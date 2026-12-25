@@ -6,6 +6,8 @@
 #include <dpmi.h>
 #include <go32.h>
 #include <pc.h>
+#include <signal.h>
+#include <sys/exceptn.h>
 #include <sys/farptr.h>
 #include <sys/movedata.h>
 
@@ -13,6 +15,7 @@ static unsigned short *saved_picture;
 static unsigned long video_address;
 static int screen_rows, screen_columns, active_page, monochrome;
 static int enhanced_video, vga_video, enhanced_keyboard;
+static int cursor_visible, cursor_row, cursor_column;
 static unsigned char saved_mode_control, saved_attribute_index, saved_attribute_mode;
 static unsigned short saved_cursor_shape, saved_cursor_place;
 
@@ -95,8 +98,13 @@ int screen_open(void)
         saved_attribute_mode = inportb(0x3c1);
         outportb(0x3c0, saved_attribute_index);
     }
+    /* Otherwise Ctrl+C and Ctrl+Break would end the program, and the document with it. */
+    __djgpp_set_ctrl_c(0);
+    signal(SIGINT, SIG_IGN);
+    signal(SIGQUIT, SIG_IGN);
     enhanced_keyboard = (_farpeekb(_dos_ds, 0x496) & 0x10) != 0;
     blinking(0);
+    cursor_visible = cursor_row = cursor_column = -1;
     screen_cursor(-1, 0);
     return 1;
 }
@@ -120,40 +128,58 @@ void screen_size(int *rows, int *columns)
     *columns = saved_picture ? screen_columns : 0;
 }
 
-/* Write Unicode as a CP437 cell directly into the active video page. */
-void screen_letter(int row, int column, uint32_t letter, uint8_t colors)
-{
-    int byte;
-    if (!saved_picture || row < 0 || row >= screen_rows || column < 0 || column >= screen_columns)
-        return;
-    byte = byte_from_letter(letter, 437);
-    if (byte < 0 || byte < 32 || byte == 127) byte = '?';
-    /* Mono adapters offer intensity and reverse instead of sixteen colors. */
+/* Mono adapters offer intensity and reverse instead of sixteen colors. */
+static uint8_t video_colors(uint8_t colors) {
     if (monochrome) {
         unsigned foreground = colors & 15, background = colors >> 4;
         colors = (uint8_t)((background == LIGHT_GRAY || background == WHITE) ? 0x70 : 0x07);
         if (foreground >= 8) colors |= 8;
     }
-    _farpokew(_dos_ds, video_address + ((unsigned long)row * screen_columns + column) * 2,
-              (unsigned short)(byte | (unsigned)colors << 8));
+    return colors;
 }
 
-/* Decode UTF-8 directly, stopping at the right edge without a buffer. */
-void screen_write(int row, int column, const char *text, size_t length, uint8_t colors)
-{
+/* ASCII letters need no code-page search; other letters use the shared table. */
+static unsigned video_byte(uint32_t letter) {
+    int byte = letter < 128 ? (int)letter : byte_from_letter(letter, 437);
+    return byte < 32 || byte == 127 ? '?' : (unsigned)byte;
+}
+
+/* Write one cell directly into the active video page. */
+void screen_letter(int row, int column, uint32_t letter, uint8_t colors) {
+    unsigned short cell;
+    if (!saved_picture || row < 0 || row >= screen_rows || column < 0 || column >= screen_columns)
+        return;
+    cell = (unsigned short)(video_byte(letter) | (unsigned)video_colors(colors) << 8);
+    _farsetsel(_dos_ds);
+    _farnspokew(video_address + ((unsigned long)row * screen_columns + column) * 2, cell);
+}
+
+/* Decode UTF-8 with one selector setup and one color conversion for the run. */
+void screen_write(int row, int column, const char *text, size_t length, uint8_t colors) {
     size_t place = 0;
-    if (!saved_picture || row < 0 || row >= screen_rows) return;
+    unsigned attribute;
+    unsigned long address;
+    if (!saved_picture || row < 0 || row >= screen_rows || column >= screen_columns) return;
+    attribute = (unsigned)video_colors(colors) << 8;
+    _farsetsel(_dos_ds);
+    address = video_address + ((unsigned long)row * screen_columns + (column < 0 ? 0 : column)) * 2;
     while (place < length && column < screen_columns) {
-        size_t size;
-        uint32_t letter = letter_at(text, length, place, &size);
-        screen_letter(row, column++, letter, colors);
+        size_t size = 1;
+        uint32_t letter = (unsigned char)text[place];
+        if (letter >= 128) letter = letter_at(text, length, place, &size);
+        if (column >= 0) {
+            _farnspokew(address, (unsigned short)(video_byte(letter) | attribute));
+            address += 2;
+        }
+        ++column;
         place += size;
     }
 }
 
-/* Clip a horizontal run before writing its cells. */
-void screen_fill(int row, int column, int count, uint32_t letter, uint8_t colors)
-{
+/* Clip a horizontal run, translating its repeated letter just once. */
+void screen_fill(int row, int column, int count, uint32_t letter, uint8_t colors) {
+    unsigned short cell;
+    unsigned long address;
     if (!saved_picture || row < 0 || row >= screen_rows || count <= 0) return;
     if (column < 0) {
         if (column <= -count) return;
@@ -161,18 +187,34 @@ void screen_fill(int row, int column, int count, uint32_t letter, uint8_t colors
     }
     if (column >= screen_columns) return;
     if (count > screen_columns - column) count = screen_columns - column;
-    while (count-- > 0) screen_letter(row, column++, letter, colors);
+    cell = (unsigned short)(video_byte(letter) | (unsigned)video_colors(colors) << 8);
+    address = video_address + ((unsigned long)row * screen_columns + column) * 2;
+    _farsetsel(_dos_ds);
+    while (count-- > 0) {
+        _farnspokew(address, cell);
+        address += 2;
+    }
 }
 
 /* Position the hardware cursor or disable its scan lines through the BIOS. */
 void screen_cursor(int row, int column)
 {
     if (!saved_picture) return;
-    if (row < 0) { video_call(0x0100, 0, 0x2000, 0); return; }
+    if (row < 0) {
+        if (cursor_visible != 0) video_call(0x0100, 0, 0x2000, 0);
+        cursor_visible = 0;
+        return;
+    }
     if (row >= screen_rows || column < 0 || column >= screen_columns) return;
-    video_call(0x0200, (unsigned short)(active_page << 8), 0,
-               (unsigned short)((row << 8) | column));
-    video_call(0x0100, 0, saved_cursor_shape & ~0x2000, 0);
+    /* Typing changes the position, but need not reset the BIOS cursor shape. */
+    if (row != cursor_row || column != cursor_column) {
+        video_call(0x0200, (unsigned short)(active_page << 8), 0,
+                   (unsigned short)((row << 8) | column));
+        cursor_row = row;
+        cursor_column = column;
+    }
+    if (cursor_visible != 1) video_call(0x0100, 0, saved_cursor_shape & ~0x2000, 0);
+    cursor_visible = 1;
 }
 
 /* Writes are already visible; there is no pending drawing buffer. */
@@ -207,6 +249,7 @@ uint32_t screen_key(void)
     case 0x51: return KEY_PAGE_DOWN;
     case 0x77: return KEY_CONTROL_HOME;
     case 0x75: return KEY_CONTROL_END;
+    case 0x53: return KEY_DELETE;
     default: return KEY_NONE;
     }
 }
