@@ -236,6 +236,30 @@ void limits_and_settings() {
     require(!ep::parse_settings("").view.layout, "first view Draft");
 }
 
+// A window may be any size, but the page keeps its printed width and its line breaks.
+void printed_width() {
+    std::u32string words;
+    for (int number = 0; number < 60; ++number) words += U"some words to wrap ";
+    ep::Document plain(std::vector<ep::ParagraphData>{{words, {}, {}, {}}});
+    const auto sections = document_with(2, 0, 0, 0);
+    for (const auto& document : {plain, sections}) {
+        ep::Layout printed;
+        printed.build(document, ep::PageSetup{.layout_width = 1});
+        for (const int asked : {76, 104, 156, 400}) {
+            ep::Layout other;
+            other.build(document, ep::PageSetup{.layout_width = asked});
+            require(other.line_count() == printed.line_count(), "same number of lines at every size");
+            for (size_t line = 0; line < std::min(other.line_count(), printed.line_count()); ++line)
+                require(other.line(line).start == printed.line(line).start && other.line(line).length == printed.line(line).length,
+                        "same line breaks at every size");
+        }
+    }
+    ep::Layout draft, layout;
+    draft.build(plain, ep::PageSetup{});
+    layout.build(plain, ep::PageSetup{.layout_width = 1});
+    require(draft.line_count() == layout.line_count(), "Layout breaks lines where Draft does");
+}
+
 // Editor movement in reading order crosses columns and reverses without losing text positions.
 void editing() {
     ep::Editor editor;
@@ -334,6 +358,7 @@ int main() {
         floating_picture();
         printed_fields();
         limits_and_settings();
+        printed_width();
         editing();
         rows_above_text();
         short_pages();

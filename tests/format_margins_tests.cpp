@@ -112,19 +112,16 @@ void mixed_sections() {
     distant.format_margins(patch(MarginField::Right, 720));
     distant.undo(); require(sections(distant.document()) == initial, "distant ending break restored");
 }
-// A wide Layout window scales the page, but wider margins must still make the text narrower.
-void scaled_margins() {
+// Margins alone set how much fits on a line: a wide Layout window never adds to it.
+void printed_margins() {
     Editor editor;
     editor.type(U"text");
     editor.view_width(140);
-    const int before = editor.layout().columns_for(0);
-    editor.format_margins(patch(MarginField::Left, 1440));
-    editor.format_margins(patch(MarginField::Right, 1441));
-    const int usual = editor.layout().columns_for(0);
+    require(editor.layout().columns_for(0) == 65, "Layout has the printed width in a wide window");
     editor.format_margins(patch(MarginField::Left, 2880));
-    const int narrow = editor.layout().columns_for(0);
-    require(before == 140 && usual >= 138 && narrow < usual * 9 / 10 && narrow > usual * 8 / 10,
-            "margins show in proportion in a wide window");
+    require(editor.layout().columns_for(0) == 55, "an inch more margin is ten characters less");
+    editor.view_width(0);
+    require(editor.layout().columns_for(0) == 55, "Draft has the same width");
 }
 // Validate atomically; geometry and unrequested section values cannot be silently altered.
 void geometry() {
@@ -236,5 +233,5 @@ void sample_margins() {
 
 // Invoked by format_tests so the existing CTest registration covers this box too.
 void format_margins_tests() {
-    fields_and_history(); mixed_sections(); geometry(); scaled_margins(); random_margins(); sample_margins();
+    fields_and_history(); mixed_sections(); geometry(); printed_margins(); random_margins(); sample_margins();
 }

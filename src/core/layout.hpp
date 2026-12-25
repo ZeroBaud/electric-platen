@@ -17,7 +17,7 @@ struct PageSetup {
     int top_margin = 6;      // 1 inch
     int bottom_margin = 6;   // 1 inch
     int columns = 65;        // 6.5-inch line at 10 characters per inch
-    int layout_width = 0; // Zero keeps Draft; otherwise the whole text area scales to this width.
+    int layout_width = 0; // Zero is Draft; anything else is Layout, which always has the printed width.
     int body_lines() const { return form_lines - top_margin - bottom_margin; }
 };
 

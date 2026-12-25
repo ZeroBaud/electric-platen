@@ -172,7 +172,7 @@ bool Screen::settle_while_idle() {
 
 void Screen::draw() {
     if (settings_.view.layout) {
-        editor_.view_width(COLS > 80 ? std::max(1, std::min(COLS - 12, 160) - 4) : 1);
+        editor_.view_width(1);
         draw_layout();
     } else if (mouse_viewport_) draw_mouse_draft();
     else draw_base();

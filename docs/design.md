@@ -208,8 +208,8 @@ Styled sections are refused. Dimensions derive from SEP column widths, count and
 gap, and text height; columns stay equal, and the few twips left over go to the right margin. A4 rounds
 210 by 297 mm to 11906 by 16838 twips. Measurements use integer arithmetic.
 Both views and the ruler rewrap immediately, including text typed afterwards;
-Layout scales the page to the window: text between 1 inch margins fills it, and wider
-margins leave it narrower in proportion. Ordinary
+Layout keeps the page's printed width at every window size, so lines break as on paper;
+a wider window only leaves more room around the page. Ordinary
 typing adds no section scan. The existing Layout canvas represents the text area,
 with a fixed decorative edge, rather than physically sized paper margins; mirror
 margins are stored but that canvas does not show their alternating paper edges.
@@ -224,7 +224,7 @@ No column separator field is established by the references, so none is offered.
 Numbering and footnote placement are saved but not shown. Draft remains one column:
 new-column starts use its next page; same-page and odd/even starts use cached policy.
 The policy is measured with widths, without a new document scan during typing or
-scrolling. Layout retains the reviewed window scaling and its column/start placement.
+scrolling. Layout keeps the printed width and its column/start placement.
 An imported terminal section's implicit empty mark is not an extra section target.
 In a Word file the last section ends with a break too. Opening takes that break out of the
 text, so typing at the end stays in the same section, and saving always writes it.

@@ -19,7 +19,7 @@ Draft view, shortened and without colours:
  Esc  Menus    F1  About    Ctrl+S  Save    Ctrl+F  Search
 ```
 
-Version 0.3.1. Early days: editing and Word files work, printing does not yet.
+Version 0.3.2. Early days: editing and Word files work, printing does not yet.
 See [where it stands](#where-it-stands).
 
 ## Features
@@ -71,14 +71,14 @@ a newsletter in columns and a report with footnotes.
 
 ## Where it stands
 
-As of December 24, 2026. The latest version is 0.3.1.
+As of December 24, 2026. The latest version is 0.3.2.
 
 | Part | State |
 |---|---|
 | Editing, search, undo, mouse, colour schemes | Working |
 | Word for DOS files, opened and saved | Working; checked against Word 5.5 itself |
 | Insert menu | Finished, in 0.3.0 |
-| Format menu | In 0.3.1: Character, Paragraph, Tabs, Borders, Margins, Section |
+| Format menu | In 0.3.2: Character, Paragraph, Tabs, Borders, Margins, Section |
 | | On the `format-menu` branch: Header/Footer, Position, tab stops on the ruler |
 | | Being built: styles. With them the menu is finished, and becomes 0.4.0 |
 | Printing | Not started; next after the Format menu |
