@@ -31,6 +31,16 @@ Version 0.3.1. Early days: editing and files work; printing is next.
   by side. Both views are editable; the choice is remembered.
 - Character formatting, including bold, italic, underline, capitals and
   raised or lowered text. The screen uses fixed-size cells to approximate it.
+- **Format > Attach Style Sheet** selects a `.STY` in the file browser or detaches it.
+  A missing file offers to create an empty sheet. Attachment changes undo in one step.
+- **Format > Record Style** captures the cursor's resolved formatting in a new or
+  existing style. Sheet changes have undo/redo and are kept in memory until saved;
+  Close, Open, attachment changes and Exit ask about unsaved sheets.
+- **Format > Apply Style** lists names, keys, remarks and formatting descriptions.
+  Type a style key to select it, then Enter to apply it. The ribbon also has a style
+  drop-down when the font and size controls leave enough room.
+- **Format > Define Styles** lists the sheet's styles and adds, changes, deletes and saves them.
+  A style that is in use can't be deleted.
 - Shows attached Word style sheets, including paragraph and character styles, while
   keeping the document's stored style references. Finds DOS names beside the document.
 - Shows stored paragraph indents, alignment, spacing, borders and shading.
@@ -81,7 +91,6 @@ These do not work yet:
 
 - Printing.
 - Showing pictures.
-- Attaching, applying, recording and defining styles from the Format menu.
 - Footnotes at the foot of their page in Layout.
 - Linked spreadsheets.
 

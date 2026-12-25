@@ -37,6 +37,11 @@ void Screen::handle_mouse(const ui::MouseEvent& event) {
     int hit = -1;
     if (settings_.view.window_borders && ui::close_area(view.window_top, COLS).contains(event.row, event.column)) hit = 0;
     if (view.ribbon_row >= 0) {
+        const auto style_area = ui::ribbon_style_area(view.ribbon_row, ribbon_font_width(), COLS);
+        if (style_area.width && editor_.document().has_display_styles() &&
+            event.kind == ui::MouseKind::Press && event.button == 1 && style_area.contains(event.row, event.column)) {
+            style_dropdown(); return;
+        }
         const auto fields = ui::ribbon_fields(view.ribbon_row, ribbon_font_width());
         for (int field = 0; field < 2; ++field)
             // Like a menu, a list opens on the press, so dragging into it can choose.

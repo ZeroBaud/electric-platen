@@ -387,3 +387,27 @@ saved sb.STY contains the recorded character style.
 Only the observed one-byte character reference is substituted. Longer flagged
 CHP prefixes keep their existing interpretation, including fSpecial field marks;
 style substitution for such records has not been established by these observations.
+
+### Recording and sheet saves
+
+Recorded character properties are direct (first byte zero, without fSpecial).
+Paragraph definitions retain all resolved properties and set their own direct stc
+and character variant. Section definitions use the existing SEP encoder. Unknown
+external references are refused rather than expanded from guessed formatting.
+Section application keeps standard SEP defaults behind its explicit style code;
+the existing writer retains its usual SEP prefix, without copying sheet geometry
+into the document.
+
+The maintainer observed that Word hangs on FFFF style-format entries. The corrected
+style_sheet writer and its regression remain unchanged: empty style properties
+are written as explicit one-byte zero records. New Record/Save operations use this
+same codec. Style saves keep the old file as .BAK, as observed in Word. The timing
+of save questions is our explicit safety policy, not a newly claimed Word behavior.
+
+Checked in Word 5.5 itself, run in DOSBox-X on 2026-12-24, with a document and sheet
+made by Attach, Apply, Record and Define. Word listed all seven styles with the right
+formatting and wrapped the text at the column width of the applied section style. The
+document it saved again had no differences. In the sheet it saved, one paragraph style
+with borders and a tab stop was shorter: Word left out the bytes after its tab stop,
+which hold only standard values. Not checked in Word: styles with a position or with
+header/footer settings.

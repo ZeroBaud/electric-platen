@@ -112,7 +112,7 @@ SectionProperties decode_section_prefix(std::string_view prefix, WordInfo& info)
 }
 
 // Compress named SEP values by omitting the default suffix, as FSEP requires.
-std::string encode_section(const SectionProperties& section) {
+std::string encode_section_prefix(const SectionProperties& section) {
     std::string result(34, '\0');
     result[0] = static_cast<char>(static_cast<unsigned char>(result[0]) | (section.styled << 0));
     result[0] = static_cast<char>(static_cast<unsigned char>(result[0]) | (section.style << 1));
@@ -229,6 +229,9 @@ constexpr size_t kParagraphHeightSize = 6;
 
 // Decode the FIB names and document options into values, without retaining its bytes.
 }  // namespace
+
+// Style recording uses exactly the same section encoder as document saving.
+std::string encode_section(const SectionProperties& section) { return encode_section_prefix(section); }
 
 // Share the existing SEP decoder with style display without duplicating file-format rules.
 SectionProperties decode_section(std::string_view prefix, WordInfo& info) {

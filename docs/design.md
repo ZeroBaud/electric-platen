@@ -521,7 +521,7 @@ To do (not yet placed in the order above):
   are built as described above; side by side remains unfinished. Tabs and Borders
   are built. Margins editing is built, with the paper-edge preview limit above.
   Header/Footer and Position are built. Attached style sheets are shown;
-  Attach, Apply, Record and Define Styles remain to be built.
+  Attach, Apply, Record and Define Styles are built.
 - Pictures, after printing, sharing the work done for print preview. Word 5.5
   keeps only a link in the text (`.G.`, then the file name, width, height and
   kind). Until then the picture's place shows a named box. Blocks of character
@@ -613,11 +613,12 @@ and paragraph identities have not moved.
 
 ### Showing style sheets
 
-Opening a document tries its stored sheet name first, then the relative path and
-basename beside the document. DOS separators and ASCII case are handled on all
+Opening a document looks for its sheet by the stored name, counted from the
+document's folder, then for the bare file name beside the document, and only then
+in the current folder. Saving in another folder adjusts a relative sheet name. DOS separators and ASCII case are handled on all
 hosts. Missing sheets leave the previous plain fallback and name the missing file;
 a missing NORMAL.STY is quiet. Invalid sheets produce a message and leave the
-fallback. The document's saved name is never rewritten by this search.
+fallback. This search never rewrites the document's saved name.
 
 Display properties are cached by the document's existing format IDs, separately
 from its stored properties. Each distinct format is resolved once; newly interned
@@ -638,11 +639,10 @@ reuse retain their incremental paths. With no sheet there is no style lookup,
 cache population or additional document scan. There are no floating point values.
 Section-style caches allocate only when a sheet is loaded. Sections resolve only
 explicit fStyled references through the existing documented
-SEP decoder. This has synthetic tests but no independent Word rendering evidence;
+SEP decoder. Word 5.5 was seen to use such a reference for the column width;
 no implicit section style or overlay of direct section changes is inferred.
 
-Style management commands are still unavailable. Windows and real 386 speed
-have not been tested for this feature.
+Windows and a real 386 have not been tested for this feature.
 
 The shared-file changes for this first Styles checkpoint are the Document display
 accessors and cache extension, Editor's startup loader and resolved Character
@@ -655,3 +655,82 @@ picture/running-text test. A synthetic regression covers this with and without
 a sheet. Page reuse tests still perform no placement or fragment wrapping after
 a stable local edit. Style tests use the existing measured core target; normal
 editor paths have no new work counters.
+
+### Attaching style sheets
+
+Format > Attach Style Sheet offers Attach and Detach, then uses the usual two-column
+file browser with Style sheets and All files filters. A name without an ending gets
+.STY. The chosen sheet is parsed and validated before the document changes. Missing
+files offer OK/Cancel to create an empty sheet, saved immediately through the existing
+writer. This is an editor policy; no initial Normal style is invented. Creation leaves no unsaved sheet state.
+
+Attachment history retains immutable parsed data and the exact header name, including
+missing-sheet warnings. Undo and Redo use no file I/O and do not expand stored formats.
+Only attachment commands allocate these snapshots; ordinary typing retains its existing
+incremental layout path. A relative path is preferred to fit Word's 65-byte name field.
+Creation persists independently of document undo, and undo does not delete the file.
+
+### Applying styles
+
+Apply Style lists every style's fixed Word name, key and remark, and describes the
+selected formatting. Arrow keys, page keys, Home/End, Tab, Shift+Tab, Enter, Esc,
+Alt+O/Alt+C and the mouse follow the shared dialog rules. Typing a key selects
+its row; Enter confirms. The ribbon offers a compact drop-down in the gap after
+Size when at least fourteen columns remain before the attribute buttons. This fits
+80 columns with the usual font label; longer font labels can hide it. The Format
+command remains available. Ribbon labels cache the paragraph identity and do not
+look up a style name on each typed letter.
+
+Paragraph application replaces the PAP with a reference, preserving explicit
+character formatting. Heading references retain their outline level. Character
+application stores a one-byte reference in selected letters, or in the next-typing
+format with no selection. That insertion choice has its own Undo/Redo step and
+resolved display cache; typing performs no sheet lookup. Character styles on field
+characters are refused rather than guessing how to merge their special semantics.
+Section application uses the documented styled/stc fields of the touched sections;
+Word 5.5 shows text in the columns of a section style applied this way.
+All application operations are single history steps. Saving retains references.
+Attachment names now always store DOS backslashes, including on Unix hosts.
+
+### Recording styles and saving sheets
+
+Record Style offers key, kind, remark and a fixed Word name, initially the next
+free known ordinary style in that kind. Kind changes refresh that offer. Existing
+names require replacement confirmation. Recording captures resolved cursor letters,
+paragraph properties or section properties, with direct style identities, and does
+not apply a reference or change document bytes. Unknown external references cannot
+be recorded by guessing their properties. Remarks are limited to 28 encodable
+characters; keys to two printable ASCII characters without spaces. New keys must
+be unique ignoring ASCII case. These validation and next-free policies are editor
+choices, not claims of additional Word behavior.
+
+Each sheet edit holds immutable before/after definitions in the normal undo stack.
+Sheet-only changes do not dirty document bytes. Saved, working and explicitly
+declined versions are kept per attachment session. Close/New, Open, Attach/Detach
+and Exit check all retained dirty sessions, including ones made inactive through
+history. Yes writes the sheet, No acknowledges that exact version, and Cancel or
+any failed save leaves the editor open. Another edit or restoration of a different
+unsaved version asks again. Recording itself never writes the sheet.
+
+Saving validates and encodes first, writes the old file to .BAK, then uses the
+existing atomic writer for the new sheet. Only success updates the saved baseline.
+A .BAK-named input uses .BK1 to avoid overwriting its own backup. Undo across a save
+can make a sheet dirty again; redo of the saved version clears that need. Save
+failures retain definitions and dirty state. Loading uses the actual resolved host
+path for saving, separately from the document's DOS-spelled attachment name.
+
+Sheet history counts definition storage against the existing memory budget. Clean
+sessions with no active/history owner are pruned on attachment. No session scan,
+file access or sheet copy is performed while typing, entering paragraphs or scrolling.
+Style changes invalidate display caches once. Undo/Redo changing a sheet also forces
+screen repaint, even when stored text and reference IDs have not changed.
+
+### Defining styles
+
+Define Styles shows the sheet's styles over a description of the chosen one, then
+offers List, Add, Change, Delete, Save and Close. Word's own style names are fixed,
+so the remark is the label people choose; Change edits it with the key. Change opens
+the letters, paragraph, tabs, borders, position, running text or section boxes on a
+copy, and Cancel drops everything staged. Cursor takes the formatting where the
+cursor stands. Deleting a style the document uses is refused rather than guessing
+what Word would put in its place. Each accepted change is one undo step.

@@ -141,6 +141,11 @@ std::vector<ui::Menu> menus(const ViewSettings& settings, const Editor& editor) 
             {"&Header/Footer...", HEADER_FOOTER, "Running paragraphs and their page positions"},
             {"", 0, ""},
             {"P&osition...", POSITION, "Paragraph frames and page positions"},
+            {"", 0, ""},
+            {"&Define Styles...", DEFINE_STYLES, "Add, change, delete and save definitions"},
+            {"&Record Style...", RECORD_STYLE, "Record the formatting at the cursor"},
+            {"App&ly Style...", APPLY_STYLES, "Choose a paragraph, character or section style"},
+            {"&Attach Style Sheet...", ATTACH_STYLES, "Attach or detach paragraph and letter styles"},
         }},
         {"&Utilities", {
             {"&Spelling...", SPELLING, "Checks spelling", false},
@@ -197,8 +202,16 @@ void Screen::open_menu(int menu, bool held) {
 
 void Screen::command(int id) {
     switch (id) {
-        case UNDO: editor_.undo(); break;
-        case REDO: editor_.redo(); break;
+        case UNDO: {
+            const auto sheet=editor_.document().display_sheet(); editor_.undo();
+            if (sheet!=editor_.document().display_sheet()) screen_valid_=false;
+            break;
+        }
+        case REDO: {
+            const auto sheet=editor_.document().display_sheet(); editor_.redo();
+            if (sheet!=editor_.document().display_sheet()) screen_valid_=false;
+            break;
+        }
         case COPY: editor_.copy(); break;
         case CUT: editor_.cut(); break;
         case PASTE: editor_.paste(); break;
@@ -247,6 +260,10 @@ void Screen::command(int id) {
         case RULER_TABS: ruler_keys(); break;
         case BORDERS: borders_dialog(); break;
         case MARGINS: margins_dialog(); break;
+        case DEFINE_STYLES: define_styles_dialog(); break;
+        case RECORD_STYLE: record_styles_dialog(); break;
+        case APPLY_STYLES: apply_styles_dialog(); break;
+        case ATTACH_STYLES: attach_styles_dialog(); break;
         case POSITION: position_dialog(); break;
         case HEADER_FOOTER: header_footer_dialog(); break;
         case SECTION: section_dialog(); break;
@@ -307,11 +324,12 @@ void Screen::save_settings() {
 }
 
 bool Screen::confirm_discard() {
-    if (!editor_.modified()) return true;
-    int choice = ui::ask(redraw(), "Electric Platen",
-                         {"Save changes to " + base_name(editor_.filename()) + "?"}, {"Yes", "No", "Cancel"});
-    if (choice == 0) return do_save(editor_.filename().empty());
-    return choice == 1;
+    if (editor_.modified()) {
+        const int choice=ui::ask(redraw(),"Electric Platen",{"Save changes to "+base_name(editor_.filename())+"?"},{"Yes","No","Cancel"});
+        if (choice<0 || choice==2) return false;
+        if (choice==0 && !do_save(editor_.filename().empty())) return false;
+    }
+    return confirm_sheet_discard();
 }
 
 void Screen::do_open() {

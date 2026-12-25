@@ -35,7 +35,7 @@ std::optional<std::filesystem::path> existing_sheet(const std::filesystem::path&
 }
 } // namespace
 
-// Honor the stored name first, then the relative path and basename beside the document.
+// A relative name means beside the document; a sheet of that name in the current folder is only a last resort.
 void Editor::load_display_styles() {
     style_warning_.clear();
     const auto& stored_name = word_info_.style_sheet_name;
@@ -46,9 +46,9 @@ void Editor::load_display_styles() {
     const bool has_drive = portable_name.size() > 1 && std::isalpha(static_cast<unsigned char>(portable_name[0])) && portable_name[1] == ':';
     const std::filesystem::path without_drive(has_drive ? portable_name.substr(2) : portable_name);
     const auto folder = std::filesystem::path(filename_).parent_path();
-    std::vector<std::filesystem::path> candidates{named};
-    if (!named.is_absolute() && !starts_at_drive(portable_name)) candidates.push_back(folder / without_drive);
-    candidates.push_back(folder / without_drive.filename());
+    const bool relative = !named.is_absolute() && !starts_at_drive(portable_name);
+    std::vector<std::filesystem::path> candidates{relative ? folder / without_drive : named, folder / without_drive.filename()};
+    if (relative) candidates.push_back(named);
     try {
         for (const auto& candidate : candidates) {
             const auto found = existing_sheet(candidate);
@@ -58,6 +58,7 @@ void Editor::load_display_styles() {
                 style_warning_ = "Style sheet " + stored_name + ": " + sheet->info.not_understood.front();
                 return;
             }
+            style_session_ = track_style_sheet(found->string(), sheet);
             document_.display_styles(std::move(sheet));
             return;
         }

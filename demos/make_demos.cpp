@@ -433,7 +433,7 @@ void styles(const std::string& folder) {
     sheet.styles.push_back({1, "EM", U"Italic emphasis", character_change({}, CharacterField::Italic, 1), {}});
     write_file(folder + "/PLATEN.STY", format_style_sheet(sheet));
     ParagraphData heading{U"A sheet of our own", {}, {}, FormatBytes("\xB1", 1)};
-    ParagraphData body{U"The title gets its centering and bold letters from PLATEN.STY. This paragraph uses its Normal style.", {}, {}, {}};
+    ParagraphData body{U"The title gets its centering and bold letters from PLATEN.STY. This paragraph uses its Normal style. Try Format > Apply Style: type H1, then Enter. Undo returns the paragraph to Normal. Record Style captures formatting without applying it; save the sheet when prompted. Attach Style Sheet can detach and reattach PLATEN.STY.", {}, {}, {}};
     ParagraphData emphasis{U"These words use a character style. The document keeps only the reference.", {}, {}, {}};
     emphasis.char_formats.assign(emphasis.text.size(), FormatBytes("\x03", 1));
     WordInfo information;

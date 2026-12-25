@@ -37,6 +37,16 @@ private:
     // Edit running paragraphs using the shared mixed-value form.
     void header_footer_dialog();
     void position_dialog();
+    // Choose an existing sheet, create a new empty one, or detach.
+    void attach_styles_dialog();
+    // Pick a style in a described list, or drop the ribbon's compact list.
+    void apply_styles_dialog();
+    // Sheet editing is exposed only alongside complete close/save/discard handling.
+    void record_styles_dialog(bool blank = false);
+    // Manage definitions through the program's ordinary modal dialogs.
+    void define_styles_dialog();
+    bool confirm_sheet_discard();
+    void style_dropdown();
     // Apply the Preferences draft only on OK and save accepted changes.
     void preferences_dialog();
     // Save through the safe writer, reporting failure without losing the live choices.
@@ -52,6 +62,7 @@ private:
     void draw_base();
     // Its parts, each drawn when switched on. `everything` means the screen was cleared,
     // so that nothing may be skipped as unchanged.
+    int drawn_style_code_ = -2; // Last paragraph identity drawn on the ribbon.
     void draw_ribbon(const ui::ViewGeometry& view, bool everything);
     void draw_title(const ui::ViewGeometry& view, bool everything);
     void draw_ruler(const ui::ViewGeometry& view, bool everything);

@@ -144,14 +144,16 @@ static bool change_file_type(int status, wint_t key, DialogInput input, int coun
 std::optional<std::string> file_dialog(const Redraw& redraw, const std::string& title,
                                        const std::string& initial, FormatChoice* format,
                                        std::string* last_folder, const std::string& starting_folder) {
+    const bool styles = title == "Attach Style Sheet";
     const bool pictures = title == "Insert Picture";
-    const std::string accept_label = format ? "Save" : pictures || title == "Insert File" ? "Insert" : "Open"; // The button that finishes.
+    const std::string accept_label = format ? "Save" : styles ? "Attach" : pictures || title == "Insert File" ? "Insert" : "Open"; // The button that finishes.
     // Open's filter is session state, while Save As belongs to the current document.
-    static int open_filter = 0, picture_filter = 0;
+    static int open_filter = 0, picture_filter = 0, style_filter = 0;
     const std::vector<std::string> types = format ? std::vector<std::string>{"Word", "Text"} :
+        styles ? std::vector<std::string>{"Style sheets", "All files"} :
         pictures ? std::vector<std::string>{"Pictures", "All files"} :
         std::vector<std::string>{"Documents", "Word", "Text", "All files"};
-    int& type = format ? format->chosen : pictures ? picture_filter : open_filter;
+    int& type = format ? format->chosen : styles ? style_filter : pictures ? picture_filter : open_filter;
     // Resolve just the selected folder; places remain untouched until explicitly opened.
     fs::path dir = last_folder ? fs::path(*last_folder) : fs::current_path();
     if (read_folder(dir, FileFilter::All).error)
@@ -174,6 +176,7 @@ std::optional<std::string> file_dialog(const Redraw& redraw, const std::string& 
     // Read into a draft so a failed destination never destroys the current listing.
     auto navigate = [&](const fs::path& destination, const std::string& highlight = "") {
         const auto filter = format ? (type == 0 ? FileFilter::Word : FileFilter::Text)
+                                   : styles ? (type == 0 ? FileFilter::Styles : FileFilter::All)
                                    : pictures ? (type == 0 ? FileFilter::Pictures : FileFilter::All)
                                    : static_cast<FileFilter>(type);
         const auto contents = read_folder(destination, filter);
@@ -325,6 +328,7 @@ std::optional<std::string> file_dialog(const Redraw& redraw, const std::string& 
                 if (navigate(path)) name.clear();
                 continue;
             }
+            if (styles && path.extension().empty()) path.replace_extension(".STY");
             if (format) path = accepted_file_path(path, type == 0, initial);
             if (last_folder) *last_folder = containing_folder(path).string();
             curs_set(1);

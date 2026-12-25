@@ -207,6 +207,8 @@ public:
     const FormatBytes& para_format(size_t paragraph) const { return para_formats_[para_format_ids_[paragraph]]; }
     // Install display properties once per distinct stored format; an empty pointer detaches.
     void display_styles(std::shared_ptr<const StyleSheet> sheet);
+    // Immutable attachment for history; reading it does not resolve any formats.
+    std::shared_ptr<const StyleSheet> display_sheet() const { return style_sheet_; }
     // Whether display properties are available, without changing stored formats.
     bool has_display_styles() const { return static_cast<bool>(style_sheet_); }
     // Display accessors retain the ordinary format-table path when no sheet is attached.

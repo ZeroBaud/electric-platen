@@ -87,9 +87,7 @@ void Editor::format_character(CharacterField field, int value) {
         }, true);
         modified_ = true;
     } else {
-        const Position source = format_source();
-        const auto base = pending_format_ && !pending_format_->empty() && !(static_cast<unsigned char>(pending_format_->front()) & 1) ?
-            *pending_format_ : document_.direct_char_format(source.paragraph, source.offset);
+        const auto base = direct_current_format();
         pending_format_ = character_change(without_field_mark(base), field, value);
     }
 }
@@ -148,6 +146,8 @@ std::string Editor::style_notice() const { return style_warning_; }
 // Use the same source as typing, then ask the document's already-resolved format table.
 FormatBytes Editor::current_display_format() const {
     if (!document_.has_display_styles()) return current_format();
+    if (pending_format_ && !pending_style_reference_.empty() && *pending_format_ == pending_style_reference_)
+        return without_field_mark(pending_style_display_);
     if (pending_format_ && !pending_format_->empty() && !(static_cast<unsigned char>(pending_format_->front()) & 1))
         return without_field_mark(*pending_format_);
     const Position source = format_source();
@@ -409,6 +409,7 @@ void Editor::clear() {
     selection_start_.reset();
     pending_format_.reset();
     history_.clear(); history_bytes_ = 0; history_position_ = state_ = saved_state_ = 0; break_group();
+    style_session_.reset(); style_sessions_.clear();
     document_ = Document();
     cursor_ = {};
     goal_column_ = 0;
@@ -434,6 +435,7 @@ std::string Editor::load(const std::string& path) {
     selection_start_.reset();
     pending_format_.reset();
     history_.clear(); history_bytes_ = 0; history_position_ = state_ = saved_state_ = 0; break_group();
+    style_session_.reset(); style_sessions_.clear();
     document_ = std::move(loaded);
     file_format_ = file_format;
     word_info_ = std::move(word_info);
@@ -459,11 +461,18 @@ std::string Editor::save(const std::string& path, FileFormat file_format,
             throw std::runtime_error("Cannot save as Word: " + word_info_.not_understood.front() +
                                      " Save as plain text instead.");
         size_t lost_count = 0;
-        const auto bytes = format_word(document_, word_info_, lost_count);
+        auto saved_info = word_info_;
+        saved_info.style_sheet_name = moved_sheet_name(word_info_.style_sheet_name, style_session_, path);
+        const auto bytes = format_word(document_, saved_info, lost_count);
         if (lost_count && (!confirm || !confirm(std::to_string(lost_count) +
                 " characters cannot be written in the document code page. Replace them with ?")))
             throw std::runtime_error("Save cancelled; no file was written.");
         write_file(path, bytes);
+        // Undo steps hold sheet names too, which must also count from the new folder.
+        for (const auto& step : history_)
+            for (const auto& attachment : {step.attachment_before, step.attachment_after})
+                if (attachment) attachment->name = moved_sheet_name(attachment->name, attachment->session, path);
+        word_info_.style_sheet_name = saved_info.style_sheet_name;
         if (lost_count) note = std::to_string(lost_count) + " characters not in code page " +
                                  std::to_string(word_info_.code_page) +
                          " were saved as ?";

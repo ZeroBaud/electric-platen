@@ -469,7 +469,16 @@ static void sheets_in(const char* folder) {
     std::cout << count << " style sheets read and written back\n";
 }
 
+void style_attachment_tests(); // In style_attachment_tests.cpp.
+void style_application_tests(); // In style_application_tests.cpp.
+void style_recording_tests(); // In style_recording_tests.cpp.
+void style_defining_tests(); // In style_defining_tests.cpp.
+
 int main(int count, char** arguments) try {
+    style_attachment_tests();
+    style_application_tests();
+    style_recording_tests();
+    style_defining_tests();
     sheet_survives_saving();
     nothing_stored_is_written_as_zero();
     finding_styles();

@@ -9,7 +9,7 @@
 
 namespace ep {
 // Open's choices also cover the two Save As formats.
-enum class FileFilter { Documents, Word, Text, All, Pictures };
+enum class FileFilter { Documents, Word, Text, All, Pictures, Styles };
 // Fold ASCII endings without changing UTF-8 bytes in names.
 inline std::string folded_name(std::string name) {
     for (char& character : name)
@@ -26,6 +26,7 @@ inline void sort_file_names(std::vector<std::string>& names) {
 // Filters affect the list only, never a name entered by hand.
 inline bool matches_file_filter(const std::string& name, FileFilter filter) {
     const auto ending = folded_name(std::filesystem::path(name).extension().string());
+    if (filter == FileFilter::Styles) return ending == ".sty";
     if (filter == FileFilter::Pictures) {
         static const char* const endings[] = {".scr", ".pcx", ".tif", ".tiff", ".pic", ".plt", ".hgl", ".eps", ".ps"};
         return std::find(std::begin(endings), std::end(endings), ending) != std::end(endings);

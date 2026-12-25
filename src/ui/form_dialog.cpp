@@ -1,5 +1,6 @@
 #include "ui/form_dialog.hpp"
 #include "ui/tui_parts.hpp"
+#include "core/utf8.hpp"
 #include <algorithm>
 
 namespace ep::ui {
@@ -7,7 +8,7 @@ namespace {
 // Per-dialog editing state keeps a selected field easy to replace by typing.
 struct FormState {
     int focus = 0; // Fields, OK and Cancel in Tab order.
-    size_t caret = 0; // Byte position in an ASCII measurement.
+    size_t caret = 0; // Character position in measurement or UTF-8 text.
     bool replace = true; // First typed character replaces the existing field.
     std::string error; // Remains visible until the next edit or successful validation.
     MouseButton capture; // Match a press and release on the same control.
@@ -90,7 +91,9 @@ void draw_form(const Redraw& redraw, const std::string& title, const std::vector
         const Pair surface = focused && state.replace ? BUTTON_SEL : FIELD;
         fill(area.top, area.left, 1, area.width, surface);
         attrset(attribute(surface));
-        text(area.top, area.left + 1, entry.value, area.width - 4);
+        const size_t first = focused && !state.replace && state.caret>static_cast<size_t>(area.width-5) ?
+            state.caret-static_cast<size_t>(area.width-5) : 0;
+        text(area.top, area.left + 1, to_utf8(from_utf8(entry.value).substr(first)), area.width - 4);
         if (!entry.choices.empty()) text(area.top, area.left + area.width - 2, "\u25bc");
     }
     attrset(attribute(DIALOG));
@@ -127,24 +130,23 @@ void choose(FormField& field, const MouseRect& area, FormState& state) {
 }
 // Editing is confined to the small field; Ctrl+A, arrows and deletion follow usual text-box rules.
 void edit(FormField& field, FormState& state, int status, wint_t key) {
-    state.caret = std::min(state.caret, field.value.size());
-    if (status == KEY_CODE_YES) {
-        if (key == KEY_HOME) { state.caret = 0; state.replace = false; }
-        if (key == KEY_END) { state.caret = field.value.size(); state.replace = false; }
-        if (key == KEY_LEFT) { if (state.caret) --state.caret; state.replace = false; }
-        if (key == KEY_RIGHT) { if (state.replace) state.caret = field.value.size(); else if (state.caret < field.value.size()) ++state.caret; state.replace = false; }
+    auto value=from_utf8(field.value);
+    state.caret=std::min(state.caret,value.size());
+    if (status==KEY_CODE_YES) {
+        if (key==KEY_HOME) { state.caret=0; state.replace=false; }
+        if (key==KEY_END) { state.caret=value.size(); state.replace=false; }
+        if (key==KEY_LEFT) { if (state.caret) --state.caret; state.replace=false; }
+        if (key==KEY_RIGHT) { if (state.replace) state.caret=value.size(); else if (state.caret<value.size()) ++state.caret; state.replace=false; }
     }
-    if (status == OK && key == 1) { state.replace = true; return; }
-    const bool backspace = is_backspace(status, key);
-    const bool erase = status == KEY_CODE_YES && key == KEY_DC;
-    const bool printable = status == OK && key >= 32 && key < 127;
+    if (status==OK && key==1) { state.replace=true; return; }
+    const bool backspace=is_backspace(status,key), erase=status==KEY_CODE_YES && key==KEY_DC;
+    const bool printable=status==OK && !backspace && key>=32 && key<=0x10FFFF; // Some terminals send Backspace as 127.
     if (!backspace && !erase && !printable) return;
-    if (state.replace) { field.value.clear(); state.caret = 0; state.replace = false; }
-    else if (backspace && state.caret) field.value.erase(--state.caret, 1);
-    else if (erase && state.caret < field.value.size()) field.value.erase(state.caret, 1);
-    if (printable && field.value.size() < 24) field.value.insert(state.caret++, 1, static_cast<char>(key));
-    field.changed = true;
-    state.error.clear();
+    if (state.replace) { value.clear(); state.caret=0; state.replace=false; }
+    else if (backspace && state.caret) value.erase(--state.caret,1);
+    else if (erase && state.caret<value.size()) value.erase(state.caret,1);
+    if (printable && value.size()<field.max_length) value.insert(state.caret++,1,static_cast<char32_t>(key));
+    field.value=to_utf8(value); field.changed=true; state.error.clear();
 }
 } // namespace
 
@@ -225,7 +227,8 @@ bool form_dialog(const Redraw& redraw, const std::string& title, std::vector<For
         if (mouse && field.editable && pointer && pointer->column < area.left + area.width - 3) {
             if (old_focus == state.focus) {
                 state.replace = false;
-                state.caret = std::min(field.value.size(), static_cast<size_t>(std::max(0,pointer->column - area.left - 1)));
+                const size_t first=state.caret>static_cast<size_t>(area.width-5) ? state.caret-static_cast<size_t>(area.width-5) : 0;
+                state.caret=std::min(from_utf8(field.value).size(),first+static_cast<size_t>(std::max(0,pointer->column-area.left-1)));
             }
             continue;
         }

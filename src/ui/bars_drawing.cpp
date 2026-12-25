@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "core/utf8.hpp"
+#include "core/style_sheet.hpp"
 #include "ui/appearance.hpp"
 #include "ui/mouse_furniture.hpp"
 
@@ -26,7 +27,10 @@ int Screen::ribbon_font_width() const {
 
 void Screen::draw_ribbon(const ui::ViewGeometry& view, bool everything) {
     const FormatBytes current_format = editor_.current_display_format();
-    if (differs(drawn_ribbon_, printer_.name + '\n' + current_format, everything)) {
+    const int style_code = editor_.document().has_display_styles() ? editor_.paragraph_style_code() : -1;
+    const bool style_changed = style_code != drawn_style_code_;
+    drawn_style_code_ = style_code;
+    if (differs(drawn_ribbon_, printer_.name + '\n' + current_format, everything || style_changed)) {
         const auto font = font_label(printer_, current_format);
         ui::fill(view.ribbon_row, 0, 1, COLS, ui::RIBBON);
         attrset(ui::attribute(ui::RIBBON));
@@ -44,6 +48,14 @@ void Screen::draw_ribbon(const ui::ViewGeometry& view, bool everything) {
         attrset(ui::attribute(ui::FIELD));
         ui::text(size_box.top, size_box.left + 1, size_label(current_format), size_box.width - 3);
         ui::text(size_box.top, size_box.left + size_box.width - 1, "▼");
+        const auto style_area = ui::ribbon_style_area(view.ribbon_row, font_width, COLS);
+        if (style_area.width && style_code >= 0) {
+            attrset(ui::attribute(ui::RIBBON)); ui::text(style_area.top, style_area.left, "Style");
+            ui::fill(style_area.top, style_area.left+6, 1, style_area.width-6, ui::FIELD);
+            attrset(ui::attribute(ui::FIELD));
+            ui::text(style_area.top, style_area.left+7, style_name(style_code), style_area.width-9);
+            ui::text(style_area.top, style_area.left+style_area.width-1, "▼");
+        }
         if (COLS >= 36) {
             // Bold, italic and underline indicators at the right, lit when on.
             const CharacterField fields[] = {CharacterField::Bold, CharacterField::Italic, CharacterField::Underline};

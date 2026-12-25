@@ -23,6 +23,8 @@ struct Style {
     FormatBytes paragraph;        // Paragraph formatting; for a section style, the section's.
 
     StyleKind kind() const;
+    // Exact equality keeps unchanged sheet edits out of history.
+    bool operator==(const Style&) const = default;
 };
 
 struct StyleSheet {
@@ -37,6 +39,9 @@ constexpr int kNormalParagraphStyle = 30; // Paragraphs without formatting take 
 
 // Word's name for a style's number, such as "Heading 1" or "Paragraph 6"; empty for those not seen yet.
 std::string style_name(int code);
+
+// Describe effective formatting in plain words using integer measurements.
+std::string style_description(const Style& style);
 
 bool is_style_sheet(std::string_view bytes);
 // Throws std::runtime_error for a damaged file. What isn't understood is listed in info.not_understood.
