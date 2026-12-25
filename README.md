@@ -137,12 +137,13 @@ On a 386, some keys are still slower than in Word 5.5, mostly in long documents 
 
 It is in the folder [`src`](src); the C++ version has moved to [`archive/cpp`](archive/cpp). The goal is the whole word processor, with a document open, in 2 MB on
 a DOS PC with 4 MB. Three steps are built: open a Word for DOS file, type in it with undo and redo, format
-letters and paragraphs, and save it. Footnotes and bookmarks in the file are kept. There is no cut, copy and
-paste yet, and what the menus show in grey isn't built. With one of Word 5.5's sample documents open in DOSBox-X, it uses about
+letters and paragraphs, and save it. Footnotes and bookmarks in the file are kept. Cut, copy and paste work
+within the document. What the menus show in grey isn't built. With one of Word 5.5's sample documents open in DOSBox-X, it uses about
 250 KB; the C++ version used about 2.8 MB. It has not been tried on a real PC.
 
 `build/ep NAME.DOC` opens that file, or starts a new one if there is none. F10, Escape or
-Alt and a letter opens the menus. Shift with the cursor keys selects text. Ctrl+B is bold, Ctrl+U underline,
+Alt and a letter opens the menus. Shift with the cursor keys selects text, Ctrl+A all of it.
+Ctrl+X, Ctrl+C and Ctrl+V cut, copy and paste. Ctrl+B is bold, Ctrl+U underline,
 Ctrl+S saves, Ctrl+Q leaves, Ctrl+Z and Ctrl+Y undo and redo.
 
 The steps to come are in the [design](docs/design.md#the-c-version).

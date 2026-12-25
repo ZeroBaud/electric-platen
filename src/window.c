@@ -40,6 +40,14 @@ static int before(TextPlace first, TextPlace second) {
            (first.paragraph == second.paragraph && first.place < second.place);
 }
 
+/* Read a nonempty selection in reading order, or the cursor twice. */
+static int selection_range(const Window *window, TextPlace cursor, TextPlace *from, TextPlace *to) {
+    *from = window->selecting ? window->anchor : cursor;
+    *to = cursor;
+    if (before(*to, *from)) { TextPlace swap = *from; *from = *to; *to = swap; }
+    return before(*from, *to);
+}
+
 /* Advance by one displayed line, keeping the last position at the end. */
 static int forward(const Document *document, TextPlace *position, int width) {
     const Paragraph *paragraph = document->paragraphs[position->paragraph];
@@ -224,7 +232,7 @@ static void row_selection(const Window *window, Row *record) {
     size_t paragraph = record->start.paragraph;
     record->selected_start = record->selected_end = 0;
     record->selected_mark = 0;
-    if (!window->selecting) return;
+    if (!window->selecting || (!before(from, to) && !before(to, from))) return;
     if (before(to, from)) { TextPlace swap = from; from = to; to = swap; }
     if (paragraph < from.paragraph || paragraph > to.paragraph) return;
     record->selected_start = from.paragraph == paragraph ? from.place : 0;
@@ -351,20 +359,42 @@ static int save_document(Editor *editor, const char *path, const char **message)
     return 1;
 }
 
-/* Perform one editing key and translate failures into short messages. */
-static int type_key(Editor *editor, TextPlace *cursor, uint32_t key, const char **message) {
-    int result = EDIT_NOTHING;
-    if (key == 13) result = edit_enter(editor, cursor);
-    else if (key == 8 || key == 127) result = edit_backspace(editor, cursor);
-    else if (key == KEY_DELETE) result = edit_delete(editor, cursor);
-    else if (key == 26) result = edit_undo(editor, cursor);
-    else if (key == 25) result = edit_redo(editor, cursor);
-    else if (key == 9 || (key >= 32 && key < 0x110000 && !(key >= 127 && key < 160)))
-        result = edit_letter(editor, cursor, key);
+/* Explain editing failures without losing a selection that can be tried again. */
+static void edit_message(int result, const char **message) {
     if (result == EDIT_NO_MEMORY) *message = "Not enough memory.";
     if (result == EDIT_WRONG_LETTER) *message = "This code page has no such letter.";
-    if (result == EDIT_BLOCKED) *message = "A footnote can't be joined to the text before it.";
-    return result;
+    if (result == EDIT_BLOCKED) *message = "That would mix a footnote with other text.";
+}
+
+/* Perform one typing, deletion or history key, replacing selected text when needed. */
+static int type_key(Editor *editor, TextPlace *cursor, TextPlace from, TextPlace to,
+                    int selected, uint32_t key) {
+    if (key == 13) return edit_enter_over(editor, cursor, from, to);
+    if (key == 8 || key == 127 || key == KEY_DELETE) {
+        if (selected) return edit_erase(editor, cursor, from, to);
+        return key == KEY_DELETE ? edit_delete(editor, cursor) : edit_backspace(editor, cursor);
+    }
+    if (key == 26) return edit_undo(editor, cursor);
+    if (key == 25) return edit_redo(editor, cursor);
+    if (key == 9 || (key >= 32 && key < 0x110000 && !(key >= 127 && key < 160)))
+        return edit_letter_over(editor, cursor, from, to, key);
+    return EDIT_NOTHING;
+}
+
+/* Check clipboard prerequisites and leave copying independent of the screen layout. */
+static int clipping_key(Editor *editor, TextPlace *cursor, TextPlace from, TextPlace to,
+                        int selected, uint32_t key, const char **message) {
+    if ((key == 24 || key == 3) && !selected) {
+        *message = "Select some text first: hold Shift and move the cursor.";
+        return EDIT_NOTHING;
+    }
+    if (key == 22 && !edit_can_paste(editor)) {
+        *message = "Nothing has been cut or copied yet.";
+        return EDIT_NOTHING;
+    }
+    if (key == 3) return edit_copy(editor, from, to);
+    if (key == 24) return edit_cut(editor, cursor, from, to);
+    return edit_paste(editor, cursor, from, to);
 }
 
 /* Reuse the untouched suffix once its shifted line starts match the new wrapping. */
@@ -386,6 +416,52 @@ static void retain_suffix(Window *window, const Document *document, TextPlace ol
         record->line.next += paragraph->text_length - old_length;
         record->paragraph = paragraph;
     }
+}
+
+/* Forget paragraph pointers after an edit that can replace distant paragraphs. */
+static void rewrap_window(Window *window, const Document *document, TextPlace cursor, TextPlace *line) {
+    memset(window->rows, 0, (size_t)(window->height - 3) * sizeof *window->rows);
+    *line = (TextPlace){ cursor.paragraph, 0 };
+    if (window->top.paragraph >= document->paragraph_count || before(cursor, window->top))
+        window->top = cursor;
+    if (window->top.place > last_place(document->paragraphs[window->top.paragraph]))
+        window->top.place = last_place(document->paragraphs[window->top.paragraph]);
+    window->top = containing(document, window->top, (TextPlace){ window->top.paragraph, 0 },
+                             wrap_width(window->width));
+}
+
+/* Keep the fast single-paragraph redraw only for ordinary edits without a selection. */
+static void editing_key(Window *window, Editor *editor, TextPlace *cursor, TextPlace *line,
+                        uint32_t key, const char **message) {
+    TextPlace from, to, old_cursor = *cursor, seed = *line;
+    size_t old_count = editor->document.paragraph_count;
+    size_t old_length = editor->document.paragraphs[cursor->paragraph]->text_length;
+    int selected = selection_range(window, *cursor, &from, &to);
+    int clipping = key == 3 || key == 24 || key == 22;
+    int history = key == 25 || key == 26;
+    int result;
+    backward(&editor->document, &seed, wrap_width(window->width));
+    backward(&editor->document, &seed, wrap_width(window->width));
+    result = clipping ? clipping_key(editor, cursor, from, to, selected, key, message) :
+                        type_key(editor, cursor, from, to, selected, key);
+    edit_message(result, message);
+    if (history || (result >= EDIT_NOTHING && !clipping && !*message)) window->selecting = 0;
+    if (result != EDIT_DONE) return;
+    if (key == 3) { *message = "Copied."; return; }
+    window->selecting = 0;
+    window->wanted_column = -1;
+    if (key == 24) *message = "Cut.";
+    if (key == 22) *message = "Pasted.";
+    if (selected || clipping || history || old_count != editor->document.paragraph_count ||
+        old_cursor.paragraph != cursor->paragraph) {
+        rewrap_window(window, &editor->document, *cursor, line);
+        return;
+    }
+    retain_suffix(window, &editor->document, old_cursor, seed, old_length);
+    *line = seed;
+    if (before(*cursor, window->top)) window->top = *cursor;
+    if (!before(window->top, seed))
+        window->top = containing(&editor->document, window->top, seed, wrap_width(window->width));
 }
 
 /* Allocate only the visible records, invalidating them on a resize. */
@@ -466,7 +542,7 @@ static int format_box(Editor *editor, TextPlace cursor, TextPlace from, TextPlac
 /* Explain formatting failures consistently for shortcuts and both forms. */
 static void format_message(int result, const char **message) {
     if (result == EDIT_STYLED) *message = "A style sheet sets these looks; they can't be changed yet.";
-    if (result == EDIT_NO_MEMORY) *message = "Not enough memory.";
+    edit_message(result, message);
 }
 
 /* Switch a property on when at least one selected letter does not have it. */
@@ -476,6 +552,38 @@ static int toggle_letters(Editor *editor, TextPlace cursor, TextPlace from, Text
     for (number = 0; number < LETTER_PROPERTIES; ++number) values[number] = MIXED;
     values[property] = common[property] != 1;
     return edit_format_letters(editor, cursor, from, to, values);
+}
+
+/* Open the menus with availability taken from the current selection and clipping. */
+static int window_menu(Window *window, Editor *editor, const char *path, TextPlace cursor,
+                        uint32_t key, const char **message) {
+    int usable[COMMANDS] = { 0, 1, 1, 0, 0, 1, 1 };
+    TextPlace from, to;
+    int selected = selection_range(window, cursor, &from, &to), command;
+    Overlay overlay = { window, editor, path, cursor };
+    usable[COMMAND_UNDO] = editor->done != 0;
+    usable[COMMAND_REDO] = editor->done < editor->change_count;
+    usable[COMMAND_CUT] = usable[COMMAND_COPY] = selected;
+    usable[COMMAND_PASTE] = edit_can_paste(editor);
+    usable[COMMAND_SELECT_ALL] = 1;
+    command = menu_run(key, usable, redraw_overlay, &overlay);
+    redraw_overlay(&overlay);
+    if (command == COMMAND_CHARACTER || command == COMMAND_PARAGRAPH) {
+        format_message(format_box(editor, cursor, from, to, command == COMMAND_PARAGRAPH), message);
+        redraw_overlay(&overlay);
+        return KEY_NONE;
+    }
+    switch (command) {
+    case COMMAND_SAVE: return 19;
+    case COMMAND_EXIT: return 17;
+    case COMMAND_UNDO: return 26;
+    case COMMAND_REDO: return 25;
+    case COMMAND_CUT: return 24;
+    case COMMAND_COPY: return 3;
+    case COMMAND_PASTE: return 22;
+    case COMMAND_SELECT_ALL: return 1;
+    default: return KEY_NONE;
+    }
 }
 
 /* Edit until Ctrl+Q, keeping messages until the next key and confirming unsaved work. */
@@ -527,26 +635,16 @@ void window_run(Editor *editor, const char *path) {
             continue;
         }
         if (menu_for_key(key) >= 0) {
-            int usable[COMMANDS] = { 0, 1, 1, 0, 0, 1, 1 };
-            Overlay overlay = { &window, editor, path, cursor };
-            int command;
-            usable[COMMAND_UNDO] = editor->done != 0;
-            usable[COMMAND_REDO] = editor->done < editor->change_count;
-            command = menu_run(key, usable, redraw_overlay, &overlay);
-            redraw_overlay(&overlay);
+            key = (uint32_t)window_menu(&window, editor, path, cursor, key, &message);
             line = (TextPlace){ cursor.paragraph, 0 };
-            if (command == COMMAND_CHARACTER || command == COMMAND_PARAGRAPH) {
-                TextPlace from = window.selecting ? window.anchor : cursor, to = cursor;
-                if (before(to, from)) { TextPlace swap = from; from = to; to = swap; }
-                format_message(format_box(editor, cursor, from, to, command == COMMAND_PARAGRAPH), &message);
-                redraw_overlay(&overlay);
-                continue;
-            }
-            if (command == COMMAND_NONE) continue;
-            if (command == COMMAND_SAVE) key = 19;
-            if (command == COMMAND_EXIT) key = 17;
-            if (command == COMMAND_UNDO) key = 26;
-            if (command == COMMAND_REDO) key = 25;
+        }
+        if (key == 1) {
+            edit_select_all(editor, cursor, &window.anchor, &cursor);
+            window.selecting = before(window.anchor, cursor);
+            window.wanted_column = -1;
+            edit_cursor_moved(editor);
+            line = (TextPlace){ cursor.paragraph, 0 };
+            continue;
         }
         if (key == 2 || key == 21) {
             TextPlace from = window.selecting ? window.anchor : cursor, to = cursor;
@@ -567,30 +665,8 @@ void window_run(Editor *editor, const char *path) {
             move_cursor(&window, &editor->document, &cursor, line, shifted ? key - KEY_SHIFT : key);
             edit_cursor_moved(editor);
         }
-        else if (key != 27 && key != KEY_NONE && key != KEY_RESIZED) {
-            window.selecting = 0;
-            /* The line before may gain a word when this one changes, and Backspace at the start of
-               a line changes the line before. So start two lines up. */
-            backward(&editor->document, &line, wrap_width(width));
-            backward(&editor->document, &line, wrap_width(width));
-            TextPlace old_cursor = cursor;
-            size_t old_count = editor->document.paragraph_count;
-            size_t old_length = editor->document.paragraphs[cursor.paragraph]->text_length;
-            int result = type_key(editor, &cursor, key, &message);
-            if (result == EDIT_DONE && key != 25 && key != 26 &&
-                old_count == editor->document.paragraph_count && old_cursor.paragraph == cursor.paragraph)
-                retain_suffix(&window, &editor->document, old_cursor, line, old_length);
-            window.wanted_column = -1;
-            /* A joined paragraph can have other indents, so that all its lines are different. */
-            int rewrapped = key == 25 || key == 26 || old_count != editor->document.paragraph_count;
-            if (rewrapped) line = (TextPlace){ cursor.paragraph, 0 };
-            if (window.top.paragraph >= editor->document.paragraph_count || before(cursor, window.top))
-                window.top = containing(&editor->document, cursor, line, wrap_width(width));
-            else if (rewrapped)
-                window.top = containing(&editor->document, window.top, (TextPlace){ window.top.paragraph, 0 }, wrap_width(width));
-            if (!before(window.top, line))
-                window.top = containing(&editor->document, window.top, line, wrap_width(width));
-        }
+        else if (key != 27 && key != KEY_NONE && key != KEY_RESIZED)
+            editing_key(&window, editor, &cursor, &line, key, &message);
     }
     memory_free(window.rows);
 }

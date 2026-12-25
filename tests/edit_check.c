@@ -184,6 +184,75 @@ static const char *random_formatting(Editor *editor, TextPlace cursor) {
     return NULL;
 }
 
+/* Adds a number to a running checksum. */
+static uint32_t mixed_in(uint32_t sum, size_t number) { return (sum ^ (uint32_t)number) * 16777619u; }
+
+/* A checksum of all text, formats and links but bookmarks, however the letters are divided into runs. */
+static uint32_t document_sum(const Document *document) {
+    uint32_t sum = 2166136261u;
+    size_t paragraph_number, number, letter, place;
+    for (paragraph_number = 0; paragraph_number < document->paragraph_count; ++paragraph_number) {
+        const Paragraph *paragraph = document->paragraphs[paragraph_number];
+        const char *text = paragraph_text(paragraph);
+        sum = mixed_in(mixed_in(mixed_in(sum, paragraph->paragraph_format), paragraph->mark_format), paragraph->section);
+        for (number = place = 0; number < paragraph->run_count; ++number)
+            for (letter = 0; letter < paragraph_runs(paragraph)[number].length; ++letter, ++place)
+                sum = mixed_in(mixed_in(sum, (unsigned char)text[place]), paragraph_runs(paragraph)[number].format);
+        for (number = 0; number < paragraph->link_count; ++number) {
+            const Link *link = paragraph_links(paragraph) + number;
+            if (link->kind > BOOKMARK_END) sum = mixed_in(mixed_in(sum, link->place), link->kind);
+        }
+        sum = mixed_in(sum, paragraph->text_length);
+    }
+    return sum;
+}
+
+/* 1 if every bookmark in the document has one start and one end. */
+static int bookmarks_are_whole(const Document *document) {
+    size_t paragraph_number, number, name;
+    for (name = 1; name < document->names.count; ++name) {
+        size_t ends[2] = {0, 0};
+        for (paragraph_number = 0; paragraph_number < document->paragraph_count; ++paragraph_number)
+            for (number = 0; number < document->paragraphs[paragraph_number]->link_count; ++number) {
+                const Link *link = paragraph_links(document->paragraphs[paragraph_number]) + number;
+                if (link->kind <= BOOKMARK_END && link->name == name) ++ends[link->kind];
+            }
+        if (ends[0] != ends[1] || ends[0] > 1) return 0;
+    }
+    return 1;
+}
+
+/* Copies, cuts, pastes or replaces a random stretch, and checks what can be known about the outcome. */
+static const char *random_clipping(Editor *editor, TextPlace *cursor) {
+    TextPlace from = *cursor, to;
+    const unsigned action = (unsigned)((random_number() >> 16) % 6);
+    const uint32_t before = document_sum(&editor->document);
+    const int whole = bookmarks_are_whole(&editor->document);
+    int result;
+    move_cursor(&editor->document, &to);
+    if ((random_number() >> 16) % 2) { to.paragraph = cursor->paragraph; to.place = 0; }
+    if (to.paragraph < from.paragraph || (to.paragraph == from.paragraph && to.place < from.place)) { from = to; to = *cursor; }
+    if (to.paragraph > from.paragraph + 6) from = to;
+    edit_cursor_moved(editor);
+    if (action == 0) result = edit_copy(editor, from, to);
+    else if (action == 1) result = edit_letter_over(editor, cursor, from, to, 'x');
+    else if (action == 2) result = edit_enter_over(editor, cursor, from, to);
+    else if (action == 3) result = edit_paste(editor, cursor, from, to);
+    else {
+        result = edit_cut(editor, cursor, from, to);
+        if (result == EDIT_DONE && action == 5) {
+            result = edit_paste(editor, cursor, *cursor, *cursor);
+            if (result != EDIT_DONE) return "pasting back refused";
+            if (document_sum(&editor->document) != before) return "cut and paste changed the document";
+            if (cursor->paragraph != to.paragraph || cursor->place != to.place) return "cursor not behind pasted text";
+        }
+    }
+    if (result == EDIT_NO_MEMORY) return "clipping ran out of memory";
+    if ((result != EDIT_DONE || action == 0) && document_sum(&editor->document) != before) return "document changed without an edit";
+    if (whole && !bookmarks_are_whole(&editor->document)) return "clipping left half a bookmark";
+    return NULL;
+}
+
 /* Exercises mostly typing, with consecutive deletion, splits, history and cursor movement. */
 static const char *random_edits(Editor *editor, TextPlace *cursor) {
     size_t step;
@@ -202,6 +271,7 @@ static const char *random_edits(Editor *editor, TextPlace *cursor) {
         else if (action < 89) result = edit_undo(editor, cursor);
         else if (action < 93) result = edit_redo(editor, cursor);
         else if (action < 95) { if ((problem = random_formatting(editor, *cursor)) != NULL) return problem; }
+        else if (action < 97) { if ((problem = random_clipping(editor, cursor)) != NULL) return problem; }
         else { move_cursor(&editor->document, cursor); edit_cursor_moved(editor); }
         if (result == EDIT_NO_MEMORY) return "edit ran out of memory";
         if (result < 0 && result != EDIT_BLOCKED) return "unexpected edit refusal";

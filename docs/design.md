@@ -24,6 +24,9 @@ document open, while DOS and a disk cache leave about 2 MB on a PC with 4 MB.
   old. So a step costs one paragraph, and undoing can't run out of memory. The oldest steps are
   forgotten above 128 KB. Links (footnotes, bookmarks) are part of their paragraph and move with it.
   Deleting a footnote's number deletes the footnote.
+- **Cut, copy and paste** bring footnotes along, and bookmarks if both their ends were cut and the document
+  hasn't got them any more. Pasted text that ends in the middle of a paragraph takes over the layout found
+  there. Replacing a selection, by typing or pasting, is one undo step.
 - **Saving** writes in small pieces to a temporary file beside the document, which then takes its place.
 - **Formatting** changes single properties inside Word's own bytes and leaves the others as they are. A layout
   for the document's last paragraph adds a plain empty paragraph after it, as Word does.

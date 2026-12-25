@@ -21,10 +21,10 @@ static const Item items_1[] = {
     {"&Undo", COMMAND_UNDO, "Reverses the last change"},
     {"Re&do", COMMAND_REDO, "Restores the last undone change"},
     {"", COMMAND_NONE, ""},
-    {"Cu&t", COMMAND_NONE, "Moves the selection to the clipboard"},
-    {"&Copy", COMMAND_NONE, "Copies the selection to the clipboard"},
-    {"&Paste", COMMAND_NONE, "Inserts the clipboard's text"},
-    {"Select &All", COMMAND_NONE, "Selects the whole document"},
+    {"Cu&t", COMMAND_CUT, "Moves the selection to the clipboard"},
+    {"&Copy", COMMAND_COPY, "Copies the selection to the clipboard"},
+    {"&Paste", COMMAND_PASTE, "Inserts the clipboard's text"},
+    {"Select &All", COMMAND_SELECT_ALL, "Selects the whole document"},
     {"", COMMAND_NONE, ""},
     {"&Search...", COMMAND_NONE, "Finds text"},
     {"Find &Next", COMMAND_NONE, "Repeats the search"},
@@ -157,6 +157,10 @@ static const char *command_key(int command) {
     case COMMAND_EXIT: return "Ctrl+Q";
     case COMMAND_UNDO: return "Ctrl+Z";
     case COMMAND_REDO: return "Ctrl+Y";
+    case COMMAND_CUT: return "Ctrl+X";
+    case COMMAND_COPY: return "Ctrl+C";
+    case COMMAND_PASTE: return "Ctrl+V";
+    case COMMAND_SELECT_ALL: return "Ctrl+A";
     default: return "";
     }
 }

@@ -10,7 +10,7 @@ enum {
     EDIT_NOTHING = 0,       /* Nothing to do here, such as Backspace at the very beginning. */
     EDIT_NO_MEMORY = -1,
     EDIT_WRONG_LETTER = -2, /* The document's code page hasn't got this letter. */
-    EDIT_BLOCKED = -3,      /* It would join the main text to a footnote, or one footnote to another. */
+    EDIT_BLOCKED = -3,      /* It would mix a footnote with the main text or with another footnote. */
     EDIT_STYLED = -4        /* A style sheet decides these looks, and those can't be read yet. */
 };
 
@@ -24,8 +24,17 @@ typedef struct {
     uint8_t with_previous; /* 1 if undone and redone together with the change before it. */
 } Change;
 
+/* What was last cut or copied: parts of paragraphs of this document, as blocks of their own. Every part
+   but the last brings its paragraph's end along, and with it the layout. The texts of the footnotes whose
+   numbers are among them come after the parts. */
+typedef struct {
+    Paragraph **blocks; /* First the parts, then the footnotes' paragraphs. */
+    size_t part_count, note_count;
+} Clipping;
+
 typedef struct {
     Document document;
+    Clipping clipping;
     Change *changes;       /* The first `done` stand; those after them can be redone. */
     size_t change_count, change_room, done;
     size_t kept_bytes;     /* What all kept paragraphs take. */
@@ -47,6 +56,20 @@ int edit_letter(Editor *editor, TextPlace *cursor, uint32_t letter); /* An ordin
 int edit_enter(Editor *editor, TextPlace *cursor);
 int edit_backspace(Editor *editor, TextPlace *cursor);
 int edit_delete(Editor *editor, TextPlace *cursor);
+/* The same for a selection, from `from` up to `to` in reading order. Each is one undo step, but letters
+   typed after edit_letter_over() still join its step. If both places are the same, they work as if there
+   were no selection. */
+int edit_letter_over(Editor *editor, TextPlace *cursor, TextPlace from, TextPlace to, uint32_t letter);
+int edit_enter_over(Editor *editor, TextPlace *cursor, TextPlace from, TextPlace to);
+int edit_erase(Editor *editor, TextPlace *cursor, TextPlace from, TextPlace to);
+/* Copying changes nothing in the document. What was copied before stays if this one fails. */
+int edit_copy(Editor *editor, TextPlace from, TextPlace to);
+int edit_cut(Editor *editor, TextPlace *cursor, TextPlace from, TextPlace to);
+/* Puts the clipping in the place of the selection. The cursor ends up behind it. */
+int edit_paste(Editor *editor, TextPlace *cursor, TextPlace from, TextPlace to);
+int edit_can_paste(const Editor *editor);
+/* All of the text the cursor is in: the main text, or one footnote. */
+void edit_select_all(const Editor *editor, TextPlace cursor, TextPlace *from, TextPlace *to);
 int edit_undo(Editor *editor, TextPlace *cursor);
 int edit_redo(Editor *editor, TextPlace *cursor);
 
