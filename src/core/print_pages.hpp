@@ -52,7 +52,8 @@ struct PrintedPage {
 class PrintPages {
 public:
     // Without a printer, or with one whose letters are all a tenth of an inch wide, lines break as on screen.
-    PrintPages(const Document& document, int default_tab_twips, const std::tm& clock, const PrinterDescription* printer = nullptr);
+    PrintPages(const Document& document, int default_tab_twips, const std::tm& clock, const PrinterDescription* printer = nullptr,
+               const PageSetup& page = {});
     size_t count() const { return tops_.size(); }
     PrintedPage page(size_t index);
     // A page's paper, without working out what is on it.

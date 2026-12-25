@@ -171,7 +171,12 @@ void Layout::measure_sections(const Document& document, const PageSetup& page,
         geometry.left_margin = static_cast<int>(static_cast<long long>(properties.left_margin) * whole / std::max(1, text_width));
         geometry.paper_width = static_cast<int>(static_cast<long long>(properties.page_width) * whole / std::max(1, text_width));
     };
-    if (document.has_section_table || document.has_final_section) measure(document.shown_final_section());
+    if (document.has_section_table || document.has_final_section || !page.columns) measure(document.shown_final_section());
+    else { // The same margin on both sides.
+        geometry.text_twips = geometry.column_twips = page.columns * 144;
+        geometry.left_twips = std::max(0, (geometry.paper_twips - geometry.text_twips) / 2);
+        geometry.left_margin = (geometry.left_twips + unit_ / 2) / unit_;
+    }
     geometry.width = width;
     section_starts_.assign(document.size(), 0);
     widths.assign(document.size(), 0);

@@ -30,7 +30,9 @@ struct PageSetup {
     int form_lines = 66;     // 11-inch form at 6 lines per inch
     int top_margin = 6;      // 1 inch
     int bottom_margin = 6;   // 1 inch
-    int columns = 65;        // 6.5-inch line at 10 characters per inch
+    // For a document that stores no margins: 65 letters is a 6.5-inch line, with 1 inch left and right.
+    // Zero means Word's own defaults, 1.25 inches, which Word 5.5 uses for such a file.
+    int columns = 65;
     int layout_width = 0; // Zero is Draft; anything else is Layout, which always has the printed width.
     // Set for printing with fonts whose letters have real widths: Layout then measures across the page
     // in twips instead of screen cells. It must outlive the layout.

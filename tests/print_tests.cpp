@@ -49,6 +49,30 @@ void margins_and_pages() {
     require(find(pages.page(1), U"Line 54") == std::pair(6, left), "the second page starts at its margin");
 }
 
+// A Word file that stores no margins has Word's: 1.25 inches on both sides. A new document has 1 inch.
+void default_margins() {
+    const auto check = [](Editor& editor, int margin, int letters) {
+        editor.view_width(1);
+        const auto& section = editor.layout().section_for(0);
+        require(section.left_twips == margin && section.paper_twips - section.left_twips - section.text_twips == margin, "the same margin on both sides");
+        require(editor.layout().widest_columns() == letters, "letters in a line");
+        PrintPages pages(editor.document(), 720, std::tm{}, nullptr, editor.page());
+        require(find(pages.page(0), U"word").second == (margin + 72) / 144, "the printed left margin");
+    };
+    Editor fresh;
+    fresh.type(U"word word");
+    check(fresh, 1440, 65);
+    const std::string path = "margins.tmp";
+    fresh.save(path, Editor::FileFormat::Word);
+    Editor opened;
+    opened.load(path);
+    std::remove(path.c_str());
+    check(opened, 1800, 60);
+    opened.clear();
+    opened.type(U"word word");
+    check(opened, 1440, 65);
+}
+
 // Hidden text takes no room, and a paragraph that is hidden altogether leaves no empty line.
 void hidden_text() {
     Editor editor;
@@ -138,7 +162,7 @@ void real_widths() {
         require(words == typed, "every word once, in order");
         return ends;
     };
-    constexpr int left = 1800, right = 1800 + 9360; // The usual margins.
+    constexpr int left = 1440, right = 1440 + 9360; // A new document has 1 inch on both sides.
     const auto times = lines_in(16, ParagraphLayout::Left), courier = lines_in(0, ParagraphLayout::Left);
     require(times.size() < courier.size(), "Times holds more on a line");
     for (const auto& line : times) require(line.second.first == left && line.second.second <= right, "inside the margins");
@@ -209,6 +233,7 @@ void demos() {
 int main() {
     try {
         margins_and_pages();
+        default_margins();
         hidden_text();
         looks();
         table();

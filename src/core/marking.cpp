@@ -158,7 +158,7 @@ bool Editor::make_list(ListKind kind, const ListLook& look) {
         // The list itself can move the pages it names, so it is made again until nothing changes.
         // Printed pages are only known to the page layout, whatever view is on the screen.
         const int view = page_.layout_width;
-        if (!page_.layout_width) page_.layout_width = static_cast<int>(page_.columns);
+        if (!page_.layout_width) page_.layout_width = 1;
         std::vector<ParagraphData> lines;
         constexpr int most_rounds = 5;
         for (int round = 0; round < most_rounds; ++round) {

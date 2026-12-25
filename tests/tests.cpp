@@ -3256,7 +3256,7 @@ TEST(paragraph_screen_spacing_pages_and_movement) {
     CHECK(layout.page_of(3) == 2 && layout.line_on_page(3) == 1);
     CHECK(!layout.lines()[layout.line_of({0, document[0].size()})].blank);
     Editor editor;
-    load_editor_document(editor, {screen_paragraph(U"abcd efgh ijkl", 1, 0, 57 * 144, 0, 480, 240, 240),
+    load_editor_document(editor, {screen_paragraph(U"abcd efgh ijkl", 1, 0, 52 * 144, 0, 480, 240, 240),
                                   screen_paragraph(U"end", 2)});
     CHECK(editor.line() == 1);
     editor.down(); CHECK(editor.line() == 3);

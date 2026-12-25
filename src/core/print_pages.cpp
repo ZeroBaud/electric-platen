@@ -112,10 +112,12 @@ void add_picture_row(PrintedPage& page, const Line& line, const PicturePlace& pi
 }
 }  // namespace
 
-PrintPages::PrintPages(const Document& document, int default_tab_twips, const std::tm& clock, const PrinterDescription* printer) :
+PrintPages::PrintPages(const Document& document, int default_tab_twips, const std::tm& clock, const PrinterDescription* printer,
+                       const PageSetup& page) :
     original_(document), printer_(printer && printer->measured() ? std::optional(*printer) : std::nullopt), cleaned_(without_unprinted(document)) {
     PageSetup setup;
     setup.layout_width = 1;
+    setup.columns = page.columns;
     setup.printer = printer_ ? &*printer_ : nullptr;
     const auto& text = this->document();
     layout_.build(text, setup, clock, default_tab_twips);

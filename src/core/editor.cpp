@@ -410,6 +410,7 @@ void Editor::clear() {
     history_.clear(); history_bytes_ = 0; history_position_ = state_ = saved_state_ = 0; break_group();
     style_session_.reset(); style_sessions_.clear();
     document_ = Document();
+    page_.columns = PageSetup().columns;
     cursor_ = {};
     goal_column_ = 0;
     modified_ = false;
@@ -436,6 +437,7 @@ std::string Editor::load(const std::string& path) {
     history_.clear(); history_bytes_ = 0; history_position_ = state_ = saved_state_ = 0; break_group();
     style_session_.reset(); style_sessions_.clear();
     document_ = std::move(loaded);
+    page_.columns = file_format == FileFormat::Word ? 0 : PageSetup().columns;
     file_format_ = file_format;
     word_info_ = std::move(word_info);
     cursor_ = {};

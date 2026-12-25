@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 # The one place the version is set (the maintainer chooses it).
 project(electric_platen VERSION 0.4.2 LANGUAGES CXX)
+set(EP_FIX_LETTER "a") # Versions with only bug fixes add a letter; CMake's own number can't hold one.
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -135,7 +136,7 @@ add_library(ep_ui STATIC
 )
 add_executable(ep src/ui/main.cpp)
 target_include_directories(ep_ui PUBLIC ${CURSES_INCLUDE_DIRS})
-target_compile_definitions(ep_ui PUBLIC NCURSES_WIDECHAR=1 EP_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(ep_ui PUBLIC NCURSES_WIDECHAR=1 EP_VERSION="${PROJECT_VERSION}${EP_FIX_LETTER}")
 target_link_libraries(ep_ui PUBLIC ep_core ${CURSES_LIBRARIES})
 target_link_libraries(ep PRIVATE ep_ui)
 

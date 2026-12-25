@@ -101,7 +101,7 @@ void Screen::print_preview() {
     refresh();
     try {
         const auto now = std::time(nullptr);
-        PrintPages pages(editor_.document(), editor_.default_tab_twips(), *std::localtime(&now), &printer_);
+        PrintPages pages(editor_.document(), editor_.default_tab_twips(), *std::localtime(&now), &printer_, editor_.page());
         // Small letters get narrower columns, so that a line has room for as many as on paper.
         const int cell = std::clamp(pages.usual_letter(), 72, kPrintCell);
         const int last_page = static_cast<int>(pages.count()) - 1;

@@ -20,7 +20,8 @@ bool Editor::in_note(size_t place) const {
 }
 
 SectionProperties Editor::plain_section() const {
-    // Without sections of its own a document has the page we show: 1 inch margins.
+    // Without sections of its own a document has the page we show: 1 inch margins, or Word's for its files.
+    if (!page_.columns) return {};
     constexpr int inch = 1440, twips_per_column = 144, twips_per_line = 240;
     SectionProperties properties;
     properties.left_margin = inch;
