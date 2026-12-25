@@ -98,29 +98,9 @@ static int collapsed_bookmark(const Replacement *replacement, const Link *link, 
     return 0;
 }
 
-/* Builds one whole replacement or one half of an Enter, without changing any source. */
-static Paragraph *build_paragraph(const Replacement *replacement, const Paragraph *model,
-                                  size_t start, size_t end, int half) {
-    size_t source, number, base = 0, links = 0, runs = 8 + (end - start) / 65532;
-    size_t total = 0, link_count = 0;
-    Paragraph heading = *model, *result;
-    Link *work;
-    Builder builder;
-    for (source = 0; source < replacement->sources; ++source) {
-        total += replacement->source[source]->text_length;
-        links += replacement->source[source]->link_count;
-        runs += replacement->source[source]->run_count;
-    }
-    if (end - start > UINT32_MAX ||
-        runs > ((size_t)-1 - links * sizeof(Link) - (end - start)) / sizeof(LetterRun)) return NULL;
-    work = memory_resize(NULL, links * sizeof(Link) + runs * sizeof(LetterRun) + end - start);
-    if (!work) return NULL;
-    memset(&builder, 0, sizeof builder);
-    builder.runs = (LetterRun *)(work + links);
-    builder.text = (char *)(builder.runs + runs); builder.start = start; builder.end = end;
-    append_range(&builder, replacement, 0, replacement->position);
-    append_span(&builder, replacement->letter, replacement->inserted, replacement->format);
-    append_range(&builder, replacement, replacement->position + replacement->erased, total);
+/* Copies surviving links into stable place order, selecting the requested Enter half. */
+static size_t build_links(const Replacement *replacement, Link *work, size_t start, size_t end, int half) {
+    size_t source, number, base = 0, link_count = 0;
     for (source = 0; source < replacement->sources; ++source) {
         const Paragraph *paragraph = replacement->source[source];
         for (number = 0; number < paragraph->link_count; ++number) {
@@ -141,6 +121,33 @@ static Paragraph *build_paragraph(const Replacement *replacement, const Paragrap
         }
         base += paragraph->text_length;
     }
+    return link_count;
+}
+
+/* Builds one whole replacement or one half of an Enter, without changing any source. */
+static Paragraph *build_paragraph(const Replacement *replacement, const Paragraph *model,
+                                  size_t start, size_t end, int half) {
+    size_t source, links = 0, runs = 8 + (end - start) / 65532, total = 0, link_count;
+    Paragraph heading = *model, *result;
+    Link *work;
+    Builder builder;
+    for (source = 0; source < replacement->sources; ++source) {
+        total += replacement->source[source]->text_length;
+        links += replacement->source[source]->link_count;
+        runs += replacement->source[source]->run_count;
+    }
+    /* Each long run can lose up to three bytes of room to a UTF-8 boundary. */
+    if (end - start > UINT32_MAX ||
+        runs > ((size_t)-1 - links * sizeof(Link) - (end - start)) / sizeof(LetterRun)) return NULL;
+    work = memory_resize(NULL, links * sizeof(Link) + runs * sizeof(LetterRun) + end - start);
+    if (!work) return NULL;
+    memset(&builder, 0, sizeof builder);
+    builder.runs = (LetterRun *)(work + links);
+    builder.text = (char *)(builder.runs + runs); builder.start = start; builder.end = end;
+    append_range(&builder, replacement, 0, replacement->position);
+    append_span(&builder, replacement->letter, replacement->inserted, replacement->format);
+    append_range(&builder, replacement, replacement->position + replacement->erased, total);
+    link_count = build_links(replacement, work, start, end, half);
     if (builder.count > UINT16_MAX || link_count > UINT16_MAX) { memory_free(work); return NULL; }
     heading.text_length = (uint32_t)builder.length;
     heading.run_count = (uint16_t)builder.count; heading.link_count = (uint16_t)link_count;
@@ -274,7 +281,7 @@ static int commit_edit(Editor *editor, TextPlace *cursor, TextPlace after, size_
         editor->changes[editor->done++] = note;
     }
     editor->change_count = editor->done; editor->step_open = kind != SINGLE_STEP;
-    *cursor = after; forget_old_groups(editor);
+    *cursor = after; editor->typing_format = -1; forget_old_groups(editor);
     return EDIT_DONE;
 }
 
@@ -298,7 +305,8 @@ static int replace_text(Editor *editor, TextPlace *cursor, size_t first, size_t 
         uint8_t bytes[255];
         const uint8_t *stored;
         replacement.inserted = put_letter(replacement.letter, letter);
-        replacement.format = format_at(replacement.source[0], position ? position - 1 : 0);
+        replacement.format = editor->typing_format >= 0 ? (unsigned)editor->typing_format :
+            format_at(replacement.source[0], position ? position - 1 : 0);
         stored = format_bytes(&editor->document.letter_formats, replacement.format, &length);
         if (length > 3 && (stored[3] & 0x40)) {
             int number;
@@ -330,7 +338,7 @@ static int replace_text(Editor *editor, TextPlace *cursor, size_t first, size_t 
 
 /* Takes ownership without copying document storage. */
 void editor_begin(Editor *editor, const Document *document) {
-    memset(editor, 0, sizeof *editor); editor->document = *document;
+    memset(editor, 0, sizeof *editor); editor->document = *document; editor->typing_format = -1;
 }
 
 /* Releases the document and both sides of history. */
@@ -380,10 +388,213 @@ int edit_delete(Editor *editor, TextPlace *cursor) {
     return replace_text(editor, cursor, cursor->paragraph, 1, cursor->place, length, 0, DELETE_STEP, 0);
 }
 
+/* What a formatting command does: these letter values, or else these paragraph values. */
+typedef struct {
+    TextPlace from, to;
+    const int *letter_values, *paragraph_values;
+} Formatting;
+
+/* The bytes of one paragraph's text between the two places. */
+static void part_between(const Document *document, size_t number, TextPlace from, TextPlace to, size_t *start, size_t *end) {
+    *start = number == from.paragraph ? from.place : 0;
+    *end = number == to.paragraph ? to.place : document->paragraphs[number]->text_length;
+}
+
+/* The number of a letter format after the change, or an EDIT_ failure. */
+static int changed_letters(Editor *editor, unsigned format, const int *values) {
+    const int number = format_uses_style(&editor->document.letter_formats, format) ? EDIT_STYLED :
+        letter_format_changed(&editor->document, format, values);
+    return number == -1 ? EDIT_NO_MEMORY : number;
+}
+
+/* Adds a stretch of letters to a list of runs, to the last run if that has the same format. */
+static void add_run(LetterRun *runs, size_t *count, size_t length, unsigned format) {
+    if (!length) return;
+    if (*count && runs[*count - 1].format == format && runs[*count - 1].length + length <= 65535u)
+        runs[*count - 1].length = (uint16_t)(runs[*count - 1].length + length);
+    else {
+        runs[*count].length = (uint16_t)length;
+        runs[(*count)++].format = (uint16_t)format;
+    }
+}
+
+/* Lists a paragraph's runs with the letters from `start` to `end` changed. Room is needed for two more
+   runs than before. Returns EDIT_DONE or a failure. */
+static int changed_runs(Editor *editor, const Paragraph *paragraph, size_t start, size_t end,
+                        const int *values, LetterRun *runs, size_t *count) {
+    size_t number, begin = 0;
+    for (number = 0; number < paragraph->run_count; ++number) {
+        const LetterRun run = paragraph_runs(paragraph)[number];
+        const size_t behind = begin + run.length;
+        const size_t low = start < begin ? begin : start > behind ? behind : start;
+        const size_t high = end < low ? low : end > behind ? behind : end;
+        int format = run.format;
+        if (low < high) format = changed_letters(editor, run.format, values);
+        if (format < 0) return format;
+        add_run(runs, count, low - begin, run.format);
+        add_run(runs, count, high - low, (unsigned)format);
+        add_run(runs, count, behind - high, run.format);
+        begin = behind;
+    }
+    return EDIT_DONE;
+}
+
+/* Makes the changed copy of one paragraph. Returns EDIT_DONE or a failure. */
+static int formatted_paragraph(Editor *editor, size_t number, const Formatting *formatting, Paragraph **result) {
+    const Paragraph *paragraph = editor->document.paragraphs[number];
+    Paragraph heading = *paragraph;
+    LetterRun *runs;
+    size_t start = 0, end = 0, count = 0;
+    int format, outcome;
+    if (formatting->paragraph_values) {
+        if (format_uses_style(&editor->document.paragraph_formats, paragraph->paragraph_format)) return EDIT_STYLED;
+        format = paragraph_format_changed(&editor->document, paragraph->paragraph_format, formatting->paragraph_values);
+        if (format < 0) return EDIT_NO_MEMORY;
+        heading.paragraph_format = (uint16_t)format;
+    } else {
+        part_between(&editor->document, number, formatting->from, formatting->to, &start, &end);
+        if (number < formatting->to.paragraph && !paragraph_ends_in_break(paragraph)) {
+            format = changed_letters(editor, paragraph->mark_format, formatting->letter_values);
+            if (format < 0) return format;
+            heading.mark_format = (uint16_t)format;
+        }
+    }
+    runs = memory_resize(NULL, ((size_t)paragraph->run_count + 2) * sizeof *runs);
+    if (!runs) return EDIT_NO_MEMORY;
+    outcome = changed_runs(editor, paragraph, start, end, formatting->letter_values, runs, &count);
+    if (outcome == EDIT_DONE && count <= UINT16_MAX) {
+        heading.run_count = (uint16_t)count;
+        *result = paragraph_new(&heading, paragraph_links(paragraph), runs, paragraph_text(paragraph));
+    }
+    memory_free(runs);
+    return outcome == EDIT_DONE && !*result ? EDIT_NO_MEMORY : outcome;
+}
+
+/* 1 if two versions of a paragraph with the same text look the same. */
+static int same_looks(const Paragraph *first, const Paragraph *second) {
+    return first->run_count == second->run_count && first->mark_format == second->mark_format &&
+        first->paragraph_format == second->paragraph_format &&
+        memcmp(paragraph_runs(first), paragraph_runs(second), first->run_count * sizeof(LetterRun)) == 0;
+}
+
+/* 1 if a footnote is in the document: its text comes last then. */
+static int has_footnotes(const Document *document) {
+    size_t number, link;
+    for (number = document->paragraph_count; number--;)
+        for (link = 0; link < document->paragraphs[number]->link_count; ++link)
+            if (paragraph_links(document->paragraphs[number])[link].kind == NOTE_TEXT) return 1;
+    return 0;
+}
+
+/* Word can't keep a layout for the very last paragraph, which has no mark in the file. When that one is
+   given a layout, Word 5.5 puts a plain empty paragraph after it, and so does this. */
+static int needs_plain_end(const Document *document, const Formatting *formatting) {
+    return formatting->paragraph_values && formatting->to.paragraph + 1 == document->paragraph_count &&
+        !paragraph_ends_in_break(document->paragraphs[formatting->to.paragraph]) && !has_footnotes(document);
+}
+
+/* Changes all the paragraphs, or on a failure none of them. */
+static int format_paragraphs(Editor *editor, TextPlace cursor, const Formatting *formatting) {
+    Document *document = &editor->document;
+    const size_t first = formatting->from.paragraph, count = formatting->to.paragraph - first + 1;
+    const size_t letters = document->letter_formats.count, letter_bytes = document->letter_formats.bytes_used;
+    const size_t layouts = document->paragraph_formats.count, layout_bytes = document->paragraph_formats.bytes_used;
+    const size_t added = count + (size_t)needs_plain_end(document, formatting);
+    const Paragraph plain = {0};
+    Paragraph **fresh = memory_resize(NULL, added * sizeof *fresh);
+    size_t number;
+    int result = EDIT_DONE, changed = 0;
+    if (!fresh) return EDIT_NO_MEMORY;
+    memset(fresh, 0, added * sizeof *fresh);
+    for (number = 0; number < count && result == EDIT_DONE; ++number) {
+        result = formatted_paragraph(editor, first + number, formatting, fresh + number);
+        if (result == EDIT_DONE && !same_looks(fresh[number], document->paragraphs[first + number])) changed = 1;
+    }
+    if (result == EDIT_DONE && !changed) result = EDIT_NOTHING;
+    if (result == EDIT_DONE && added > count) {
+        fresh[count] = paragraph_new(&plain, NULL, NULL, NULL);
+        if (!fresh[count]) result = EDIT_NO_MEMORY;
+    }
+    if (result == EDIT_DONE)
+        result = commit_edit(editor, &cursor, cursor, first, count, fresh, added, SINGLE_STEP, 0, 0);
+    if (result != EDIT_DONE) {
+        for (number = 0; number < added; ++number) memory_free(fresh[number]);
+        document->letter_formats.count = letters; document->letter_formats.bytes_used = letter_bytes;
+        document->paragraph_formats.count = layouts; document->paragraph_formats.bytes_used = layout_bytes;
+    }
+    memory_free(fresh);
+    return result;
+}
+
+/* The format the next typed letter gets. */
+static unsigned next_letter_format(const Editor *editor, TextPlace place) {
+    if (editor->typing_format >= 0) return (unsigned)editor->typing_format;
+    return format_at(editor->document.paragraphs[place.paragraph], place.place ? place.place - 1 : 0);
+}
+
+int edit_format_letters(Editor *editor, TextPlace cursor, TextPlace from, TextPlace to, const int *values) {
+    Formatting formatting = {from, to, values, NULL};
+    if (from.paragraph == to.paragraph && from.place == to.place) {
+        const int format = changed_letters(editor, next_letter_format(editor, from), values);
+        if (format < 0) return format;
+        editor->typing_format = format;
+        editor->step_open = 0;
+        return EDIT_DONE;
+    }
+    return format_paragraphs(editor, cursor, &formatting);
+}
+
+int edit_format_paragraphs(Editor *editor, TextPlace cursor, size_t first, size_t last, const int *values) {
+    Formatting formatting = {{first, 0}, {last, 0}, NULL, values};
+    return format_paragraphs(editor, cursor, &formatting);
+}
+
+/* Adds one format's values to those found so far; different ones become MIXED. */
+static void gather_values(const FormatTable *table, unsigned format, int property_count, int *values, int *found) {
+    size_t length;
+    const uint8_t *bytes = format_bytes(table, format, &length);
+    int property;
+    for (property = 0; property < property_count; ++property) {
+        const int value = property_count == LETTER_PROPERTIES ? letter_property(bytes, length, property)
+                                                              : paragraph_property(bytes, length, property);
+        if (!*found) values[property] = value;
+        else if (values[property] != value) values[property] = MIXED;
+    }
+    *found = 1;
+}
+
+void edit_letter_values(const Editor *editor, TextPlace from, TextPlace to, int *values) {
+    const FormatTable *table = &editor->document.letter_formats;
+    size_t number, run;
+    int found = 0;
+    for (number = from.paragraph; number <= to.paragraph; ++number) {
+        const Paragraph *paragraph = editor->document.paragraphs[number];
+        size_t start, end, begin = 0;
+        part_between(&editor->document, number, from, to, &start, &end);
+        for (run = 0; run < paragraph->run_count; ++run) {
+            const size_t behind = begin + paragraph_runs(paragraph)[run].length;
+            if (start < end && begin < end && behind > start)
+                gather_values(table, paragraph_runs(paragraph)[run].format, LETTER_PROPERTIES, values, &found);
+            begin = behind;
+        }
+        /* Paragraph marks can't be seen, so they count only where there is nothing else. */
+        if (!found && number < to.paragraph && number + 1 == to.paragraph && !to.place)
+            gather_values(table, paragraph->mark_format, LETTER_PROPERTIES, values, &found);
+    }
+    if (!found) gather_values(table, next_letter_format(editor, from), LETTER_PROPERTIES, values, &found);
+}
+
+void edit_paragraph_values(const Editor *editor, size_t first, size_t last, int *values) {
+    int found = 0;
+    for (; first <= last; ++first)
+        gather_values(&editor->document.paragraph_formats, editor->document.paragraphs[first]->paragraph_format,
+                      PARAGRAPH_PROPERTIES, values, &found);
+}
+
 /* Undoes a whole group, swapping rather than allocating. */
 int edit_undo(Editor *editor, TextPlace *cursor) {
     Change *change;
-    editor->step_open = 0;
+    edit_cursor_moved(editor);
     if (!editor->done) return EDIT_NOTHING;
     do {
         change = editor->changes + --editor->done; swap_change(editor, change); *cursor = change->cursor_before;
@@ -394,7 +605,7 @@ int edit_undo(Editor *editor, TextPlace *cursor) {
 /* Redoes a whole group in its original order without allocating. */
 int edit_redo(Editor *editor, TextPlace *cursor) {
     Change *change;
-    editor->step_open = 0;
+    edit_cursor_moved(editor);
     if (editor->done == editor->change_count) return EDIT_NOTHING;
     do {
         change = editor->changes + editor->done++; swap_change(editor, change); *cursor = change->cursor_after;
@@ -403,7 +614,7 @@ int edit_redo(Editor *editor, TextPlace *cursor) {
 }
 
 /* Ends a typing or deletion sequence after cursor movement. */
-void edit_cursor_moved(Editor *editor) { editor->step_open = 0; }
+void edit_cursor_moved(Editor *editor) { editor->step_open = 0; editor->typing_format = -1; }
 
 /* Reports whether the current history boundary is the saved one. */
 int edit_unsaved(const Editor *editor) { return editor->saved_at != editor->done; }

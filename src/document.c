@@ -141,5 +141,6 @@ unsigned letter_look(const Document *document, unsigned letter_format) {
     if (marks & 0x05) look |= LOOK_UNDERLINE; /* Single or double. */
     if (marks & 0x02) look |= LOOK_STRIKE;
     if (marks & 0x80) look |= LOOK_HIDDEN;
+    if ((marks & 0x30) || (length > 5 && bytes[5])) look |= LOOK_CAPITALS_OR_RAISED;
     return look;
 }

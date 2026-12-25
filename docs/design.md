@@ -25,6 +25,9 @@ document open, while DOS and a disk cache leave about 2 MB on a PC with 4 MB.
   forgotten above 128 KB. Links (footnotes, bookmarks) are part of their paragraph and move with it.
   Deleting a footnote's number deletes the footnote.
 - **Saving** writes in small pieces to a temporary file beside the document, which then takes its place.
+- **Formatting** changes single properties inside Word's own bytes and leaves the others as they are. A layout
+  for the document's last paragraph adds a plain empty paragraph after it, as Word does.
+- **Boxes** are all one general box, filled in by the caller. Menus are fixed tables.
 - **The window** redraws only the rows that changed.
 - **The screen** has one small interface, `screen.h`, with a file for each system: straight into video
   memory on DOS, ncurses on Linux. PDCurses is not used.
@@ -41,7 +44,10 @@ Steps:
    file has the same contents as the C++ version's, nearly always the same bytes. On a 386 in
    DOSBox-X a letter takes 5 to 15 ms and saving NEWS.DOC 0.2 s, with about 270 KB in use. `EP.EXE` is
    102 KB.
-3. Menus, dialog boxes, letter and paragraph formatting.
+3. **Built:** menus, dialog boxes, selecting text, letter and paragraph formatting. Word 5.5 opened and saved
+   again a file with every one of these properties and kept them all. About 250 KB in use with NEWS.DOC;
+   `EP.EXE` is 120 KB. Not yet: fonts by name (they need a printer), text whose looks come from a style sheet
+   (step 5), and in Draft view space before and after paragraphs and justified lines.
 4. Pages, sections, columns, headers and footnotes.
 5. Style sheets.
 6. Search, bookmarks, pictures, settings and colours.

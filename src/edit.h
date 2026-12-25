@@ -2,6 +2,7 @@
 #define EP_EDIT_H
 /* Typing and deleting, with undo and redo. All changes to an open document go through here. */
 #include "document.h"
+#include "format.h"
 
 /* What happened. Below zero nothing was changed. */
 enum {
@@ -9,7 +10,8 @@ enum {
     EDIT_NOTHING = 0,       /* Nothing to do here, such as Backspace at the very beginning. */
     EDIT_NO_MEMORY = -1,
     EDIT_WRONG_LETTER = -2, /* The document's code page hasn't got this letter. */
-    EDIT_BLOCKED = -3       /* It would join the main text to a footnote, or one footnote to another. */
+    EDIT_BLOCKED = -3,      /* It would join the main text to a footnote, or one footnote to another. */
+    EDIT_STYLED = -4        /* A style sheet decides these looks, and those can't be read yet. */
 };
 
 /* One replacement of paragraphs. `kept` holds what isn't in the document now: the old paragraphs
@@ -29,6 +31,7 @@ typedef struct {
     size_t kept_bytes;     /* What all kept paragraphs take. */
     size_t saved_at;       /* `done` when the document was last saved, or NEVER_SAVED. */
     int step_open;         /* 1 while the next letter may still join the last step. */
+    int typing_format;     /* Letter format chosen for the next letter typed, or -1 for its neighbour's. */
 } Editor;
 #define NEVER_SAVED ((size_t)-1)
 /* The oldest steps are forgotten above this, but never the newest one. */
@@ -46,6 +49,17 @@ int edit_backspace(Editor *editor, TextPlace *cursor);
 int edit_delete(Editor *editor, TextPlace *cursor);
 int edit_undo(Editor *editor, TextPlace *cursor);
 int edit_redo(Editor *editor, TextPlace *cursor);
+
+/* Formatting. The places are in reading order; `values` has one entry for each property, MIXED for
+   those to leave alone. The cursor isn't moved. Each call that changes something is one undo step. */
+/* The letters from `from` up to `to`, with the paragraph marks between. If both are the same place, it
+   is for the next letter typed there instead, and no undo step. */
+int edit_format_letters(Editor *editor, TextPlace cursor, TextPlace from, TextPlace to, const int *values);
+/* If the document's last paragraph is among them, a plain empty one is added after it, as Word does. */
+int edit_format_paragraphs(Editor *editor, TextPlace cursor, size_t first, size_t last, const int *values);
+/* What the same letters or paragraphs have now: a value for each property, or MIXED. */
+void edit_letter_values(const Editor *editor, TextPlace from, TextPlace to, int *values);
+void edit_paragraph_values(const Editor *editor, size_t first, size_t last, int *values);
 
 void edit_cursor_moved(Editor *editor); /* The next letter starts a new undo step. */
 int edit_unsaved(const Editor *editor); /* 1 if the document differs from the saved one. */

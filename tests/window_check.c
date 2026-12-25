@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { HEIGHT = 25, WIDTH = 60, KEYS = 6000 };
+enum { HEIGHT = 25, WIDTH = 80, KEYS = 6000 };
 static struct { uint32_t letter; uint8_t colors; } cells[HEIGHT + 1][WIDTH], remembered[HEIGHT + 1][WIDTH];
 static int height = HEIGHT, step, keys_pressed, wrong;
 static int cursor_row, cursor_column, remembered_row, remembered_column;
@@ -35,7 +35,11 @@ void screen_write(int row, int column, const char *text, size_t length, uint8_t 
 
 static uint32_t random_key(void) {
     static const uint32_t others[] = {KEY_UP, KEY_DOWN, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_HOME, KEY_END, KEY_PAGE_UP,
-                                      KEY_PAGE_DOWN, KEY_CONTROL_HOME, KEY_CONTROL_END, 13, 9, 25, 26, 26};
+                                      KEY_PAGE_DOWN, KEY_CONTROL_HOME, KEY_CONTROL_END, KEY_SHIFT + KEY_UP, KEY_SHIFT + KEY_DOWN,
+                                      KEY_SHIFT + KEY_LEFT, KEY_SHIFT + KEY_RIGHT, KEY_SHIFT + KEY_HOME,
+                                      KEY_SHIFT + KEY_END, KEY_SHIFT + KEY_PAGE_UP, KEY_SHIFT + KEY_PAGE_DOWN,
+                                      KEY_SHIFT + KEY_CONTROL_HOME, KEY_SHIFT + KEY_CONTROL_END,
+                                      2, 21, 13, 9, 25, 26, 26};
     const int choice = rand() % 100;
     if (choice < 45) return (uint32_t)('a' + rand() % 26);
     if (choice < 58) return ' ';

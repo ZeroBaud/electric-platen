@@ -1,6 +1,6 @@
 # Electric Platen in C. "make" builds it for Linux, "make dos" for MS-DOS.
 # "make compare" checks reading and saving Word files against the C++ version, "make check" editing and undo.
-PARTS = memory document codepage word_read word_links word_write lines edit window main
+PARTS = memory document codepage word_read word_links word_write lines format edit menu box window main
 WARNINGS = -Wall -Wextra
 HEADERS = $(wildcard src/*.h)
 DOS_CC = i386-pc-msdosdjgpp-gcc

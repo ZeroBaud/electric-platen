@@ -141,6 +141,7 @@ static uint8_t video_colors(uint8_t colors) {
 /* ASCII letters need no code-page search; other letters use the shared table. */
 static unsigned video_byte(uint32_t letter) {
     int byte = letter < 128 ? (int)letter : byte_from_letter(letter, 437);
+    if (letter == 0x2193) return 25; /* The down arrow; video memory shows control bytes as pictures. */
     return byte < 32 || byte == 127 ? '?' : (unsigned)byte;
 }
 
@@ -236,20 +237,44 @@ uint32_t screen_key(void)
     }
     registers.h.ah = enhanced_keyboard ? 0x10 : 0x00;
     __dpmi_int(0x16, &registers);
+    /* IBM PS/2 and PC BIOS Interface Technical Reference, April 1987,
+       Scan Code/Character Code Combinations, section 4 (pp. 4-23 onward):
+       https://bitsavers.trailing-edge.com/pdf/ibm/pc/ps2/PS2_and_PC_BIOS_Interface_Technical_Reference_Apr87.pdf
+       Shift flags: BIOS data area 0040:0017 bits 0/1 (right/left Shift),
+       also Ralf Brown's Interrupt List, MEMORY.LST, table M0010. */
+    {
+        static const char alt_letters[] = "qwertyuiop";
+        static const char alt_middle[] = "asdfghjkl";
+        static const char alt_bottom[] = "zxcvbnm";
+        unsigned scan = registers.h.ah;
+        if (!registers.h.al) {
+            if (scan >= 0x10 && scan <= 0x19) return KEY_ALT + alt_letters[scan - 0x10];
+            if (scan >= 0x1e && scan <= 0x26) return KEY_ALT + alt_middle[scan - 0x1e];
+            if (scan >= 0x2c && scan <= 0x32) return KEY_ALT + alt_bottom[scan - 0x2c];
+            if (scan >= 0x78 && scan <= 0x80) return KEY_ALT + '1' + scan - 0x78;
+            if (scan == 0x81) return KEY_ALT + '0';
+            if (scan == 0x0f) return KEY_SHIFT + 9;
+            if (scan == 0x44) return KEY_F10;
+        }
+    }
     if (registers.h.al && (registers.h.al != 0xe0 || !registers.h.ah))
         return letter_from_byte(registers.h.al, 437);
-    switch (registers.h.ah) {
-    case 0x48: return KEY_UP;
-    case 0x50: return KEY_DOWN;
-    case 0x4b: return KEY_LEFT;
-    case 0x4d: return KEY_RIGHT;
-    case 0x47: return KEY_HOME;
-    case 0x4f: return KEY_END;
-    case 0x49: return KEY_PAGE_UP;
-    case 0x51: return KEY_PAGE_DOWN;
-    case 0x77: return KEY_CONTROL_HOME;
-    case 0x75: return KEY_CONTROL_END;
-    case 0x53: return KEY_DELETE;
-    default: return KEY_NONE;
+    {
+        uint32_t key, shifted = (_farpeekb(_dos_ds, 0x417) & 3) ? KEY_SHIFT : 0;
+        switch (registers.h.ah) {
+        case 0x48: key = KEY_UP; break;
+        case 0x50: key = KEY_DOWN; break;
+        case 0x4b: key = KEY_LEFT; break;
+        case 0x4d: key = KEY_RIGHT; break;
+        case 0x47: key = KEY_HOME; break;
+        case 0x4f: key = KEY_END; break;
+        case 0x49: key = KEY_PAGE_UP; break;
+        case 0x51: key = KEY_PAGE_DOWN; break;
+        case 0x77: key = KEY_CONTROL_HOME; break;
+        case 0x75: key = KEY_CONTROL_END; break;
+        case 0x53: return KEY_DELETE;
+        default: return KEY_NONE;
+        }
+        return key + shifted;
     }
 }

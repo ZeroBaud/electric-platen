@@ -24,7 +24,7 @@ See [where it stands](#where-it-stands).
 
 **Electric Platen is being written again in C**, because this version, in C++, needs too much
 memory for a DOS PC with 4 MB. Version 0.5.0 is no longer developed, but it is the one to use:
-the [C version](#the-c-version) can only type plain text into a Word file so far.
+the [C version](#the-c-version) can only type and do basic formatting in a Word file so far.
 
 ## Features
 
@@ -136,13 +136,14 @@ On a 386, some keys are still slower than in Word 5.5, mostly in long documents 
 ### The C version
 
 It is in the folder [`src`](src); the C++ version has moved to [`archive/cpp`](archive/cpp). The goal is the whole word processor, with a document open, in 2 MB on
-a DOS PC with 4 MB. Two steps are built: open a Word for DOS file, type in it with undo and redo, and
-save it. Formatting, footnotes and bookmarks in the file are kept, but there are no menus and nothing to
-select or format text with yet. With one of Word 5.5's sample documents open in DOSBox-X, it uses about
-270 KB; the C++ version used about 2.8 MB. It has not been tried on a real PC.
+a DOS PC with 4 MB. Three steps are built: open a Word for DOS file, type in it with undo and redo, format
+letters and paragraphs, and save it. Footnotes and bookmarks in the file are kept. There is no cut, copy and
+paste yet, and what the menus show in grey isn't built. With one of Word 5.5's sample documents open in DOSBox-X, it uses about
+250 KB; the C++ version used about 2.8 MB. It has not been tried on a real PC.
 
-`build/ep NAME.DOC` opens that file, or starts a new one if there is none. The keys are at the bottom of
-the screen: Ctrl+S saves, Ctrl+Q leaves, Ctrl+Z and Ctrl+Y undo and redo.
+`build/ep NAME.DOC` opens that file, or starts a new one if there is none. F10, Escape or
+Alt and a letter opens the menus. Shift with the cursor keys selects text. Ctrl+B is bold, Ctrl+U underline,
+Ctrl+S saves, Ctrl+Q leaves, Ctrl+Z and Ctrl+Y undo and redo.
 
 The steps to come are in the [design](docs/design.md#the-c-version).
 

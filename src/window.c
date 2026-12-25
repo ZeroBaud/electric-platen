@@ -4,6 +4,8 @@
 #include "lines.h"
 #include "memory.h"
 #include "word_file.h"
+#include "menu.h"
+#include "box.h"
 #include <string.h>
 
 typedef struct {
@@ -11,6 +13,8 @@ typedef struct {
     TextLine line;
     const Paragraph *paragraph;
     uint32_t signature;
+    size_t selected_start, selected_end;
+    int selected_mark;
     int valid;
 } Row;
 
@@ -21,6 +25,8 @@ typedef struct {
     char status[160];
     size_t status_length;
     int saved_mark;
+    TextPlace anchor, selection_cursor;
+    int selecting;
 } Window;
 
 /* Keep the line breaker's promised minimum width. */
@@ -117,14 +123,15 @@ static size_t place_at_column(const Paragraph *paragraph, TextLine line, int wan
     return place;
 }
 
-/* Give each requested character style its own ink, as in the viewer. */
+/* Give each letter style its own ink, the same as Word 5.5 does. */
 static uint8_t letter_colors(unsigned look) {
     int ink = LIGHT_GRAY;
     if (look & LOOK_BOLD) ink = WHITE;
-    if (look & LOOK_ITALIC) ink = YELLOW;
-    if (look & LOOK_UNDERLINE) ink = LIGHT_CYAN;
+    if (look & LOOK_ITALIC) ink = LIGHT_CYAN;
+    if (look & LOOK_UNDERLINE) ink = YELLOW;
     if (look & LOOK_STRIKE) ink = LIGHT_RED;
-    if (look & LOOK_HIDDEN) ink = DARK_GRAY;
+    if (look & LOOK_CAPITALS_OR_RAISED) ink = PINK;
+    if (look & LOOK_HIDDEN) ink = CYAN;
     return COLORS(ink, BLUE);
 }
 
@@ -141,16 +148,19 @@ static uint32_t render_line(const Document *document, const Row *record, int row
         size_t size, start = place;
         int run_column = column;
         unsigned format;
+        int selected = place >= record->selected_start && place < record->selected_end;
         uint8_t colors;
         uint32_t letter = letter_at(text, paragraph->text_length, place, &size);
         while (run_number < paragraph->run_count && run_end <= place)
             run_end += runs[run_number++].length;
         format = run_number && run_end > place ? runs[run_number - 1].format : paragraph->mark_format;
         colors = letter_colors(letter_look(document, format));
+        if (selected) colors = COLORS(colors >> 4, colors & 15);
         if (letter == LETTER_BREAK) {
+            signature = (signature ^ colors) * 16777619UL;
             signature = (signature ^ (uint32_t)(0x100 + paragraph->section)) * 16777619UL;
             if (paint) screen_fill(row, 0, width, paragraph->section ? 0x2550 : 0x2500,
-                                   COLORS(LIGHT_CYAN, BLUE));
+                                   selected ? COLORS(BLUE, LIGHT_CYAN) : COLORS(LIGHT_CYAN, BLUE));
             break;
         }
         if (letter >= 32 && !(letter >= 127 && letter < 160)) {
@@ -162,17 +172,22 @@ static uint32_t render_line(const Document *document, const Row *record, int row
                 ++column;
                 if (place >= record->line.end || (run_number && place >= run_end)) break;
                 letter = letter_at(text, paragraph->text_length, place, &size);
-            } while (letter >= 32 && !(letter >= 127 && letter < 160));
+            } while (letter >= 32 && !(letter >= 127 && letter < 160) &&
+                     selected == (place >= record->selected_start && place < record->selected_end));
             if (paint) screen_write(row, run_column, text + start, place - start, colors);
         } else {
             signature = (signature ^ letter) * 16777619UL;
             signature = (signature ^ colors) * 16777619UL;
             if (paint && letter != LETTER_TAB && letter != LETTER_NEW_LINE && letter != LETTER_SOFT_HYPHEN)
                 screen_letter(row, column, 0x00b7, colors);
+            if (paint && selected && letter == LETTER_TAB)
+                screen_fill(row, column, column_after(letter, column) - column, ' ', colors);
             column = column_after(letter, column);
             place += size;
         }
     }
+    signature = (signature ^ (uint32_t)record->selected_mark) * 16777619UL;
+    if (paint && record->selected_mark) screen_letter(row, column, ' ', COLORS(BLUE, LIGHT_GRAY));
     return signature;
 }
 
@@ -203,31 +218,56 @@ static void status_line(Window *window, const char *text) {
     window->status_length = length;
 }
 
+/* Clip the selection to this row, so unrelated rows keep their cached drawing. */
+static void row_selection(const Window *window, Row *record) {
+    TextPlace from = window->anchor, to = window->selection_cursor;
+    size_t paragraph = record->start.paragraph;
+    record->selected_start = record->selected_end = 0;
+    record->selected_mark = 0;
+    if (!window->selecting) return;
+    if (before(to, from)) { TextPlace swap = from; from = to; to = swap; }
+    if (paragraph < from.paragraph || paragraph > to.paragraph) return;
+    record->selected_start = from.paragraph == paragraph ? from.place : 0;
+    record->selected_end = to.paragraph == paragraph ? to.place : record->paragraph->text_length;
+    if (record->selected_start < record->line.start) record->selected_start = record->line.start;
+    if (record->selected_end > record->line.end) record->selected_end = record->line.end;
+    if (record->selected_start >= record->selected_end) record->selected_start = record->selected_end = 0;
+    record->selected_mark = (record->line.last && paragraph < to.paragraph &&
+                             !paragraph_ends_in_break(record->paragraph)) ||
+                            (record->line.end < record->line.next &&
+                             record->line.end >= (from.paragraph == paragraph ? from.place : 0) &&
+                             record->line.end < (to.paragraph == paragraph ? to.place : record->line.next));
+}
+
 /* Rebuild layout while skipping stable paragraphs and unchanged rendered rows. */
 static void draw_rows(Window *window, const Document *document) {
     TextPlace position = window->top;
     int row, repaint = before(window->top, window->drawn_top) || before(window->drawn_top, window->top);
-    for (row = 0; row < window->height - 2; ++row) {
+    for (row = 0; row < window->height - 3; ++row) {
         Row *old = &window->rows[row], fresh;
         memset(&fresh, 0, sizeof fresh);
         fresh.valid = 1;
         fresh.start = position;
         if (position.paragraph < document->paragraph_count) {
             fresh.paragraph = document->paragraphs[position.paragraph];
-            if (!repaint && old->valid && old->paragraph == fresh.paragraph && old->start.place == position.place) {
-                fresh.line = old->line;
+            int same_line = !repaint && old->valid && old->paragraph == fresh.paragraph &&
+                            old->start.place == position.place;
+            fresh.line = same_line ? old->line :
+                         line_from(document, fresh.paragraph, position.place, wrap_width(window->width));
+            row_selection(window, &fresh);
+            if (same_line && old->selected_start == fresh.selected_start &&
+                old->selected_end == fresh.selected_end && old->selected_mark == fresh.selected_mark)
                 fresh.signature = old->signature;
-            } else {
-                fresh.line = line_from(document, fresh.paragraph, position.place, wrap_width(window->width));
+            else {
                 int paint = repaint || !old->valid;
-                fresh.signature = render_line(document, &fresh, row + 1, window->width, paint);
+                fresh.signature = render_line(document, &fresh, row + 2, window->width, paint);
                 if (!paint && (old->signature != fresh.signature || !old->paragraph))
-                    render_line(document, &fresh, row + 1, window->width, 1);
+                    render_line(document, &fresh, row + 2, window->width, 1);
             }
             if (!fresh.line.last) position.place = fresh.line.next;
             else { ++position.paragraph; position.place = 0; }
         } else if (!old->valid || old->paragraph)
-            screen_fill(row + 1, 0, window->width, ' ', COLORS(LIGHT_GRAY, BLUE));
+            screen_fill(row + 2, 0, window->width, ' ', COLORS(LIGHT_GRAY, BLUE));
         *old = fresh;
     }
     window->drawn_top = window->top;
@@ -236,11 +276,11 @@ static void draw_rows(Window *window, const Document *document) {
 /* Keep the cursor visible, moving the top by only the necessary lines. */
 static int reveal(Window *window, const Document *document, TextPlace line) {
     TextPlace scan;
-    int row, count = window->height - 2;
+    int row, count = window->height - 3;
     if (before(line, window->top)) window->top = line;
     scan = window->top;
     for (row = 0; row < count; ++row) {
-        if (!before(scan, line)) return row + 1;
+        if (!before(scan, line)) return row + 2;
         Row *record = &window->rows[row];
         if (record->valid && record->start.paragraph == scan.paragraph &&
             record->start.place == scan.place && record->paragraph == document->paragraphs[scan.paragraph]) {
@@ -255,11 +295,11 @@ static int reveal(Window *window, const Document *document, TextPlace line) {
         if (!forward(document, &scan, wrap_width(window->width))) break;
         forward(document, &window->top, wrap_width(window->width));
     }
-    if (!before(scan, line)) return count;
+    if (!before(scan, line)) return count + 1;
     window->top = line;
     for (row = 1; row < count; ++row)
         if (!backward(document, &window->top, wrap_width(window->width))) break;
-    return row;
+    return row + 1;
 }
 
 /* Move the cursor by keys, remembering the column through vertical moves. */
@@ -270,7 +310,7 @@ static int move_cursor(Window *window, const Document *document, TextPlace *curs
     int vertical = key == KEY_UP || key == KEY_DOWN || key == KEY_PAGE_UP || key == KEY_PAGE_DOWN;
     size_t size;
     if (vertical) {
-        int steps = key == KEY_UP || key == KEY_DOWN ? 1 : window->height - 2;
+        int steps = key == KEY_UP || key == KEY_DOWN ? 1 : window->height - 3;
         if (window->wanted_column < 0) window->wanted_column = cursor_column(paragraph, layout, cursor->place);
         while (steps-- > 0) {
             if (key == KEY_UP || key == KEY_PAGE_UP) {
@@ -332,7 +372,7 @@ static void retain_suffix(Window *window, const Document *document, TextPlace ol
                            TextPlace seed, size_t old_length) {
     const Paragraph *paragraph = document->paragraphs[old_cursor.paragraph];
     size_t number;
-    for (number = 0; number < (size_t)(window->height - 2); ++number) {
+    for (number = 0; number < (size_t)(window->height - 3); ++number) {
         Row *record = &window->rows[number];
         if (!record->valid || record->start.paragraph != old_cursor.paragraph) continue;
         if (seed.paragraph == old_cursor.paragraph &&
@@ -351,16 +391,16 @@ static void retain_suffix(Window *window, const Document *document, TextPlace ol
 /* Allocate only the visible records, invalidating them on a resize. */
 static int resize_window(Window *window, int height, int width) {
     Row *records;
-    if (height < 3 || width < 1) return 0;
-    records = memory_resize(window->rows, (size_t)(height - 2) * sizeof *records);
+    if (height < 25 || width < 80) return 0;
+    records = memory_resize(window->rows, (size_t)(height - 3) * sizeof *records);
     if (!records) return 0;
     window->rows = records;
-    memset(records, 0, (size_t)(height - 2) * sizeof *records);
+    memset(records, 0, (size_t)(height - 3) * sizeof *records);
     window->height = height;
     window->width = width;
     window->saved_mark = -1;
     window->status_length = 0;
-    screen_fill(0, 0, width, ' ', COLORS(BLACK, LIGHT_GRAY));
+    menu_bar_draw();
     screen_fill(height - 1, 0, width, ' ', COLORS(BLACK, LIGHT_GRAY));
     return 1;
 }
@@ -376,24 +416,66 @@ static void draw_window(Window *window, Editor *editor, const char *path, TextPl
                                  line.place, wrap_width(window->width));
     int column = cursor_column(editor->document.paragraphs[cursor.paragraph], layout, cursor.place);
     if (unsaved != window->saved_mark) {
-        size_t name_length = strlen(path);
-        screen_write(0, 1, path, name_length, COLORS(BLACK, LIGHT_GRAY));
-        if (name_length + 1 < (size_t)window->width)
-            screen_letter(0, (int)name_length + 1, unsaved ? '*' : ' ', COLORS(BLACK, LIGHT_GRAY));
-        else if (unsaved) screen_letter(0, window->width - 1, '*', COLORS(BLACK, LIGHT_GRAY));
+        const char *name = path, *scan;
+        size_t name_length;
+        int column;
+        for (scan = path; *scan; ++scan) if (*scan == '/' || *scan == '\\') name = scan + 1;
+        name_length = strlen(name);
+        if (name_length > (size_t)window->width - 4) name_length = (size_t)window->width - 4;
+        column = (window->width - (int)name_length - unsaved) / 2;
+        screen_fill(1, 0, window->width, 0x2550, COLORS(BLACK, CYAN));
+        screen_write(1, column, name, name_length, COLORS(BLACK, CYAN));
+        screen_letter(1, column - 1, ' ', COLORS(BLACK, CYAN));
+        screen_letter(1, column + (int)name_length + unsaved, ' ', COLORS(BLACK, CYAN));
+        if (unsaved) screen_letter(1, column + (int)name_length, '*', COLORS(BLACK, CYAN));
         window->saved_mark = unsaved;
     }
     draw_rows(window, &editor->document);
     memcpy(status, keys, length);
     length += decimal(status + length, cursor.paragraph + 1);
     memcpy(status + length, " Line ", 6); length += 6;
-    length += decimal(status + length, (size_t)row);
+    length += decimal(status + length, (size_t)(row - 1));
     memcpy(status + length, " Col ", 5); length += 5;
     length += decimal(status + length, (size_t)column + 1);
     status[length] = 0;
     status_line(window, message ? message : status);
     screen_cursor(row, column < window->width ? column : window->width - 1);
     screen_show();
+}
+
+typedef struct { Window *window; Editor *editor; const char *path; TextPlace cursor; } Overlay;
+
+/* Restore the document after a menu or box has covered its cached rows. */
+static void redraw_overlay(void *context) {
+    Overlay *overlay = context;
+    Window *window = overlay->window;
+    int height, width, row;
+    TextPlace line;
+    screen_size(&height, &width);
+    if (!resize_window(window, height, width)) return;
+    window->top = containing(&overlay->editor->document, window->top,
+                             (TextPlace){ window->top.paragraph, 0 }, wrap_width(width));
+    line = containing(&overlay->editor->document, overlay->cursor, window->top, wrap_width(width));
+    row = reveal(window, &overlay->editor->document, line);
+    draw_window(window, overlay->editor, overlay->path, overlay->cursor, line, row, NULL);
+}
+
+/* The form helpers are grouped after the editing loop. */
+static int format_box(Editor *editor, TextPlace cursor, TextPlace from, TextPlace to, int paragraphs);
+
+/* Explain formatting failures consistently for shortcuts and both forms. */
+static void format_message(int result, const char **message) {
+    if (result == EDIT_STYLED) *message = "A style sheet sets these looks; they can't be changed yet.";
+    if (result == EDIT_NO_MEMORY) *message = "Not enough memory.";
+}
+
+/* Switch a property on when at least one selected letter does not have it. */
+static int toggle_letters(Editor *editor, TextPlace cursor, TextPlace from, TextPlace to, int property) {
+    int values[LETTER_PROPERTIES], common[LETTER_PROPERTIES], number;
+    edit_letter_values(editor, from, to, common);
+    for (number = 0; number < LETTER_PROPERTIES; ++number) values[number] = MIXED;
+    values[property] = common[property] != 1;
+    return edit_format_letters(editor, cursor, from, to, values);
 }
 
 /* Edit until Ctrl+Q, keeping messages until the next key and confirming unsaved work. */
@@ -412,7 +494,7 @@ void window_run(Editor *editor, const char *path) {
         if (height != window.height || width != window.width) {
             if (!resize_window(&window, height, width)) {
                 if (!window.rows) {
-                    const char *failure = "Can't make room for the editing window.";
+                    const char *failure = "The screen must have at least 80 columns and 25 rows.";
                     screen_write(0, 0, failure, strlen(failure), COLORS(BLACK, LIGHT_GRAY));
                     screen_show();
                     screen_key();
@@ -429,6 +511,7 @@ void window_run(Editor *editor, const char *path) {
         }
         line = containing(&editor->document, cursor, line, wrap_width(width));
         row = reveal(&window, &editor->document, line);
+        window.selection_cursor = cursor;
         draw_window(&window, editor, path, cursor, line, row, message);
         key = screen_key();
         message = NULL;
@@ -443,13 +526,49 @@ void window_run(Editor *editor, const char *path) {
             }
             continue;
         }
+        if (menu_for_key(key) >= 0) {
+            int usable[COMMANDS] = { 0, 1, 1, 0, 0, 1, 1 };
+            Overlay overlay = { &window, editor, path, cursor };
+            int command;
+            usable[COMMAND_UNDO] = editor->done != 0;
+            usable[COMMAND_REDO] = editor->done < editor->change_count;
+            command = menu_run(key, usable, redraw_overlay, &overlay);
+            redraw_overlay(&overlay);
+            line = (TextPlace){ cursor.paragraph, 0 };
+            if (command == COMMAND_CHARACTER || command == COMMAND_PARAGRAPH) {
+                TextPlace from = window.selecting ? window.anchor : cursor, to = cursor;
+                if (before(to, from)) { TextPlace swap = from; from = to; to = swap; }
+                format_message(format_box(editor, cursor, from, to, command == COMMAND_PARAGRAPH), &message);
+                redraw_overlay(&overlay);
+                continue;
+            }
+            if (command == COMMAND_NONE) continue;
+            if (command == COMMAND_SAVE) key = 19;
+            if (command == COMMAND_EXIT) key = 17;
+            if (command == COMMAND_UNDO) key = 26;
+            if (command == COMMAND_REDO) key = 25;
+        }
+        if (key == 2 || key == 21) {
+            TextPlace from = window.selecting ? window.anchor : cursor, to = cursor;
+            if (before(to, from)) { TextPlace swap = from; from = to; to = swap; }
+            format_message(toggle_letters(editor, cursor, from, to, key == 2 ? BOLD : UNDERLINE), &message);
+            continue;
+        }
         if (key == 17) {
             if (!edit_unsaved(editor)) break;
             asking = 1;
             message = "Save changes? Y/N, Esc stays";
         } else if (key == 19) save_document(editor, path, &message);
-        else if (move_cursor(&window, &editor->document, &cursor, line, key)) edit_cursor_moved(editor);
+        else if ((key >= KEY_UP && key <= KEY_CONTROL_END) ||
+                 (key >= KEY_SHIFT + KEY_UP && key <= KEY_SHIFT + KEY_CONTROL_END)) {
+            int shifted = key >= KEY_SHIFT;
+            if (shifted && !window.selecting) window.anchor = cursor;
+            window.selecting = shifted;
+            move_cursor(&window, &editor->document, &cursor, line, shifted ? key - KEY_SHIFT : key);
+            edit_cursor_moved(editor);
+        }
         else if (key != 27 && key != KEY_NONE && key != KEY_RESIZED) {
+            window.selecting = 0;
             /* The line before may gain a word when this one changes, and Backspace at the start of
                a line changes the line before. So start two lines up. */
             backward(&editor->document, &line, wrap_width(width));
@@ -474,4 +593,175 @@ void window_run(Editor *editor, const char *path) {
         }
     }
     memory_free(window.rows);
+}
+
+/* The character form uses printer-independent font numbers for now. */
+static const char *const position_choices[] = { "Normal", "Superscript +3 pt", "Subscript -3 pt", NULL };
+static const char *const alignment_choices[] = { "Left", "Center", "Right", "Justified", NULL };
+static const char *const indent_choices[] = { "0\"", "0.25\"", "0.5\"", "1\"", NULL };
+static const char *const first_choices[] = { "0\"", "0.25\"", "0.5\"", "-0.25\"", "-0.5\"", NULL };
+static const char *const spacing_choices[] = { "Single", "1.5 lines", "Double", "Auto", NULL };
+static const char *const space_choices[] = { "0 pt", "6 pt", "12 pt", "24 pt", NULL };
+static const int character_properties[] = {
+    FONT_NUMBER, SIZE_HALF_POINTS, BOLD, ITALIC, UNDERLINE, DOUBLE_UNDERLINE,
+    STRIKE, SMALL_CAPITALS, CAPITALS, HIDDEN, RAISED_HALF_POINTS
+};
+
+/* Read an unsigned font number, accepting the displayed Font prefix too. */
+static int font_value(const char *text, int *value) {
+    int digits = 0, result = 0;
+    if (!strncmp(text, "Font ", 5)) text += 5;
+    while (*text >= '0' && *text <= '9') {
+        if (result > 6553) return 0;
+        result = result * 10 + *text++ - '0';
+        ++digits;
+    }
+    if (!digits || *text) return 0;
+    *value = result;
+    return letter_property_allowed(FONT_NUMBER, result);
+}
+
+/* Translate a character field without using floating point. */
+static int character_value(int field, const char *text, int *value) {
+    int property = character_properties[field], twips, choice;
+    if (property == FONT_NUMBER) return font_value(text, value);
+    if (property == RAISED_HALF_POINTS) {
+        for (choice = 0; position_choices[choice]; ++choice)
+            if (!strcmp(text, position_choices[choice])) {
+                *value = choice == 0 ? 0 : choice == 1 ? 6 : -6;
+                return 1;
+            }
+    }
+    if (property == SIZE_HALF_POINTS || property == RAISED_HALF_POINTS) {
+        if (!measurement_read(text, "pt", &twips) || twips % 10) return 0;
+        *value = twips / 10;
+    } else *value = !strcmp(text, "On");
+    return (property != SIZE_HALF_POINTS || *value >= 2) && letter_property_allowed(property, *value);
+}
+
+/* Validate typed character values before allowing OK. */
+static int character_allowed(int field, const char *text) {
+    int value;
+    return character_value(field, text, &value);
+}
+
+/* Translate a paragraph field using the measurement interface's usual units. */
+static int paragraph_value(int field, const char *text, int *value) {
+    int choice;
+    if (field == ALIGNMENT) {
+        for (choice = 0; alignment_choices[choice]; ++choice)
+            if (!strcmp(text, alignment_choices[choice])) { *value = choice; return 1; }
+        return 0;
+    }
+    if (field == KEEP_TOGETHER || field == KEEP_WITH_NEXT) *value = !strcmp(text, "On");
+    else if (field == LINE_SPACING && !strcmp(text, "Auto")) *value = SPACING_AUTO;
+    else if (field == LINE_SPACING && !strcmp(text, "Single")) *value = ONE_LINE;
+    else if (field == LINE_SPACING && !strcmp(text, "Double")) *value = 2 * ONE_LINE;
+    else if (!measurement_read(text, field >= INDENT_LEFT && field <= INDENT_FIRST ? "in" :
+                                field == LINE_SPACING ? "li" : "pt", value)) return 0;
+    return paragraph_property_allowed(field, *value);
+}
+
+/* Validate typed paragraph measurements and named spacings. */
+static int paragraph_allowed(int field, const char *text) {
+    int value;
+    return paragraph_value(field, text, &value);
+}
+
+/* Set up one caller-owned field with an empty mixed value. */
+static void setup_field(BoxField *field, const char *label, const char *heading, int kind,
+                        const char *const *choices, int (*allowed)(int, const char *)) {
+    memset(field, 0, sizeof *field);
+    field->label = label;
+    field->heading = heading;
+    field->kind = kind;
+    field->choices = choices;
+    field->allowed = allowed;
+}
+
+/* Fill the character form from common values while leaving mixed fields empty. */
+static void character_fields(BoxField *fields, const int *common) {
+    static const char *const labels[] = {
+        "&Font number", "&Size in points", "&Bold", "&Italic", "&Underline", "&Double underline",
+        "S&trikethrough", "S&mall capitals", "&All capitals", "&Hidden", "&Position"
+    };
+    int field;
+    for (field = 0; field < LETTER_PROPERTIES; ++field) {
+        int property = character_properties[field], value = common[property];
+        int numeric = property == FONT_NUMBER || property == SIZE_HALF_POINTS || property == RAISED_HALF_POINTS;
+        setup_field(&fields[field], labels[field], NULL, numeric ? FIELD_TEXT : FIELD_CHECK,
+                    property == RAISED_HALF_POINTS ? position_choices : NULL, numeric ? character_allowed : NULL);
+        if (value == MIXED) continue;
+        if (property == FONT_NUMBER) {
+            size_t length;
+            strcpy(fields[field].value, "Font ");
+            length = decimal(fields[field].value + 5, (size_t)value);
+            fields[field].value[5 + length] = 0;
+        } else if (property == SIZE_HALF_POINTS) points_write(fields[field].value, value * 10);
+        else if (property == RAISED_HALF_POINTS) {
+            if (value == 0 || value == 6 || value == -6)
+                strcpy(fields[field].value, position_choices[value == 0 ? 0 : value == 6 ? 1 : 2]);
+            else points_write(fields[field].value, value * 10);
+        } else strcpy(fields[field].value, value ? "On" : "Off");
+    }
+}
+
+/* Fill the paragraph form with the same measurements and keeps as the earlier editor. */
+static void paragraph_fields(BoxField *fields, const int *common) {
+    static const char *const labels[] = {
+        "&Alignment", "&Left", "&Right", "&First line", "Between line&s", "&Before the paragraph",
+        "Af&ter the paragraph", "&Keep its lines on one page", "Keep with the &next paragraph"
+    };
+    int field;
+    for (field = 0; field < PARAGRAPH_PROPERTIES; ++field) {
+        int value = common[field];
+        const char *heading = field == INDENT_LEFT ? "Indents" : field == LINE_SPACING ? "Spacing" :
+                              field == KEEP_TOGETHER ? "Page breaks" : NULL;
+        const char *const *choices = field == ALIGNMENT ? alignment_choices : field == INDENT_FIRST ? first_choices :
+                                    field <= INDENT_RIGHT ? indent_choices : field == LINE_SPACING ? spacing_choices :
+                                    field <= SPACE_AFTER ? space_choices : NULL;
+        setup_field(&fields[field], labels[field], heading,
+                    field == ALIGNMENT ? FIELD_CHOICE : field >= KEEP_TOGETHER ? FIELD_CHECK : FIELD_TEXT,
+                    choices, field > ALIGNMENT && field < KEEP_TOGETHER ? paragraph_allowed : NULL);
+        if (value == MIXED) continue;
+        if (field == ALIGNMENT) strcpy(fields[field].value, alignment_choices[value]);
+        else if (field >= KEEP_TOGETHER) strcpy(fields[field].value, value ? "On" : "Off");
+        else if (field <= INDENT_FIRST) inches_write(fields[field].value, value);
+        else if (field == LINE_SPACING && value == SPACING_AUTO) strcpy(fields[field].value, "Auto");
+        else if (field == LINE_SPACING && value == ONE_LINE) strcpy(fields[field].value, "Single");
+        else if (field == LINE_SPACING && value == ONE_LINE * 3 / 2) strcpy(fields[field].value, "1.5 lines");
+        else if (field == LINE_SPACING && value == ONE_LINE * 2) strcpy(fields[field].value, "Double");
+        else points_write(fields[field].value, value);
+    }
+}
+
+/* Submit just the changed fields together as one formatting operation. */
+static int format_box(Editor *editor, TextPlace cursor, TextPlace from, TextPlace to, int paragraphs) {
+    BoxField fields[MOST_PROPERTIES];
+    int values[MOST_PROPERTIES], common[MOST_PROPERTIES], field;
+    int count = paragraphs ? (int)PARAGRAPH_PROPERTIES : (int)LETTER_PROPERTIES;
+    if (paragraphs) {
+        edit_paragraph_values(editor, from.paragraph, to.paragraph, common);
+        paragraph_fields(fields, common);
+    } else {
+        edit_letter_values(editor, from, to, common);
+        character_fields(fields, common);
+    }
+    if (!box_fields(paragraphs ? "Format Paragraph" : "Format Character", fields, count,
+                    paragraphs ? "You can type any size, such as 2 cm or 18 pt. Arrows show the usual ones." :
+                                 "A field left empty stays as it is in the text.")) return EDIT_NOTHING;
+    for (field = 0; field < MOST_PROPERTIES; ++field) values[field] = MIXED;
+    for (field = 0; field < count; ++field) {
+        int value;
+        if (!fields[field].changed || !*fields[field].value) continue;
+        if (paragraphs && paragraph_value(field, fields[field].value, &value)) values[field] = value;
+        else if (!paragraphs && character_value(field, fields[field].value, &value))
+            values[character_properties[field]] = value;
+    }
+    for (field = 0; field < count && values[field] == MIXED; ++field) {}
+    if (field == count) return EDIT_NOTHING;
+    if (paragraphs) return edit_format_paragraphs(editor, cursor, from.paragraph, to.paragraph, values);
+    if (values[CAPITALS] == 1) values[SMALL_CAPITALS] = 0;
+    else if (values[SMALL_CAPITALS] == 1) values[CAPITALS] = 0;
+    return edit_format_letters(editor, cursor, from, to, values);
 }

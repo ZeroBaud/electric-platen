@@ -150,6 +150,40 @@ static void move_cursor(const Document *document, TextPlace *cursor) {
     if (cursor->place && text[cursor->place - 1] == LETTER_BREAK) --cursor->place;
 }
 
+/* Sets one random property and checks that the text has it afterwards, and nothing else is different. */
+static const char *random_formatting(Editor *editor, TextPlace cursor) {
+    TextPlace from = cursor, to;
+    int values[MOST_PROPERTIES], before[MOST_PROPERTIES], after[MOST_PROPERTIES], result, number, property;
+    const int letters = (random_number() >> 16) % 3 != 0;
+    for (number = 0; number < MOST_PROPERTIES; ++number) values[number] = MIXED;
+    move_cursor(&editor->document, &to);
+    if (to.paragraph > cursor.paragraph + 6 || (random_number() >> 16) % 4 == 0) to = cursor;
+    if (to.paragraph < from.paragraph || (to.paragraph == from.paragraph && to.place < from.place)) { from = to; to = cursor; }
+    if (to.paragraph > from.paragraph + 6) from = to;
+    if (letters) {
+        property = (int)((random_number() >> 16) % LETTER_PROPERTIES);
+        values[property] = property == SIZE_HALF_POINTS ? 1 + (int)((random_number() >> 16) % 255) :
+            property == RAISED_HALF_POINTS ? (int)((random_number() >> 16) % 256) - 128 : (int)((random_number() >> 16) % 2);
+        edit_letter_values(editor, from, to, before);
+        result = edit_format_letters(editor, cursor, from, to, values);
+        edit_letter_values(editor, from, to, after);
+        if (property == CAPITALS || property == SMALL_CAPITALS) /* One switches the other off. */
+            before[CAPITALS + SMALL_CAPITALS - property] = after[CAPITALS + SMALL_CAPITALS - property];
+    } else {
+        property = (int)((random_number() >> 16) % PARAGRAPH_PROPERTIES);
+        values[property] = property >= INDENT_LEFT && property <= SPACE_AFTER ? (int)((random_number() >> 16) % 3000) : 1;
+        edit_paragraph_values(editor, from.paragraph, to.paragraph, before);
+        result = edit_format_paragraphs(editor, cursor, from.paragraph, to.paragraph, values);
+        edit_paragraph_values(editor, from.paragraph, to.paragraph, after);
+    }
+    if (result == EDIT_STYLED) return NULL;
+    if (result < 0) return "formatting refused";
+    if (after[property] != values[property]) return "formatting not applied";
+    for (number = 0; number < (letters ? (int)LETTER_PROPERTIES : (int)PARAGRAPH_PROPERTIES); ++number)
+        if (number != property && before[number] != after[number]) return "formatting changed something else";
+    return NULL;
+}
+
 /* Exercises mostly typing, with consecutive deletion, splits, history and cursor movement. */
 static const char *random_edits(Editor *editor, TextPlace *cursor) {
     size_t step;
@@ -167,6 +201,7 @@ static const char *random_edits(Editor *editor, TextPlace *cursor) {
         else if (action < 83) result = edit_enter(editor, cursor);
         else if (action < 89) result = edit_undo(editor, cursor);
         else if (action < 93) result = edit_redo(editor, cursor);
+        else if (action < 95) { if ((problem = random_formatting(editor, *cursor)) != NULL) return problem; }
         else { move_cursor(&editor->document, cursor); edit_cursor_moved(editor); }
         if (result == EDIT_NO_MEMORY) return "edit ran out of memory";
         if (result < 0 && result != EDIT_BLOCKED) return "unexpected edit refusal";

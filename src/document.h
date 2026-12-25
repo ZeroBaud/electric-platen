@@ -102,6 +102,6 @@ uint32_t letter_at(const char *text, size_t length, size_t place, size_t *size);
 size_t put_letter(char *text, uint32_t letter);
 
 /* What a letter's formatting asks of the screen. */
-enum { LOOK_BOLD = 1, LOOK_ITALIC = 2, LOOK_UNDERLINE = 4, LOOK_STRIKE = 8, LOOK_HIDDEN = 16 };
+enum { LOOK_BOLD = 1, LOOK_ITALIC = 2, LOOK_UNDERLINE = 4, LOOK_STRIKE = 8, LOOK_HIDDEN = 16, LOOK_CAPITALS_OR_RAISED = 32 };
 unsigned letter_look(const Document *document, unsigned letter_format);
 #endif

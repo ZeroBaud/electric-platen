@@ -11,7 +11,12 @@ enum { TERMINAL_UP = KEY_UP, TERMINAL_DOWN = KEY_DOWN,
        TERMINAL_HOME = KEY_HOME, TERMINAL_END = KEY_END,
        TERMINAL_PAGE_UP = KEY_PPAGE, TERMINAL_PAGE_DOWN = KEY_NPAGE,
        TERMINAL_RESIZED = KEY_RESIZE, TERMINAL_DELETE = KEY_DC,
-       TERMINAL_CONTROL_HOME = 0x600, TERMINAL_CONTROL_END };
+       TERMINAL_F10 = KEY_F(10), TERMINAL_BACK_TAB = KEY_BTAB,
+       TERMINAL_SHIFT_LEFT = KEY_SLEFT, TERMINAL_SHIFT_RIGHT = KEY_SRIGHT,
+       TERMINAL_SHIFT_HOME = KEY_SHOME, TERMINAL_SHIFT_END = KEY_SEND,
+       TERMINAL_CONTROL_HOME = 0x600, TERMINAL_CONTROL_END,
+       TERMINAL_SHIFT_UP, TERMINAL_SHIFT_DOWN, TERMINAL_SHIFT_PAGE_UP, TERMINAL_SHIFT_PAGE_DOWN,
+       TERMINAL_SHIFT_CONTROL_HOME, TERMINAL_SHIFT_CONTROL_END };
 #undef KEY_UP
 #undef KEY_DOWN
 #undef KEY_LEFT
@@ -42,6 +47,7 @@ int screen_open(void)
         screen_close();
         return 0;
     }
+    set_escdelay(25); /* A lone Escape must not wait for curses' one-second default. */
     saved_cursor = curs_set(0);
     color_count = 0;
     if (has_colors() && start_color() != ERR) {
@@ -53,6 +59,20 @@ int screen_open(void)
                 init_pair((short)(1 + background * color_count + foreground),
                           terminal_colors[foreground], terminal_colors[background]);
     }
+    define_key("\033[A", TERMINAL_UP);
+    define_key("\033[B", TERMINAL_DOWN);
+    define_key("\033[C", TERMINAL_RIGHT);
+    define_key("\033[D", TERMINAL_LEFT);
+    define_key("\033[1;2A", TERMINAL_SHIFT_UP);
+    define_key("\033[1;2B", TERMINAL_SHIFT_DOWN);
+    define_key("\033[1;2C", TERMINAL_SHIFT_RIGHT);
+    define_key("\033[1;2D", TERMINAL_SHIFT_LEFT);
+    define_key("\033[1;2H", TERMINAL_SHIFT_HOME);
+    define_key("\033[1;2F", TERMINAL_SHIFT_END);
+    define_key("\033[5;2~", TERMINAL_SHIFT_PAGE_UP);
+    define_key("\033[6;2~", TERMINAL_SHIFT_PAGE_DOWN);
+    define_key("\033[1;6H", TERMINAL_SHIFT_CONTROL_HOME);
+    define_key("\033[1;6F", TERMINAL_SHIFT_CONTROL_END);
     /* Common xterm forms and terminfo's control-modified Home and End. */
     define_key("\033[1;5H", TERMINAL_CONTROL_HOME);
     define_key("\033[1;5F", TERMINAL_CONTROL_END);
@@ -166,8 +186,37 @@ uint32_t screen_key(void)
     for (;;) {
         result = wget_wch(stdscr, &key);
         if (result == ERR) return KEY_NONE;
-        if (result == OK) return key == '\n' ? 13 : (uint32_t)key;
+        if (result == OK) {
+            if (key == 27) {
+                wint_t following;
+                int next;
+                wtimeout(stdscr, 25);
+                next = wget_wch(stdscr, &following);
+                wtimeout(stdscr, -1);
+                if (next == OK && ((following >= 'a' && following <= 'z') ||
+                                  (following >= 'A' && following <= 'Z') ||
+                                  (following >= '0' && following <= '9'))) {
+                    if (following >= 'A' && following <= 'Z') following += 'a' - 'A';
+                    return KEY_ALT + (uint32_t)following;
+                }
+                if (next == OK) unget_wch(following);
+                else if (next == KEY_CODE_YES) ungetch((int)following);
+            }
+            return key == '\n' ? 13 : (uint32_t)key;
+        }
         switch (key) {
+        case TERMINAL_F10: return KEY_F10;
+        case TERMINAL_BACK_TAB: return KEY_SHIFT + 9;
+        case TERMINAL_SHIFT_UP: return KEY_SHIFT + KEY_UP;
+        case TERMINAL_SHIFT_DOWN: return KEY_SHIFT + KEY_DOWN;
+        case TERMINAL_SHIFT_LEFT: return KEY_SHIFT + KEY_LEFT;
+        case TERMINAL_SHIFT_RIGHT: return KEY_SHIFT + KEY_RIGHT;
+        case TERMINAL_SHIFT_HOME: return KEY_SHIFT + KEY_HOME;
+        case TERMINAL_SHIFT_END: return KEY_SHIFT + KEY_END;
+        case TERMINAL_SHIFT_PAGE_UP: return KEY_SHIFT + KEY_PAGE_UP;
+        case TERMINAL_SHIFT_PAGE_DOWN: return KEY_SHIFT + KEY_PAGE_DOWN;
+        case TERMINAL_SHIFT_CONTROL_HOME: return KEY_SHIFT + KEY_CONTROL_HOME;
+        case TERMINAL_SHIFT_CONTROL_END: return KEY_SHIFT + KEY_CONTROL_END;
         case TERMINAL_UP: return KEY_UP;
         case TERMINAL_DOWN: return KEY_DOWN;
         case TERMINAL_LEFT: return KEY_LEFT;
