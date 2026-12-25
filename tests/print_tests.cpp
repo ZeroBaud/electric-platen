@@ -1,5 +1,6 @@
 // The print engine: what stands where on the paper.
 #include "core/editor.hpp"
+#include "core/picture_image.hpp"
 #include "core/print_pages.hpp"
 #include "core/textio.hpp"
 #include "core/utf8.hpp"
@@ -186,6 +187,60 @@ void real_widths() {
     require(rejected, "a font needs some width");
 }
 
+// The screen breaks its lines where paper does, one cell to a letter, and goes on doing so while typing.
+void breaks_on_screen() {
+    const auto pdf = std::make_shared<const PrinterDescription>(parse_printer(read_file(std::string(EP_PRINTERS) + "/pdf.epf")));
+    const auto starts = [](const Layout& layout) {
+        std::vector<std::pair<size_t, size_t>> places;
+        for (const auto& line : layout.lines()) if (!line.blank) places.emplace_back(line.paragraph, line.start);
+        return places;
+    };
+    for (const bool sheets : {false, true}) {
+        Editor editor;
+        if (sheets) editor.view_width(1);
+        editor.format_character(CharacterField::Font, 16);
+        editor.format_character(CharacterField::Size, 20);
+        for (int repeat = 0; repeat < 12; ++repeat) editor.type(U"The quick brown fox jumps over the lazy dog. ");
+        editor.enter();
+        editor.type(U"Name\tand a word");
+        const auto before = starts(editor.layout());
+        editor.break_lines_as(pdf);
+        PageSetup print;
+        print.layout_width = 1;
+        print.printer = pdf.get();
+        Layout paper;
+        paper.build(editor.document(), print);
+        require(starts(editor.layout()) == starts(paper) && starts(paper) != before, "the same lines as on paper");
+        require(editor.layout().overflow() > 0, "lines run into the margin");
+        const auto& first = editor.layout().line(0);
+        require(first.columns.empty() && first.length > 65, "one cell for each letter");
+        // Typing lays out only what changed; the result must be what a fresh start gives.
+        editor.place_cursor({0, 5});
+        editor.type(U"very ");
+        paper.build(editor.document(), print);
+        require(starts(editor.layout()) == starts(paper), "still the same after typing");
+        editor.break_lines_as(nullptr);
+        require(!editor.layout().overflow(), "back to screen cells");
+    }
+}
+
+// A small picture in Word's own format: two rows of 16 dots in two planes.
+void pictures() {
+    std::string file(128, '\0');
+    file[0] = static_cast<char>(0xCD); file[1] = 5; file[2] = 1; file[3] = 1;
+    file[8] = 15; file[10] = 1; file[65] = 2; file[66] = 2;
+    file[19] = static_cast<char>(0xAA); // Color 1 is dark red, color 2 bright blue, color 3 white.
+    file[24] = static_cast<char>(0xFF);
+    file[25] = file[26] = file[27] = static_cast<char>(0xFF);
+    const auto plain = file;
+    file += std::string("\xC2\x80\x01\x80", 4);    // Row 1: two packed bytes, then two plain ones.
+    file += std::string("\xC4\x00", 2);            // Row 2: nothing in either plane.
+    const auto image = read_picture_image(file);
+    require(image && image->width == 16 && image->height == 2, "the picture's size");
+    require(image->color(0, 0) == 0xAA0000 && image->color(7, 0) == 0x0000FF && image->color(8, 0) == 0xFFFFFF && image->color(1, 1) == 0, "its colors");
+    require(!read_picture_image(plain + "\xC2") && !read_picture_image("GIF89a") && !read_picture_image(""), "damaged files are refused");
+}
+
 void page_numbers() {
     Editor editor;
     editor.type(U"text");
@@ -238,6 +293,8 @@ int main() {
         looks();
         table();
         real_widths();
+        breaks_on_screen();
+        pictures();
         page_numbers();
         demos();
         std::cout << "print tests passed\n";

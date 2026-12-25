@@ -34,6 +34,20 @@ Screen::Screen(std::string start_file, std::string printer_folder, const std::st
     } catch (const std::exception& error) {
         message(error.what());
     }
+    if (!settings_.printer.empty() && settings_.printer != printer_.name) {
+        bool found = false;
+        std::error_code unreadable;
+        for (const auto& entry : std::filesystem::directory_iterator(printer_folder_, unreadable)) {
+            if (found || entry.path().extension() != ".epf") continue;
+            try { // A damaged description of another printer must not get in the way.
+                auto known = parse_printer(read_file(entry.path().string()));
+                found = known.name == settings_.printer;
+                if (found) printer_ = std::move(known);
+            } catch (const std::exception&) {}
+        }
+        if (!found) message("Printer " + settings_.printer + " isn't in the printers folder; using " + printer_.name);
+    }
+    apply_line_breaks();
     if (start_file.empty()) return;
     if (std::filesystem::exists(start_file)) {
         try {
@@ -116,8 +130,8 @@ int Screen::run() {
 ui::ViewGeometry Screen::geometry() const {
     if (column_geometry_) return *column_geometry_;
     const auto& layout = editor_.layout();
-    if (!settings_.view.layout) return ui::view_geometry(settings_.view, LINES, COLS, layout.widest_columns());
-    const int columns = layout.widest_columns() + 4;
+    if (!settings_.view.layout) return ui::view_geometry(settings_.view, LINES, COLS, layout.widest_columns(), 0, 0, layout.overflow());
+    const int columns = layout.text_columns() + 4;
     const auto sheet = layout.sheet_span(0); // The first page decides where all of them stand.
     return ui::view_geometry(settings_.view, LINES, COLS, columns, -sheet.left, std::max(0, sheet.end - columns));
 }

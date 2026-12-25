@@ -9,6 +9,8 @@ name "PDF"
 font 0 "Courier" 10 24
 font 8 "Helvetica" 0 24
 font 16 "Times" 0 24
+shape 8 sans
+shape 16 serif
 use 0 for 1 7
 use 8 for 9 15
 use 16 for 17 63

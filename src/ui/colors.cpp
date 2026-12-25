@@ -75,6 +75,14 @@ void load_colors([[maybe_unused]] const ScreenColors& wanted) {
 #endif
 }
 
+// A change of video mode has put the usual colours back and emptied the screen.
+void screen_was_replaced() {
+#if defined(__DJGPP__)
+    if (colors_loaded) load_colors(screen_colors);
+#endif
+    clearok(stdscr, TRUE);
+}
+
 void restore_screen_colors() {
 #if defined(__DJGPP__)
     if (colors_loaded)

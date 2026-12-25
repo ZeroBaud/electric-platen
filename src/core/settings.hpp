@@ -14,6 +14,7 @@ struct ViewSettings {
     bool splash_screen = true;
     bool mouse = true; // Give the terminal its own selection back when disabled.
     bool layout = false; // Reopen documents in the last chosen editing view.
+    bool printed_breaks = false; // Break lines where the printer will.
     bool ruler = false;
     bool ribbon = true;
     bool status_bar = true;
@@ -173,6 +174,8 @@ struct SettingsFile {
     ViewSettings view;
     Palette palette = color_scheme(ColorScheme::Platen);
     std::vector<std::string> lines;
+    std::string printer;        // The name of the chosen printer; empty until one is chosen.
+    std::string preview_screen; // DOS: the video mode for Print Preview, such as 640x480x16; empty for the best.
     std::string unknown_scheme; // Preserve newer names while displaying the safe default.
 };
 

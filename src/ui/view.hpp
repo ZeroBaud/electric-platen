@@ -24,7 +24,7 @@ struct ViewGeometry {
 // `left_room` and `right_room` are the cells of paper outside the page's columns, so the whole sheet is centred.
 // Borders and scroll bars share cells; transient menus/messages overlay the text.
 inline ViewGeometry view_geometry(const ViewSettings& settings, int rows, int columns, int page_columns = 0,
-                                  int left_room = 0, int right_room = 0) {
+                                  int left_room = 0, int right_room = 0, int overflow = 0) {
     ViewGeometry geometry{};
     int next_row = settings.menu ? 1 : 0;
     geometry.ribbon_row = settings.ribbon ? next_row++ : -1;
@@ -49,7 +49,13 @@ inline ViewGeometry view_geometry(const ViewSettings& settings, int rows, int co
             inset = std::clamp((geometry.text_width - page_columns - left_room - right_room) / 2 + left_room,
                                0, std::max(0, geometry.text_width - page_columns - 1));
         geometry.text_left += inset;
-        geometry.text_width = std::min(geometry.text_width, page_columns+1);
+        // Lines longer than the page run into the margin; the page moves aside only if they need its room.
+        if (overflow > 0) {
+            const int longer = std::max(0, geometry.text_width - page_columns - 1 - overflow);
+            geometry.text_left -= std::max(0, inset - longer);
+            inset = std::min(inset, longer);
+        }
+        geometry.text_width = std::min(geometry.text_width - (overflow > 0 ? inset : 0), page_columns+1+overflow);
     }
     return geometry;
 }

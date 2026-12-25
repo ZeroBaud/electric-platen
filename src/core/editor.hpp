@@ -49,6 +49,8 @@ public:
     // Page rectangles are lazy even through const status queries.
     PageView& page_view() const { return page_view_; }
     const PageSetup& page() const { return page_; }
+    // Break lines where this printer will, or by screen cells again with none.
+    void break_lines_as(std::shared_ptr<const PrinterDescription> printer);
     // How far apart tab stops stand where a paragraph sets none, in twips.
     int default_tab_twips() const { return word_info_.default_tab_width ? word_info_.default_tab_width : 720; }
     Position cursor() const { return cursor_; }

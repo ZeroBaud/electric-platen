@@ -163,6 +163,13 @@ void Editor::view_width(int width) {
     moved();
 }
 
+void Editor::break_lines_as(std::shared_ptr<const PrinterDescription> printer) {
+    if (page_.breaks == printer) return;
+    page_.breaks = std::move(printer);
+    relayout();
+    moved();
+}
+
 void Editor::relayout() {
     const int tab_width = default_tab_twips();
     // Asking DOS for the time is slow, so it is asked only while a field shows it.

@@ -19,10 +19,14 @@ struct LetterWidths {
     std::vector<std::pair<char32_t, uint16_t>> others; // The rest, in order.
 };
 
+// The kind of letters that stands for a font where the font itself isn't at hand, as in the preview.
+enum class FontShape { Mono, Sans, Serif };
+
 struct PrinterFont {
     int code = 0;           // the number Word stores in a document for this font
     std::string name;       // shown in the ribbon and in Format Character
     int half_points = 24;   // nominal size: 24 half points is 12 point
+    FontShape shape = FontShape::Mono;
     int pitch = 10;         // characters per inch; 0 if its letters have widths of their own
     // For fonts that grow with their size: either one width for all letters or a table for each style.
     int every_letter = 0;

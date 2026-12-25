@@ -1,4 +1,5 @@
 // File > Print Preview: the print engine's pages, drawn as sheets of paper. Nothing can be edited here.
+// This is the preview for text screens; graphic_preview.cpp has the one that shows the pages as they print.
 #include "ui/screen_parts.hpp"
 
 #include <algorithm>
@@ -51,6 +52,7 @@ void draw_sheet(const PrintedPage& page, int window_top, int window_height, int 
         }
         if (column >= shown_right) return;
         text.resize(std::min(text.size(), static_cast<size_t>(shown_right - column)));
+        for (auto& letter : text) if (std::u32string(U"━┃┏┓┗┛┳┻").find(letter) != std::u32string::npos) letter = U'█';
         ui::put(window_top + row, column, text);
     };
     // Words can be wider here than on paper: they then push on those after them, so that all can be read.
@@ -89,8 +91,26 @@ void draw_sheet(const PrintedPage& page, int window_top, int window_height, int 
             if (const int row = line - first_row; row >= shown_top && row < shown_bottom && to > from)
                 ui::paper_shade(window_top + row, from, to - from, shade.percent);
     }
+    attrset(A_NORMAL);
 }
 }  // namespace
+
+// The title above the pages and the keys below them.
+void Screen::preview_bars(int page, int pages, const std::string& keys) {
+    ui::fill(0, 0, 1, COLS, ui::FRAME);
+    attrset(ui::attribute(ui::FRAME));
+    const std::string place = "Page " + std::to_string(page) + " of " + std::to_string(pages);
+    ui::text(0, 1, "Print Preview: " + base_name(editor_.filename()), std::max(0, COLS - 8 - ui::width_of(place)));
+    ui::text(0, std::max(1, COLS - 6 - ui::width_of(place)), place);
+    const auto close = ui::close_area(0, COLS);
+    attrset(ui::attribute(ui::CLOSE_MARK) | A_BOLD);
+    ui::text(close.top, close.left, " x ");
+    ui::fill(LINES - 1, 0, 1, COLS, ui::MESSAGE);
+    attrset(ui::attribute(ui::MESSAGE));
+    ui::text(LINES - 1, 1, keys, COLS - 2);
+    attrset(A_NORMAL);
+    curs_set(0);
+}
 
 void Screen::print_preview() {
     screen_valid_ = false; // The pages cover the editor's screen.
@@ -102,6 +122,8 @@ void Screen::print_preview() {
     try {
         const auto now = std::time(nullptr);
         PrintPages pages(editor_.document(), editor_.default_tab_twips(), *std::localtime(&now), &printer_, editor_.page());
+        std::string reason; // Why the pages can't be shown as pictures.
+        if (graphic_preview(pages, reason)) { curs_set(1); return; }
         // Small letters get narrower columns, so that a line has room for as many as on paper.
         const int cell = std::clamp(pages.usual_letter(), 72, kPrintCell);
         const int last_page = static_cast<int>(pages.count()) - 1;
@@ -140,19 +162,9 @@ void Screen::print_preview() {
             }
             // The page that takes up the middle of the window is the one being looked at.
             const int shown = page_at(first_row + height / 2);
-            ui::fill(0, 0, 1, COLS, ui::FRAME);
-            attrset(ui::attribute(ui::FRAME));
-            const std::string place = "Page " + std::to_string(shown + 1) + " of " + std::to_string(last_page + 1);
-            ui::text(0, 1, "Print Preview: " + base_name(editor_.filename()), std::max(0, COLS - 8 - ui::width_of(place)));
-            ui::text(0, std::max(1, COLS - 6 - ui::width_of(place)), place);
+            preview_bars(shown + 1, last_page + 1, reason.empty() ? "PgUp/PgDn, arrows  Move    Home/End  First/last page    Esc  Close" :
+                "Esc  Close    Text only: " + reason);
             const auto close = ui::close_area(0, COLS);
-            attrset(ui::attribute(ui::CLOSE_MARK) | A_BOLD);
-            ui::text(close.top, close.left, " x ");
-            ui::fill(LINES - 1, 0, 1, COLS, ui::MESSAGE);
-            attrset(ui::attribute(ui::MESSAGE));
-            ui::text(LINES - 1, 1, "PgUp/PgDn, arrows  Move    Home/End  First/last page    Esc  Close", COLS - 2);
-            attrset(A_NORMAL);
-            curs_set(0);
             refresh();
 
             wint_t key = 0;

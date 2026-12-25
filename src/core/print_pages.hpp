@@ -41,10 +41,18 @@ struct PrintRun {
 // A gray area behind the letters.
 struct PrintShade { int left = 0, top = 0, width = 0, height = 0; unsigned percent = 0; };
 
+// One line's height of a picture, over the box that stands for it. An output that can't show it leaves the box.
+struct PrintPicture {
+    int left = 0, top = 0, width = 0;
+    int part = 0, parts = 1; // Which slice of the whole picture this is, from 0 at the top.
+    std::string name;        // As the document links to it.
+};
+
 struct PrintedPage {
     int width = 0, height = 0;
     std::vector<PrintRun> runs; // A later one covers an earlier one in the same place.
     std::vector<PrintShade> shades;
+    std::vector<PrintPicture> pictures;
 };
 
 // A document laid out as it prints: without hidden text and marks, which can move its page breaks.

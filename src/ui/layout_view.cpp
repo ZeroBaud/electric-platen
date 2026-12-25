@@ -126,7 +126,9 @@ void Screen::draw_layout() {
             if (place.row < first_row_ || place.row >= last_row) continue;
             const int left = view.text_left + place.left - 1 - static_cast<int>(first_column_);
             const int clipped_left = std::max(left, view.window_left);
-            const int clipped_right = std::min(left + place.width + 2, view.window_left + view.window_width);
+            // Lines broken as printed can run into the margin, where no other column stands.
+            const int longer = layout.section_for(layout.line(place.line).paragraph).count == 1 ? layout.overflow() : 0;
+            const int clipped_right = std::min(left + place.width + 2 + longer, view.window_left + view.window_width);
             if (clipped_left >= clipped_right) continue;
             const int row = view.text_top + static_cast<int>(place.row - first_row_);
             const bool drawn = next_drawn < layout_pictures_.size() && layout_pictures_[next_drawn].row == row &&
@@ -261,7 +263,7 @@ void Screen::draw_layout_background(const ui::ViewGeometry& view, int screen_top
 
 // Reuse existing furniture while supplying printed-page status and scroll totals.
 void Screen::draw_layout_bars(const ui::ViewGeometry& view, bool everything) {
-    if (settings_.view.horizontal_scroll) draw_horizontal_bar(view,editor_.layout().widest_columns()+4,everything);
+    if (settings_.view.horizontal_scroll) draw_horizontal_bar(view,editor_.layout().text_columns()+4,everything);
     if (settings_.view.ribbon) draw_ribbon(view, everything);
     if (settings_.view.window_borders) draw_title(view, everything);
     if (settings_.view.ruler) draw_ruler(view, everything);

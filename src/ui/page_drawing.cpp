@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <vector>
 
+#include "core/picture_image.hpp"
 #include "core/file_browser.hpp"
 #include "core/picture_file.hpp"
 #include "core/utf8.hpp"
@@ -202,12 +203,7 @@ bool Screen::picture_file_found(const std::string& name) {
     const std::string wanted = editor_.filename() + "\n" + name;
     if (wanted == picture_looked_up_) return picture_found_;
     picture_looked_up_ = wanted;
-    picture_found_ = false;
-    std::error_code error;
-    const auto path = picture_link_path(name, editor_.filename());
-    // DOS file names match without ASCII letter case. Picture bytes are never opened.
-    for (std::filesystem::directory_iterator entry(containing_folder(path), error), end; !error && entry != end; entry.increment(error))
-        if (folded_name(entry->path().filename().string()) == folded_name(path.filename().string())) picture_found_ = true;
+    picture_found_ = find_picture_file(name, editor_.filename()).has_value();
     return picture_found_;
 }
 
@@ -428,7 +424,7 @@ void Screen::draw_row(int window_row, const RowPicture& picture, size_t line_ind
             const size_t middle = line.picture_height / 2;
             if (line.picture_row == middle) label = U"«" + picture->name + U"»";
             if (line.picture_row == middle + 1) label = picture->size;
-            // Directory entries are compared by name; picture bytes are never opened.
+            // Only looked for by name; the editor never opens the picture.
             if (line.picture_row == middle + 2) {
                 if (!picture_file_found(to_utf8(picture->name))) label = U"file not found";
             }
@@ -464,7 +460,9 @@ void Screen::draw_row(int window_row, const RowPicture& picture, size_t line_ind
     }
     draw_text_line(screen_row, line, picture);
     // The space a line was wrapped at hangs over the box's right side, so that goes on last.
-    if (right_side && !line.border_rule) {
+    // A line that is longer here than on paper runs past it instead.
+    const size_t line_end = line.columns.empty() ? line.origin + line.length : line.columns.back();
+    if (right_side && !line.border_rule && (!layout.breaks_as_printed() || line_end <= static_cast<size_t>(border_right) + 1)) {
         attrset(ui::border_attribute(decoration.border_color) | (decoration.border_style == ParagraphLayout::BoldLine ? A_BOLD : A_NORMAL));
         stroke(border_right, decoration.border_style == ParagraphLayout::DoubleLine ? ui::Symbol::BorderDoubleSide :
             decoration.border_style == ParagraphLayout::SolidBlock ? ui::Symbol::BorderBlock : ui::Symbol::BorderSide);

@@ -120,6 +120,14 @@ PrinterDescription parse_printer(std::string_view file_text) {
             const auto font = std::find_if(printer.fonts.begin(), printer.fonts.end(), [&](const auto& known) { return known.code == code; });
             if (!complete || font == printer.fonts.end() || width < 1 || width > 5000) throw std::runtime_error("Invalid font width");
             font->every_letter = width;
+        } else if (keyword == "shape") {
+            int code = 0;
+            std::string shape;
+            const bool complete = static_cast<bool>(row >> code >> shape);
+            const auto font = std::find_if(printer.fonts.begin(), printer.fonts.end(), [&](const auto& known) { return known.code == code; });
+            if (!complete || font == printer.fonts.end() || (shape != "mono" && shape != "sans" && shape != "serif"))
+                throw std::runtime_error("Invalid font shape");
+            font->shape = shape == "mono" ? FontShape::Mono : shape == "sans" ? FontShape::Sans : FontShape::Serif;
         } else if (keyword == "widths") {
             parse_widths_row(row, printer);
         } else {

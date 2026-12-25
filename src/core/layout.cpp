@@ -126,6 +126,8 @@ void Layout::set_fields(size_t paragraph, unsigned char fields) {
 }
 
 void Layout::build(const Document& doc, const PageSetup& page, const std::tm& clock, int default_tab_twips) {
+    if (breaks_ != page.breaks) invalidate();
+    breaks_ = page.breaks;
     printer_ = page.printer;
     unit_ = printer_ ? 1 : 144; // Ten cells per inch on the screen.
     known_look_ = {};
@@ -241,6 +243,7 @@ void Layout::build_pass(const Document& doc, const PageSetup& page) {
     if (page.layout_width) final_properties_ = doc.shown_final_section();
     std::vector<Line> built;
     measure_sections(doc, page, paragraph_columns_, paragraph_heights_);
+    overflow_ = 0;
     widest_columns_ = paragraph_columns_[0];
     for (const int columns : paragraph_columns_) widest_columns_ = std::max(widest_columns_, columns);
     if (page.layout_width) {
@@ -272,6 +275,7 @@ void Layout::build_pass(const Document& doc, const PageSetup& page) {
             view_field_pages_[paragraph].resize(doc[paragraph].size(), 1);
         append_paragraph(doc, paragraph, built);
     }
+    measure_overflow(built);
     lines_.assign(std::move(built));
     numbered_ = 0;
     renumbered_ = changed_until_ = lines_.size();
@@ -370,6 +374,7 @@ bool Layout::update(const Document& doc, const PageSetup& page) {
         const auto start = section_starts_[old_end < old_size ? old_end : old_end - 1];
         section_starts_.replace(before, replaced, replacing, start);
         resize_section(paragraph_columns_);
+        resize_section(paragraph_twips_);
         resize_section(paragraph_heights_);
         if (page.layout_width && !sections_.empty()) {
             const auto section = sections_[old_end < old_size ? old_end : old_end - 1];
@@ -392,6 +397,7 @@ bool Layout::update(const Document& doc, const PageSetup& page) {
             view_field_pages_[paragraph].resize(doc[paragraph].size(), 1);
         append_paragraph(doc, paragraph, rebuilt);
     }
+    measure_overflow(rebuilt);
     // Swap the lines in place. Those after them keep their old numbers until settle() reaches them.
     const size_t first_line = first_line_of(before);
     const size_t old_end_line = first_line_of(old_end), old_count = lines_.size();
@@ -531,7 +537,7 @@ size_t Layout::tab_width(const Document& doc, size_t paragraph, size_t offset,
 template<bool Fragment>
 std::vector<Line> Layout::expanded_lines(const Document& doc, size_t paragraph_index,
                                         const ParagraphLayout& properties, int left, int right, int first_left, size_t start, int width_override) const {
-    const int page_width = Fragment ? width_override : layout_width_ && positioned_paragraph(doc.shown_para_format(paragraph_index)) ?
+    const int page_width = Fragment || width_override ? width_override : layout_width_ && positioned_paragraph(doc.shown_para_format(paragraph_index)) ?
         position_width(doc, paragraph_index, paragraph_columns_[paragraph_index]) : paragraph_columns_[paragraph_index];
     const auto& stored = doc[paragraph_index];
     std::vector<Line> paragraph_lines;
@@ -587,6 +593,67 @@ std::vector<Line> Layout::expanded_lines(const Document& doc, size_t paragraph_i
         paragraph_lines.push_back(std::move(line));
     } while (!Fragment && start < stored.size());
     return paragraph_lines;
+}
+
+// The screen's cells are set aside while a paragraph is measured by its printed letters.
+class Layout::PrintedMeasure {
+public:
+    explicit PrintedMeasure(const Layout& layout) : layout_(layout), tab_cells_(layout.tab_cells_) {
+        layout_.printer_ = layout_.breaks_.get();
+        layout_.unit_ = 1;
+        layout_.tab_cells_ = tab_cells_ * 144;
+    }
+    ~PrintedMeasure() {
+        layout_.printer_ = nullptr;
+        layout_.unit_ = 144;
+        layout_.tab_cells_ = tab_cells_;
+    }
+    PrintedMeasure(const PrintedMeasure&) = delete;
+    PrintedMeasure& operator=(const PrintedMeasure&) = delete;
+private:
+    const Layout& layout_;
+    int tab_cells_;
+};
+
+std::vector<Line> Layout::lines_as_printed(const Document& doc, size_t paragraph, const ParagraphLayout& properties, int left, int first_left) const {
+    std::vector<Line> lines;
+    {
+        const PrintedMeasure measure(*this);
+        const int width = std::max(1, paragraph_twips_[paragraph]);
+        const int from = std::clamp(properties.left, 0, width - 1);
+        const int right = std::clamp(properties.right, 0, width - from - 1);
+        lines = expanded_lines(doc, paragraph, properties, from, right, std::clamp(from + properties.first, 0, width - right - 1), 0, width);
+    }
+    // The same characters again in cells, without an edge to stop them.
+    constexpr size_t no_limit = 1'000'000;
+    const std::vector<size_t> no_hints;
+    const auto& hints = layout_width_ ? view_field_pages_[paragraph] : field_pages_.empty() ? no_hints : field_pages_[paragraph];
+    for (auto& line : lines) {
+        size_t column = static_cast<size_t>(line.start ? left : first_left);
+        line.columns.assign(1, column);
+        for (size_t offset = line.start; offset < line.start + line.length; ++offset) {
+            const char32_t character = doc[paragraph][offset];
+            if (character == U'\t') column += tab_width(doc, paragraph, offset, properties, column, no_limit);
+            else if (is_field(doc.shown_char_format(paragraph, offset)))
+                column += field_text(character, field_value(doc, {paragraph, offset}, hints.empty() ? 1 : hints[offset])).size();
+            else ++column;
+            line.columns.push_back(column);
+        }
+        // Consecutive cells need no list, which keeps them quick to draw.
+        if (column == line.columns.front() + line.length && std::find(doc[paragraph].begin() + static_cast<std::ptrdiff_t>(line.start),
+                doc[paragraph].begin() + static_cast<std::ptrdiff_t>(line.start + line.length), U'\t') ==
+                doc[paragraph].begin() + static_cast<std::ptrdiff_t>(line.start + line.length)) line.columns.clear();
+    }
+    return lines;
+}
+
+void Layout::measure_overflow(const std::vector<Line>& lines) {
+    if (!breaks_) return;
+    for (const auto& line : lines) {
+        if (line.blank || line.footnotes || line.picture_row || line.break_rule) continue;
+        const size_t end = line.columns.empty() ? line.origin + line.length : line.columns.back();
+        overflow_ = std::max(overflow_, static_cast<int>(end) - paragraph_columns_[line.paragraph]);
+    }
 }
 
 // Also used for a printed picture's caption, in page_view.cpp.
@@ -675,8 +742,12 @@ void Layout::append_paragraph_body(const Document& doc, size_t paragraph_index, 
     const int first_left = std::clamp(left + cells(properties.first, unit_), 0, page_width - right - 1);
     const auto& stored = doc[paragraph_index];
     const auto width = static_cast<size_t>(page_width - left - right), first_width = static_cast<size_t>(page_width - first_left - right);
-    const bool ordinary = !printer_ && only_ordinary(stored); // Real letter widths need every letter measured.
     const auto picture = picture_place(doc, paragraph_index);
+    // Side by side, long lines would cover the next column; beside a frame, the frame.
+    const bool as_printed = breaks_ && !picture && !properties.styled && !positioned_paragraph(doc.shown_para_format(paragraph_index)) &&
+        (!layout_width_ || sections_[paragraph_index].count == 1);
+    // Real letter widths need every letter measured.
+    const bool ordinary = !printer_ && !as_printed && only_ordinary(stored);
     // Most typing is in text with no spacing, border or alignment of its own: only the left
     // edge is missing from its lines then, so they go straight where they belong.
     if (ordinary && !picture && properties.alignment == ParagraphLayout::Left && !properties.border_sides &&
@@ -688,11 +759,12 @@ void Layout::append_paragraph_body(const Document& doc, size_t paragraph_index, 
         return;
     }
     std::vector<Line> paragraph_lines;
-    if (ordinary) wrap_ordinary(stored, paragraph_index, width, first_width, paragraph_lines);
+    if (as_printed) paragraph_lines = lines_as_printed(doc, paragraph_index, properties, left, first_left);
+    else if (ordinary) wrap_ordinary(stored, paragraph_index, width, first_width, paragraph_lines);
     else if (!printer_) paragraph_lines = wrap_widths(stored, paragraph_index, width, first_width, layout_width_ != 0);
     // Expand only paragraphs containing wide objects; ordinary typing keeps its fast path.
     bool wide = printer_ != nullptr;
-    for (size_t offset = 0; !ordinary && !wide && offset < stored.size(); ++offset)
+    for (size_t offset = 0; !ordinary && !as_printed && !wide && offset < stored.size(); ++offset)
         if (stored[offset] == U'\t' || (is_shown_field(stored[offset]) && is_field(doc.shown_char_format(paragraph_index, offset)) &&
             (!is_note_number(stored[offset]) || note_number(doc, {paragraph_index, offset}) > 9))) wide = true;
     if (wide) paragraph_lines = expanded_lines(doc, paragraph_index, properties, left, right, first_left);
@@ -733,7 +805,7 @@ void Layout::append_paragraph_body(const Document& doc, size_t paragraph_index, 
             align_line(line, text, properties, boundary, available);
         }
         // -80 is Word's automatic line spacing.
-        if (printer_ && properties.spacing == -80 && !rule && !line.picture_row) blanks(extra_rows(doc, line), line.start);
+        if ((printer_ || breaks_) && properties.spacing == -80 && !rule && !line.picture_row) blanks(extra_rows(doc, line), line.start);
         if (rule && ends_in_break && line_below && line_index + 1 == paragraph_lines.size()) border_row(below_side, line.start);
         lines.push_back(std::move(line));
         if (!rule)

@@ -96,7 +96,14 @@ void Screen::draw_ruler(const ui::ViewGeometry& view, bool everything) {
     drawn_ruler_left_ = column_left;
     drawn_ruler_preview_ = ruler_preview_.has_value();
     if (differs(drawn_ruler_, shown_for, everything || moved)) {
-        const auto ruler = ruler_text(shown_for.first, ruler_preview_ ? *ruler_preview_ : editor_.document().shown_para_format(paragraph));
+        auto ruler = ruler_text(shown_for.first, ruler_preview_ ? *ruler_preview_ : editor_.document().shown_para_format(paragraph));
+        // Tab stops are drawn as line corners, as in Word; the only letters in the ruler's text are these marks.
+        // A decimal stop keeps its D: there is no line character with a point on every system.
+        for (auto& mark : ruler) {
+            if (mark == U'L') mark = from_utf8(ui::symbol(ui::Symbol::BorderBottomLeft)).front();
+            else if (mark == U'C') mark = from_utf8(ui::symbol(ui::Symbol::BorderJoinsAbove)).front();
+            else if (mark == U'R') mark = from_utf8(ui::symbol(ui::Symbol::BorderBottomRight)).front();
+        }
         ui::fill(view.ruler_row, view.text_left, 1, width, ui::RULER);
         attrset(ui::attribute(ui::RULER));
         const int start = column_left - static_cast<int>(first_column_); // Negative when scrolled sideways.
@@ -111,7 +118,7 @@ void Screen::draw_scroll_bars(const ui::ViewGeometry& view) {
     const auto& settings = settings_.view;
     const Layout& layout = editor_.layout();
     const int height = view.text_height;
-    const size_t page_width = static_cast<size_t>(layout.widest_columns());
+    const size_t page_width = static_cast<size_t>(layout.text_columns());
     // Scroll bars: right border (vertical) and bottom border (horizontal).
     if (settings.vertical_scroll && height >= 3) {
         const auto bounds = ui::vertical_bar_area(view.text_top,height,COLS);

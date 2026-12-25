@@ -15,10 +15,10 @@ struct SettingName {
 };
 
 // Keep file names in one list so reading and writing always agree.
-constexpr std::array<SettingName, 15> kSettingNames = {{
+constexpr std::array<SettingName, 16> kSettingNames = {{
     {"splash_screen", &ViewSettings::splash_screen},
     {"mouse", &ViewSettings::mouse},
-    {"layout", &ViewSettings::layout},
+    {"layout", &ViewSettings::layout}, {"printed_breaks", &ViewSettings::printed_breaks},
     {"ruler", &ViewSettings::ruler}, {"ribbon", &ViewSettings::ribbon},
     {"status_bar", &ViewSettings::status_bar},
     {"tabs", &ViewSettings::tabs}, {"paragraph_marks", &ViewSettings::paragraph_marks},
@@ -425,6 +425,10 @@ static bool was_blue_default(const Palette& palette) {
     return updated == blue;
 }
 
+// Choices kept as the words themselves. An empty one isn't written.
+static constexpr std::array<std::pair<std::string_view, std::string SettingsFile::*>, 2> kNamedChoices{{
+    {"printer", &SettingsFile::printer}, {"preview_screen", &SettingsFile::preview_screen}}};
+
 // Parse assignments while retaining the original lines for a later save.
 SettingsFile parse_settings(std::string_view bytes) {
     SettingsFile settings;
@@ -443,6 +447,9 @@ SettingsFile parse_settings(std::string_view bytes) {
             continue;
         }
         settings.lines.push_back(line);
+        for (const auto& [name, member] : kNamedChoices)
+            if (legacy_equals != std::string_view::npos && trimmed(legacy_content.substr(0, legacy_equals)) == name)
+                settings.*member = std::string(trimmed(legacy_content.substr(legacy_equals + 1)));
         const auto* setting = setting_for(line);
         if (!setting) continue;
         const auto content = std::string_view(line).substr(0, line.find('#'));
@@ -543,6 +550,7 @@ SettingsFile parse_settings(std::string_view bytes) {
 std::string format_settings(const SettingsFile& settings) {
     std::string output;
     std::array<bool, kSettingNames.size()> written{};
+    std::array<bool, kNamedChoices.size()> named{}; // Choices already written.
     if (settings.lines.empty()) output = "# Electric Platen preferences: on or off\n";
     for (const auto& line : settings.lines) {
         const auto name = trimmed(std::string_view(line).substr(0, line.find('=')));
@@ -552,6 +560,15 @@ std::string format_settings(const SettingsFile& settings) {
         if (known_color || name == "show_all") {
             const auto comment = line.find('#');
             if (comment != std::string::npos) output += line.substr(comment) + "\n";
+            continue;
+        }
+        const auto choice = std::find_if(kNamedChoices.begin(), kNamedChoices.end(), [&](const auto& known) { return known.first == name; });
+        if (choice != kNamedChoices.end()) {
+            const auto comment = line.find('#');
+            auto& written_before = named[static_cast<size_t>(choice - kNamedChoices.begin())];
+            const auto& value = settings.*(choice->second);
+            if (!written_before && !value.empty()) output += std::string(name) + " = " + value + (comment != std::string::npos ? " " + line.substr(comment) : "") + "\n";
+            written_before = true;
             continue;
         }
         const auto* setting = setting_for(line);
@@ -571,6 +588,10 @@ std::string format_settings(const SettingsFile& settings) {
         if (written[index]) continue;
         const auto& setting = kSettingNames[index];
         output += std::string(setting.name) + " = " + (settings.view.*(setting.member) ? "on\n" : "off\n");
+    }
+    for (size_t index = 0; index < kNamedChoices.size(); ++index) {
+        const auto& [name, member] = kNamedChoices[index];
+        if (!named[index] && !(settings.*member).empty()) output += std::string(name) + " = " + settings.*member + "\n";
     }
     const int base = settings.palette.scheme;
     const auto baseline = color_scheme(static_cast<ColorScheme>(base));

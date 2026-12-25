@@ -328,9 +328,9 @@ files. A description holds:
 - Falls back when a printer lacks something: bold becomes overstrike
   (character, backspace, character), underline becomes backspace and `_`,
   italic becomes underline, missing characters become their substitutes.
-- **Print preview** is text, in the terminal: page edges, margins and
-  perforations, every line where it will fall, attributes shown with terminal
-  attributes, fallbacks visible. PgUp and PgDn move through pages.
+- **Print preview** shows the pages as pictures, with real letters, sizes and
+  pictures, wherever the screen can do that. Other screens get it as text: every
+  line where it will fall, attributes shown with terminal attributes.
 - **Save as PDF** treats PDF as one more printer: the same pages written to a
   PDF file with the standard PDF fonts. Plain C++, so it works everywhere.
   It is also the way to reach modern printers.
@@ -351,13 +351,48 @@ File > Print Preview draws the pages. For now:
   letters; other spacings are kept as they are, so large letters can touch the line above.
   Beside a frame no lines are added.
 - Small capitals print at four fifths of the size: our own choice.
-- The preview narrows its columns when letters are small, so that a line fits. Words wider on screen
+- The text preview narrows its columns when letters are small, so that a line fits. Words wider on screen
   than on paper push on those after them; places are exact on paper, not in the preview.
-- The editor still breaks lines by screen cells, so its page count can differ from the preview's.
+- The editor breaks lines by screen cells, so its page count can differ from the preview's, unless
+  View > Printed Line Breaks is on. Then lines break by the chosen printer's letter widths, with
+  one cell to a letter: long lines run into the right margin, and the sheet widens if they need it.
+  In Layout, columns side by side and text in or beside frames keep the screen's breaks, because a
+  longer line would cover its neighbour. It changes nothing with TTY, whose letters are all one width.
 - Footnotes print where Layout shows them, at the end, not at the foot of their page.
-- A picture prints as a box with its name.
+- The graphical preview draws PCX pictures and Word's screen captures (`.SCR`, a PCX file with
+  another first byte). Others, and files that can't be found, stay a box with the name, as all do in
+  the text preview. More kinds of pictures are a later milestone; they should always show.
 - A page number that rounding puts on a footer's line moves to the next line towards the paper's edge.
-- The preview shows strikethrough as underlining, and raised, lowered or larger letters as plain.
+- The text preview shows strikethrough as underlining, and raised, lowered or larger letters as plain.
+
+### The graphical preview
+
+`core/page_image` draws the print engine's pages in dots, with one list of 232 colors, and
+`core/letter_shapes` draws letters from the TrueType files in `fonts/` (Liberation, whose letters are
+as wide as Courier's, Helvetica's and Times'; see its README). Both use whole numbers only, for a 486
+without a math chip, and read letters from the file as they are needed. `ui/graphic_screen` shows the
+result; `ui/graphic_preview` is the window. A printer's description says which shape stands for each
+of its fonts. A printer with one kind of letter shows only that, as it prints.
+
+- Terminals: Sixel, asked for when the preview opens. The page is as wide as the window, up to 150
+  dots to an inch; W shows whole pages. Only strips that changed are sent again.
+- tmux: works when it knows the window's size in dots. Windows' ssh reports 640 by 480 for every
+  window, which would shrink the pages. Then the pictures go past tmux if `allow-passthrough` is on,
+  with Windows Terminal's 10 by 20 dots to a character; otherwise the text preview says how.
+- The place of letters in their line and the widths of borders are our own choices.
+- DOS: `ui/dos_graphics` switches the video card to graphics and draws the title and keys into the
+  picture; the text screen, its rows and colors come back afterwards. The mouse is off meanwhile.
+  Modes: 640x350 and 640x480 in 16 colors, and through VESA 640x480, 800x600 and 1024x768 in 256.
+  With 16 colors, six are grays for smooth letters and other colors are mixed from dots.
+- Preferences > Preview Screen on DOS chooses the mode, among those the card reports; Automatic takes
+  the best up to 800x600. A new mode shows a test screen and goes back by itself unless Enter is
+  pressed within ten seconds, because the card can't tell what the monitor can do. `ep.ini` keeps it
+  as `preview_screen = 640x480x16`.
+- Each kind of card is one class behind `GraphicScreen`, inside the program. Word 5.5 had a driver
+  file for each card, but VESA made one driver do for most of them. Others, such as Hercules or
+  Tandy graphics, can be added there.
+- Tested in DOSBox-X as an S3 SVGA and as a plain VGA, not yet on a real PC, nor on an EGA. At about
+  a 486's speed, without a math chip, the first page takes some three seconds.
 
 ### Printer families planned
 
@@ -472,6 +507,10 @@ Next:
 8. Save as PDF.
 9. Comfort: word count and spelling.
 10. Later: summary information in Word files; the Windows build.
+11. Later: an installer for DOS. It asks for the folders and the usual choices, such as printer and
+    screen, and writes them to `ep.ini`. EP's own files get folders of their own: style sheets, printers,
+    fonts, and later language files for spelling. `ep.ini` stays plain text that can be repaired by
+    hand; a line EP doesn't understand must never keep it from starting.
 
 **Done: open and save Word 5.5 files without losing anything**, checked in
 Word 5.5 with files saved unchanged and after an edit. Everything in the file is read into the document,
@@ -525,6 +564,7 @@ To do (not yet placed in the order above):
   mouse as in today's word processors: click, drag, drag off, double-click for Format > Tabs. With the
   keys: Format > Tabs on Ruler, a marker moved by the arrows, L C R D and Del. One Undo step each.
   The ruler has a cell for every tenth of an inch; Format > Tabs sets any other place.
+  Stops show as line corners: `└` left, `┴` center, `┘` right; a decimal stop shows `D`.
 - Built: a start-up screen: the name typed on a sheet of paper
   behind the platen, about three seconds. Any key skips it and does nothing else;
   not shown when a file is named; can be turned off in Preferences.
@@ -577,7 +617,8 @@ To do (not yet placed in the order above):
 - Which Word 5.5 features beyond the basics are worth having: style sheets,
   multiple windows, glossary, footnotes.
 - The default for a new document: a 10-pitch font with 1-inch margins,
-  mapped to each printer's nearest font.
+  mapped to each printer's nearest font. Those margins aren't stored, so after saving and opening
+  again the document has Word's 1.25 inches, which Word 5.5 also shows for such a file.
 
 ### Running paragraphs
 

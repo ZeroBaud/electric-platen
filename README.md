@@ -45,7 +45,13 @@ See [where it stands](#where-it-stands).
   the paragraph's style; click it for a list.
 - **File > Print Preview** shows the finished pages on paper. Printing itself is not built yet.
   Choose PDF in **File > Printer Setup** to see lines break by the real letter widths of Courier,
-  Helvetica and Times.
+  Helvetica and Times. Terminals that can show pictures (Sixel; Windows Terminal 1.22 or later is
+  one) show the pages as they will look, with PCX pictures and Word's screen captures. Others show text.
+  Over ssh from Windows, tmux needs `tmux set -g allow-passthrough on`.
+  On DOS the preview uses the video card's graphics (EGA, VGA or SVGA with VESA); **View > Preferences >
+  Preview Screen** chooses the resolution and colors.
+- **View > Printed Line Breaks** breaks lines in the editor where the chosen printer will. Long
+  lines then run into the margin.
 - The ribbon shows the alignment (◄ left, ↔ center, ► right, ≡ justified); click to change it.
 - **Format > Define Styles** lists the sheet's styles and adds, changes, deletes and saves them.
   A style that is in use can't be deleted.
@@ -114,8 +120,8 @@ pictures and paragraphs stand on the page ([#52](https://github.com/ZeroBaud/ele
 
 These do not work yet:
 
-- Printing and print preview.
-- Showing pictures: a named box stands in their place.
+- Printing.
+- Showing pictures while editing: a named box stands in their place.
 - Footnotes at the foot of their page in Layout.
 - Linked spreadsheets.
 - More than one document open at a time.
@@ -246,11 +252,15 @@ Display choices are saved in `ep.ini`: on Linux in
 `$XDG_CONFIG_HOME/electric-platen/ep.ini`, or `~/.config/electric-platen/ep.ini`;
 on DOS beside the program. Draft is the default view. The ribbon, status bar
 and tab marks start on; the ruler, spaces and paragraph marks start off.
+The printer chosen in File > Printer Setup is remembered there too.
 
 ## Credits
 
 Written by ZeroBaud with the help of AI coding assistants: Claude (Anthropic)
 and Codex (OpenAI).
+
+The letters in the graphical Print Preview are the [Liberation Fonts](https://github.com/liberationfonts/liberation-fonts),
+under the SIL Open Font License 1.1 ([fonts/LICENSE.txt](fonts/LICENSE.txt)).
 
 Published palettes (intermediate shades are our own):
 

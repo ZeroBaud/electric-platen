@@ -17,6 +17,7 @@ namespace ep {
 
 struct LayoutCanvas; // Private curses scratch surface, defined in layout_view.cpp.
 
+class PrintPages;
 class Screen {
 public:
     explicit Screen(std::string start_file, std::string printer_folder, const std::string& program_path);
@@ -208,12 +209,18 @@ private:
     void character_dialog();     // Format > Character
     void printer_dialog();       // File > Printer Setup
     void print_preview();        // File > Print Preview, until Esc
+    // The same with real pages, where the screen can show them; false, with the reason, where it can't.
+    bool graphic_preview(PrintPages& pages, std::string& reason);
+    std::string font_folder() const;
+    void preview_screen_dialog(); // DOS: Preferences > Preview Screen
+    void preview_bars(int page, int pages, const std::string& keys);
     void message(const std::string& text) { message_ = text; }   // shown on the help line until the next key
     // A box may ask where the cursor is, to stay clear of the text it stands in.
     ui::Redraw redraw() { return [this] { draw_behind(); move_to_cursor(); }; }
     void move_to_cursor();
     void draw_behind();          // the whole page, for a menu or box about to cover part of it
 
+    void apply_line_breaks(); // Follow the View menu's choice and the printer.
     PrinterDescription printer_;     // the printer whose fonts are offered
     std::string printer_folder_;     // where the .epf files are
 

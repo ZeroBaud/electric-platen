@@ -181,6 +181,7 @@ void Layout::measure_sections(const Document& document, const PageSetup& page,
     section_starts_.assign(document.size(), 0);
     widths.assign(document.size(), 0);
     heights.assign(document.size(), 0);
+    paragraph_twips_.assign(document.size(), 0);
     if (page.layout_width) {
         sections_.assign(std::vector<SectionGeometry>(document.size()));
         view_field_pages_.assign(std::vector<std::vector<size_t>>(document.size()));
@@ -198,6 +199,7 @@ void Layout::measure_sections(const Document& document, const PageSetup& page,
         const bool running = format.size() > 16 && (static_cast<unsigned char>(format[16]) & 15);
         widths[paragraph] = running && page.layout_width ? width * geometry.count + geometry.gap * (geometry.count - 1) : width;
         heights[paragraph] = height;
+        paragraph_twips_[paragraph] = running && page.layout_width ? geometry.text_twips : geometry.column_twips;
         if (page.layout_width) sections_[paragraph] = geometry;
     }
 }

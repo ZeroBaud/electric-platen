@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 # The one place the version is set (the maintainer chooses it).
-project(electric_platen VERSION 0.4.2 LANGUAGES CXX)
-set(EP_FIX_LETTER "a") # Versions with only bug fixes add a letter; CMake's own number can't hold one.
+project(electric_platen VERSION 0.5.0 LANGUAGES CXX)
+set(EP_FIX_LETTER "") # Versions with only bug fixes add a letter; CMake's own number can't hold one.
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,8 +16,10 @@ if(CCACHE_PROGRAM AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
   set(CMAKE_CXX_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
 endif()
 if(EP_DOS)
-  # Measured on DOS: about 5% quicker keys than -O2, for a program about 4% larger.
-  add_compile_options($<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CONFIG:RelWithDebInfo>>:-O3>)
+  # A DOS PC has little memory and small disks: make the program small. The files that work on every key
+  # are set for speed further down. Don't add --gc-sections: DJGPP's linker then also drops the start-up
+  # code and the tables that catching errors needs.
+  add_compile_options($<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CONFIG:RelWithDebInfo>>:-Os>)
 endif()
 
 # The editing core: no terminal code, so it can be tested on its own.
@@ -45,6 +47,7 @@ add_library(ep_core STATIC
   src/core/entries.cpp
   src/core/marking.cpp
   src/core/picture_file.cpp
+  src/core/picture_image.cpp
   src/core/page_numbers.cpp
   src/core/editor.cpp
   src/core/textio.cpp
@@ -60,6 +63,8 @@ add_library(ep_core STATIC
   src/core/style_loading.cpp
   src/core/style_sheet.cpp
   src/core/print_pages.cpp
+  src/core/letter_shapes.cpp
+  src/core/page_image.cpp
   src/core/word_pages.cpp
   src/core/worddoc.cpp
 )
@@ -91,6 +96,9 @@ add_library(ep_ui STATIC
   src/ui/page_drawing.cpp
   src/ui/bars_drawing.cpp
   src/ui/print_preview.cpp
+  src/ui/graphic_preview.cpp
+  src/ui/graphic_screen.cpp
+  src/ui/dos_graphics.cpp
   src/ui/commands.cpp
   src/ui/form_dialog.cpp
   src/ui/define_styles.cpp
@@ -134,6 +142,15 @@ add_library(ep_ui STATIC
   src/ui/search_dialog.cpp
   src/ui/splash.cpp
 )
+if(EP_DOS)
+  set(EP_QUICK_LEVEL "-O2" CACHE STRING "How the files that work on every key are compiled")
+  # Laying out and drawing the text that changed.
+  set(EP_QUICK_CORE layout document utf8 character formatting page_view page_reuse page_flow position_layout running_layout style_display)
+  set(EP_QUICK_UI page_drawing colors tui)
+  list(TRANSFORM EP_QUICK_CORE REPLACE "(.+)" "src/core/\\1.cpp")
+  list(TRANSFORM EP_QUICK_UI REPLACE "(.+)" "src/ui/\\1.cpp")
+  set_source_files_properties(${EP_QUICK_CORE} ${EP_QUICK_UI} PROPERTIES COMPILE_OPTIONS "${EP_QUICK_LEVEL}")
+endif()
 add_executable(ep src/ui/main.cpp)
 target_include_directories(ep_ui PUBLIC ${CURSES_INCLUDE_DIRS})
 target_compile_definitions(ep_ui PUBLIC NCURSES_WIDECHAR=1 EP_VERSION="${PROJECT_VERSION}${EP_FIX_LETTER}")
@@ -155,6 +172,9 @@ add_test(NAME demos COMMAND demo_tests)
 add_executable(print_tests tests/print_tests.cpp)
 target_link_libraries(print_tests PRIVATE ep_core)
 add_test(NAME print COMMAND print_tests)
+add_executable(preview_tests tests/preview_tests.cpp)
+target_link_libraries(preview_tests PRIVATE ep_ui)
+add_test(NAME preview COMMAND preview_tests)
 add_executable(shading_tests tests/shading_tests.cpp)
 target_link_libraries(shading_tests PRIVATE ep_ui)
 add_test(NAME shading COMMAND shading_tests)
@@ -166,7 +186,7 @@ if(EP_DOS)
   target_include_directories(dos_screen_tests PRIVATE src ${CURSES_INCLUDE_DIRS})
   target_link_libraries(dos_screen_tests PRIVATE ep_core ${CURSES_LIBRARIES})
   target_compile_definitions(ep_ui PRIVATE EP_ASSEMBLY=$<BOOL:${EP_ASSEMBLY}>)
-  foreach(screen_target ep dos_screen_tests mouse_tests shading_tests)
+  foreach(screen_target ep dos_screen_tests mouse_tests shading_tests preview_tests)
     target_link_options(${screen_target} PRIVATE -Wl,--wrap=refresh,--wrap=wrefresh,--wrap=doupdate)
     target_compile_definitions(${screen_target} PRIVATE EP_ASSEMBLY=$<BOOL:${EP_ASSEMBLY}>)
     if(EP_ASSEMBLY)
@@ -184,11 +204,13 @@ if(EP_DOS)
   target_compile_definitions(demo_tests PRIVATE EP_DEMOS="demos")
   target_compile_definitions(insert_tests PRIVATE EP_DEMOS="demos")
   target_compile_definitions(print_tests PRIVATE EP_DEMOS="demos" EP_PRINTERS="printers")
+  target_compile_definitions(preview_tests PRIVATE EP_FONTS="fonts" EP_PRINTERS="printers")
 else()
   target_compile_definitions(ep_tests PRIVATE EP_SAMPLES="${CMAKE_SOURCE_DIR}/var/samples/word55")
   target_compile_definitions(demo_tests PRIVATE EP_DEMOS="${CMAKE_SOURCE_DIR}/demos")
   target_compile_definitions(insert_tests PRIVATE EP_DEMOS="${CMAKE_SOURCE_DIR}/demos")
   target_compile_definitions(print_tests PRIVATE EP_DEMOS="${CMAKE_SOURCE_DIR}/demos" EP_PRINTERS="${CMAKE_SOURCE_DIR}/printers")
+  target_compile_definitions(preview_tests PRIVATE EP_FONTS="${CMAKE_SOURCE_DIR}/fonts" EP_PRINTERS="${CMAKE_SOURCE_DIR}/printers")
 endif()
 add_test(NAME core COMMAND ep_tests)
 # Instrument only the independent layout tests and benchmark, keeping key paths
@@ -222,8 +244,8 @@ add_test(NAME styles COMMAND style_tests)
 # The tests' own code needn't be quick, and optimizing it took most of the building time. What
 # they test is in the libraries, which keep the program's settings. DOS runs them slowly enough
 # that a little optimizing pays there.
-foreach(test_target ep_tests mouse_tests demo_tests shading_tests insert_tests print_tests page_view_tests format_tests style_tests)
+foreach(test_target ep_tests mouse_tests demo_tests shading_tests insert_tests print_tests preview_tests page_view_tests format_tests style_tests)
   target_compile_options(${test_target} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:$<IF:$<BOOL:${EP_DOS}>,-O1,-O0>>)
 endforeach()
 
-file(COPY printers DESTINATION "${CMAKE_BINARY_DIR}")
+file(COPY printers fonts DESTINATION "${CMAKE_BINARY_DIR}")

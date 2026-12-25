@@ -16,7 +16,7 @@ void Screen::mouse_scroll(int rows, int columns) {
     };
     first_row_ = shifted(first_row_, rows, total > static_cast<size_t>(view.text_height) ? total - view.text_height : 0);
     first_column_ = shifted(first_column_, columns,
-        static_cast<size_t>(std::max(0, layout.widest_columns()+(settings_.view.layout?4:0) - view.text_width)));
+        static_cast<size_t>(std::max(0, layout.text_columns()+(settings_.view.layout?4:0) - view.text_width)));
     mouse_viewport_ = true;
 }
 void Screen::handle_mouse(const ui::MouseEvent& event) {
@@ -87,7 +87,7 @@ void Screen::handle_mouse(const ui::MouseEvent& event) {
         const int first = vertical_mouse_.update(event, vertical, true, total, view.text_height, static_cast<int>(first_row_));
         if (first != static_cast<int>(first_row_)) mouse_scroll(first - static_cast<int>(first_row_));
     }
-    const int page_width = editor_.layout().widest_columns()+(settings_.view.layout?4:0);
+    const int page_width = editor_.layout().text_columns()+(settings_.view.layout?4:0);
     if (settings_.view.horizontal_scroll && page_width > view.text_width) {
         const int first = horizontal_mouse_.update(event, horizontal, false,
             page_width, view.text_width, static_cast<int>(first_column_));

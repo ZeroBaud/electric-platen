@@ -180,7 +180,8 @@ bool choice_dialog(const Redraw& redraw, const std::string& title, std::vector<C
 }
 
 // Preferences lays out its check boxes before Colors and the action buttons.
-bool preferences_dialog(const Redraw& redraw, ViewSettings& draft, Palette& palette, const Redraw& save_colors) {
+bool preferences_dialog(const Redraw& redraw, ViewSettings& draft, Palette& palette, const Redraw& save_colors,
+                        const Redraw& preview_screen) {
     // Each row has a unique shortcut so a letter toggles exactly one check box.
     // Row offsets reserve a heading above each group and a gap before the buttons.
     // One labelled preference, its draft member, and its row inside the dialog.
@@ -204,7 +205,9 @@ bool preferences_dialog(const Redraw& redraw, ViewSettings& draft, Palette& pale
         {"Mo&use", &ViewSettings::mouse, 15},
     };
     const int colors_focus = static_cast<int>(checks.size());
-    const int ok_focus = colors_focus + 1;
+    const int preview_focus = preview_screen ? colors_focus + 1 : -1;
+    const std::vector<std::string> more = {"C&olors...", preview_screen ? "P&review Screen..." : "Customize..."};
+    const int ok_focus = colors_focus + (preview_screen ? 2 : 1);
     const int cancel_focus = ok_focus + 1;
     const int focus_count = cancel_focus + 1;
     int focus = 0;
@@ -230,8 +233,8 @@ bool preferences_dialog(const Redraw& redraw, ViewSettings& draft, Palette& pale
                  ? "[X] " : "[ ] ");
             draw_label(top + check.row, left + 7, check.label, base);
         }
-        buttons_row(top + 16, left, width, {"C&olors...", "Customize..."},
-                    focus == colors_focus ? 0 : -1, 1, -1);
+        buttons_row(top + 16, left, width, more,
+                    focus == colors_focus ? 0 : focus == preview_focus ? 1 : -1, preview_screen ? -1 : 1, -1);
         attrset(attribute(DIALOG));
         // The bottom hint line leaves both button shadows unobstructed.
         buttons_row(top + 18, left, width, {"OK", "Cancel"}, focus - ok_focus);
@@ -241,7 +244,8 @@ bool preferences_dialog(const Redraw& redraw, ViewSettings& draft, Palette& pale
         wint_t key = 0;
         int status = 0;
         auto input = read_dialog_key(status, key);
-        areas[colors_focus] = button_areas(top+16, left, width, {"C&olors...", "Customize..."})[0];
+        areas[colors_focus] = button_areas(top+16, left, width, more)[0];
+        if (preview_screen) areas[preview_focus] = button_areas(top+16, left, width, more)[1];
         const auto buttons = button_areas(top+18, left, width, {"OK", "Cancel"});
         std::copy(buttons.begin(), buttons.end(), areas.begin()+ok_focus);
         if (control_mouse(status, key, capture, areas, colors_focus, focus)) goto read_input;
@@ -251,10 +255,11 @@ bool preferences_dialog(const Redraw& redraw, ViewSettings& draft, Palette& pale
         if (action == DialogAction::Cancel) return false;
         if (action == DialogAction::Accept) {
             if (focus == colors_focus) { colors_dialog(redraw, palette, save_colors); continue; }
+            if (focus == preview_focus) { preview_screen(); continue; }
             return focus != cancel_focus;
         }
         if (focus >= colors_focus && status == KEY_CODE_YES && (key == KEY_LEFT || key == KEY_RIGHT)) {
-            focus = colors_focus + (focus - colors_focus + (key == KEY_LEFT ? 2 : 1)) % 3;
+            focus = colors_focus + (focus - colors_focus + (key == KEY_LEFT ? focus_count - colors_focus - 1 : 1)) % (focus_count - colors_focus);
             continue;
         }
         // Checkbox rows also accept choice arrows, matching the other column forms.
@@ -270,12 +275,14 @@ bool preferences_dialog(const Redraw& redraw, ViewSettings& draft, Palette& pale
             if (focus == ok_focus) return true;
             if (focus == cancel_focus) return false;
             if (focus == colors_focus) { colors_dialog(redraw, palette, save_colors); continue; }
+            if (focus == preview_focus) { preview_screen(); continue; }
             const auto member = checks[static_cast<size_t>(focus)].member;
             if (member) draft.*member = !(draft.*member);
             else set_show_all(draft, !show_all(draft));
         } else if (status == OK) {
             const auto letter = static_cast<wchar_t>(shortcut_lower(key));
             if (letter == L'o') { colors_dialog(redraw, palette, save_colors); continue; }
+            if (letter == L'r' && preview_screen) { preview_screen(); continue; }
             for (int check_index = 0; check_index < colors_focus; ++check_index) {
                 const auto& check = checks[static_cast<size_t>(check_index)];
                 if (hot_letter(check.label) != letter) continue;

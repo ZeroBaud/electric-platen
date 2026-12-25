@@ -166,7 +166,11 @@ std::optional<BreakKind> break_dialog(const Redraw& redraw);
 std::string bookmark_dialog(const Redraw& redraw, Editor& editor);
 
 // Grouped check boxes edit a draft; the caller applies it only after OK.
-bool preferences_dialog(const Redraw& redraw, ViewSettings& draft, Palette& palette, const Redraw& save_colors);
+// `preview_screen` opens another box for the video mode of Print Preview; without it there is no such button.
+bool preferences_dialog(const Redraw& redraw, ViewSettings& draft, Palette& palette, const Redraw& save_colors,
+                        const Redraw& preview_screen = {});
+// Brings the colours back after a change of video mode on DOS, and draws everything again.
+void screen_was_replaced();
 
 // Search and Replace retain their state in the core editor.
 void search_dialog(const Redraw& redraw, Editor& editor, bool replacing,

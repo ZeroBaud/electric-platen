@@ -73,7 +73,7 @@ struct Strokes { char32_t across, down, top_left, top_right, bottom_left, bottom
 Strokes strokes_of(unsigned style) {
     switch (style) {
         case ParagraphLayout::DoubleLine: return {U'═', U'║', U'╔', U'╗', U'╚', U'╝', U'╤', U'╧'};
-        case ParagraphLayout::SolidBlock: return {U'█', U'█', U'█', U'█', U'█', U'█', U'█', U'█'};
+        case ParagraphLayout::SolidBlock: return {U'━', U'┃', U'┏', U'┓', U'┗', U'┛', U'┳', U'┻'};
         default: return {U'─', U'│', U'┌', U'┐', U'└', U'┘', U'┬', U'┴'};
     }
 }
@@ -357,7 +357,12 @@ void PrintPages::add_line(PrintedPage& page, const PageLine& place, int left, in
     if (left_side) add_stroke(page, (left + border_left) * layout_.unit() - kPrintCell / 2, row, strokes.down, border);
     if (right_side) add_stroke(page, (left + border_right) * layout_.unit() + kPrintCell / 2, row, strokes.down, border);
     if (line.picture_row) {
-        if (const auto picture = picture_place(text, line.paragraph)) add_picture(page, line, *picture, left, row);
+        if (const auto picture = picture_place(text, line.paragraph)) {
+            add_picture(page, line, *picture, left, row);
+            page.pictures.push_back({(left + static_cast<int>(line.origin)) * layout_.unit(), row * kPrintRow,
+                static_cast<int>(line.picture_width) * layout_.unit(), static_cast<int>(line.picture_row) - 1,
+                static_cast<int>(line.picture_height), to_utf8(picture->name)});
+        }
         return;
     }
     if (line.blank) return;

@@ -11,6 +11,7 @@
 #include "core/splash.hpp"
 #include "core/textio.hpp"
 #include "core/utf8.hpp"
+#include "ui/dos_graphics.hpp"
 #include "ui/mouse_furniture.hpp"
 
 namespace ep {
@@ -102,6 +103,7 @@ std::vector<ui::Menu> menus(const ViewSettings& settings, const Editor& editor) 
         }},
         {"&View", {
             {"&Layout", LAYOUT, "Edits the page with its columns side by side", true, settings.layout},
+            {"&Printed Line Breaks", PRINTED_BREAKS, "Breaks lines where the chosen printer will", true, settings.printed_breaks},
             {"&Ruler", RULER, "Shows a fixed-pitch ruler above the text", true, settings.ruler},
             {"Ri&bbon", RIBBON, "Shows the current character format", true, settings.ribbon},
             {"&Status Bar", STATUS_BAR, "Shows the document position", true, settings.status_bar},
@@ -236,6 +238,13 @@ void Screen::command(int id) {
             screen_valid_ = false;
             save_settings();
             break;
+        case PRINTED_BREAKS:
+            settings_.view.printed_breaks = !settings_.view.printed_breaks;
+            apply_line_breaks();
+            save_settings();
+            if (settings_.view.printed_breaks && !printer_.measured())
+                message("No change with " + printer_.name + ": all its letters are one screen column wide");
+            break;
         case RULER: settings_.view.ruler = !settings_.view.ruler; save_settings(); break;
         case RIBBON: settings_.view.ribbon = !settings_.view.ribbon; save_settings(); break;
         case STATUS_BAR: settings_.view.status_bar = !settings_.view.status_bar; save_settings(); break;
@@ -303,13 +312,50 @@ void Screen::command(int id) {
 }
 
 // Cancel discards the draft, including any check boxes changed by shortcuts.
+static bool has_video_modes() {
+#if defined(__DJGPP__)
+    return true;
+#else
+    return false;
+#endif
+}
+
 void Screen::preferences_dialog() {
     auto draft = settings_.view;
     // Colors commits independently, even when the surrounding check boxes are cancelled.
-    if (!ui::preferences_dialog(redraw(), draft, settings_.palette, [this] { save_settings(); })) return;
+    if (!ui::preferences_dialog(redraw(), draft, settings_.palette, [this] { save_settings(); },
+            has_video_modes() ? ui::Redraw([this] { preview_screen_dialog(); }) : ui::Redraw())) return;
     if (draft == settings_.view) return;
     settings_.view = draft;
     ui::enable_mouse(draft.mouse);
+    save_settings();
+}
+
+// Which of the card's graphics modes Print Preview uses. A new one is tried first: the card can't tell
+// whether the monitor can show it.
+void Screen::preview_screen_dialog() {
+    const auto modes = ui::video_modes();
+    std::vector<ui::ChoiceRow> rows{{"Preview screen", {"Automatic"}, 0}};
+    for (const auto& mode : modes) {
+        rows[0].options.push_back(mode.label());
+        if (mode.name() == settings_.preview_screen) rows[0].chosen = static_cast<int>(rows[0].options.size()) - 1;
+    }
+    if (!ui::choice_dialog(redraw(), "Preview Screen", rows)) return;
+    if (!rows[0].chosen) settings_.preview_screen.clear();
+    else {
+        const auto& mode = modes[static_cast<size_t>(rows[0].chosen) - 1];
+        bool works = false;
+        try {
+            PageArtist artist(font_folder(), printer_, {});
+            works = ui::try_video_mode(mode, artist);
+            ui::enable_mouse(settings_.view.mouse);
+        } catch (const std::exception& error) {
+            ui::ask(redraw(), "Preview Screen", message_lines(error.what()), {"OK"});
+            return;
+        }
+        if (!works) { message("The preview screen stays as it was"); return; }
+        settings_.preview_screen = mode.name();
+    }
     save_settings();
 }
 
@@ -508,6 +554,13 @@ void Screen::character_dialog() {
     message("Character format applied; only changed fields affect the selection");
 }
 
+void Screen::apply_line_breaks() {
+    const bool wanted = settings_.view.printed_breaks && printer_.measured();
+    editor_.break_lines_as(wanted ? std::make_shared<const PrinterDescription>(printer_) : nullptr);
+    first_row_ = first_column_ = 0;
+    screen_valid_ = false;
+}
+
 void Screen::printer_dialog() {
     try {
         std::vector<std::filesystem::path> paths;
@@ -525,7 +578,10 @@ void Screen::printer_dialog() {
         std::vector<ui::ChoiceRow> rows{row};
         if (ui::choice_dialog(redraw(), "Printer Setup", rows)) {
             printer_ = printers[static_cast<size_t>(rows[0].chosen)];
+            apply_line_breaks();
             message("Printer fonts: " + printer_.name);
+            settings_.printer = printer_.name;
+            save_settings();
         }
     } catch (const std::exception& error) {
         ui::ask(redraw(), "Printer Setup", message_lines(error.what()), {"OK"});

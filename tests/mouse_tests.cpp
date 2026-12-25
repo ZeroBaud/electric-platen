@@ -270,6 +270,15 @@ void drop_places() {
 // Unknown preference lines survive toggling ownership and its default is enabled.
 void preference_roundtrip() {
     require(ep::ViewSettings{}.mouse,"mouse defaults on");
+    auto chosen=ep::parse_settings("printer = PDF # mine\nruler = on\n");
+    require(chosen.printer=="PDF" && ep::parse_settings("").printer.empty(),"printer read");
+    chosen.printer="DMP 133";
+    const auto kept=ep::format_settings(chosen);
+    require(kept.starts_with("printer = DMP 133 # mine\n") && kept.find("printer =",5)==std::string::npos,"printer changed in place");
+    chosen=ep::parse_settings("");
+    require(ep::format_settings(chosen).find("printer")==std::string::npos,"no printer until one is chosen");
+    chosen.printer="PDF";
+    require(ep::parse_settings(ep::format_settings(chosen)).printer=="PDF","printer round trip");
     auto settings=ep::parse_settings("future=yes\nmouse=off\n");
     require(!settings.view.mouse,"mouse off parsed");
     settings.view.mouse=true;

@@ -4,6 +4,7 @@
 // the printer descriptions.
 #include <vector>
 #include <ctime>
+#include <memory>
 #include <optional>
 
 #include "core/document.hpp"
@@ -37,6 +38,9 @@ struct PageSetup {
     // Set for printing with fonts whose letters have real widths: Layout then measures across the page
     // in twips instead of screen cells. It must outlive the layout.
     const PrinterDescription* printer = nullptr;
+    // Set to break the screen's lines where this printer will. Letters still take one cell each, so a
+    // line can be longer than its column.
+    std::shared_ptr<const PrinterDescription> breaks = nullptr;
     int body_lines() const { return form_lines - top_margin - bottom_margin; }
 };
 
@@ -190,7 +194,7 @@ public:
         const auto& section = sections_[paragraph];
         const int whole = section.width * section.count + section.gap * (section.count - 1);
         const int paper = beside - section.left_margin;
-        return {std::min(0, paper), std::max(whole + 2 * beside, paper + section.paper_width)};
+        return {std::min(0, paper), std::max(whole + 2 * beside + (section.count == 1 ? overflow_ : 0), paper + section.paper_width)};
     }
     // Sparse running sources; ordinary documents have an empty list.
     const std::vector<size_t>& running_paragraphs() const { return running_paragraphs_; }
@@ -234,6 +238,11 @@ public:
     int body_lines() const { return body_lines_; }
     // Stable canvas geometry keeps section changes from shifting the viewport.
     int widest_columns() const { return widest_columns_; }
+    // How far lines broken as printed run past their column on the screen. It only grows while editing,
+    // so that the page doesn't jump about; opening or changing the view measures it afresh.
+    int overflow() const { return overflow_; }
+    int text_columns() const { return widest_columns_ + overflow_; }
+    bool breaks_as_printed() const { return breaks_ != nullptr; }
     // The ruler follows the cursor's section, using cached paragraph geometry.
     int columns_for(size_t paragraph) const { return paragraph_columns_[paragraph]; }
 
@@ -318,8 +327,14 @@ private:
     // Update sparse running sources in the replaced paragraph interval.
     void update_running(const Document& document, size_t before, size_t old_end, size_t new_end);
     GapList<SectionGeometry> sections_; // Cached section facts for Layout view only.
-    const PrinterDescription* printer_ = nullptr; // Whose letter widths are used; none for the screen.
-    int unit_ = 144;
+    mutable const PrinterDescription* printer_ = nullptr; // Whose letter widths are used; none for the screen.
+    mutable int unit_ = 144;
+    std::shared_ptr<const PrinterDescription> breaks_; // Decides the screen's line breaks, if set.
+    class PrintedMeasure; // While one exists, this layout measures as if for printing.
+    int overflow_ = 0;
+    void measure_overflow(const std::vector<Line>& lines);
+    // A paragraph's lines, broken as printed but placed in screen cells.
+    std::vector<Line> lines_as_printed(const Document& document, size_t paragraph, const ParagraphLayout& properties, int left, int first_left) const;
     // The last character format looked up, since most neighbours share it.
     struct KnownLook {
         size_t paragraph = static_cast<size_t>(-1);
@@ -334,7 +349,7 @@ private:
     // Rows a line needs above its own for letters taller than one row.
     int extra_rows(const Document& document, const Line& line) const;
     std::tm clock_{}; // One clock snapshot for the entire layout.
-    int tab_cells_ = 5; // Half-inch fallback at ten cells per inch.
+    mutable int tab_cells_ = 5; // Half-inch fallback at ten cells per inch.
     GapList<std::vector<size_t>> view_field_pages_; // Printed field widths follow paragraph edits locally.
     std::vector<std::vector<size_t>> field_pages_; // First-pass pages indexed by stored offset.
     // Numbers inside the lines may still be waiting to be brought up to date: see settle().
@@ -347,6 +362,7 @@ private:
     int widest_columns_ = 65; // Widest section, independent of cursor position.
     GapList<unsigned char> section_starts_; // Start policy measured alongside the existing section widths.
     GapList<int> paragraph_columns_; // Constant-time section width for screen drawing.
+    GapList<int> paragraph_twips_; // The same width as stored, for breaking lines as printed.
     GapList<int> paragraph_heights_; // Section text height for long-column page counting.
     GapList<uint32_t> stamps_; // The paragraph stamps this layout was built from.
     GapList<unsigned char> paragraph_breaks_; // Whether each paragraph held a section break then.

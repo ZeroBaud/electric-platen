@@ -21,6 +21,7 @@ after the font's own row. Widths are in thousandths of the font's size:
 
 ```
 font 16 "Times" 0 24
+shape 16 serif
 use 16 for 17 31
 every-letter 0 600
 widths 16 bold 65 722 667 722
@@ -28,6 +29,7 @@ widths 16 bold 65 722 667 722
 
 - `use`: this font also prints for the numbers from the first to the last,
   except those with a font of their own.
+- `shape`: how the preview draws the font: `mono` (the default), `sans` or `serif`.
 - `every-letter`: one width for all letters of a font.
 - `widths`: font, style (`regular`, `bold`, `italic` or `bold-italic`), the
   Unicode number of the first letter, then the widths of it and those after it.
