@@ -5,54 +5,93 @@ For building and using it, see the [README](../README.md).
 
 Most of this describes the C++ version, which ended with 0.5.0. Its aims, file facts and choices
 hold for the [C version](#the-c-version) too; its code layout does not. Its code is in
-`archive/cpp`, and paths below that start with `src/` are inside that folder.
+`archive/cpp`, and paths outside the section on the C version mean the files there.
 
 ## The C version
 
-Written again from scratch in C, not translated. The C++ version took about 2.8 MB with a short
-document open, while DOS and a disk cache leave about 2 MB on a PC with 4 MB.
+The C++ version converted to C: it must look and behave the same, only what is inside changes. The C++ version took about 2.8 MB with a short
+document open. Word 5.5 did its work in the first 640 KB, because it never loaded the document. This
+version works the same way.
 
-- **Memory comes first.** The program, an open document, the screen and undo must fit in 2 MB.
-  Every step has a limit, and a step that breaks it isn't done. All memory is asked for through
-  `memory.h`, so that it can be counted. No floating point: a maths chip isn't needed.
-- **Documents** are kept as UTF-8 text. Each different format is kept once, as Word's own bytes, and
-  stretches of letters refer to it by number. A paragraph is a single block of memory.
-- **Word files** are read piece by piece, never whole. Damaged formatting tables lose the formatting,
-  not the text, and are noted as a reason not to save.
-- **Lines** for the screen are worked out when needed and not kept.
-- **Editing** never changes a paragraph in memory: it makes a new one in its place, and undo keeps the
-  old. So a step costs one paragraph, and undoing can't run out of memory. The oldest steps are
-  forgotten above 128 KB. Links (footnotes, bookmarks) are part of their paragraph and move with it.
-  Deleting a footnote's number deletes the footnote.
+- **Memory comes first.** On DOS everything must run on a PC with 384 KB: DOS, the program, the screen, all open
+  documents and undo. The program is a 16-bit one with no memory extender; more memory is
+  not used. All memory is asked for through `memory.h`, so that it can be counted. No floating point: a maths
+  chip isn't needed.
+- **The document stays on disk** (`document.c`). It is a list of pieces, each a stretch of the opened file or of a scratch
+  file that takes everything typed. An edit changes the list, never the text. Places are counted in bytes from the
+  start; paragraphs aren't numbered. So no paragraph is too long, and the length hardly matters.
+- **The store** (`store.c`) reads files in pages of 512 bytes and keeps the last used ones in memory, 16 KB on DOS, shared by all
+  documents. The scratch file is made only when they no longer hold what is new. Room on the disk is taken before it is needed:
+  an edit that doesn't fit is refused and changes nothing. If a disk can't be read, the program asks for it.
+- **Formats** (`formats.c`) are Word's own bytes, each different one kept once. Which text has which is looked up in the file's own tables.
+- **Undo** is a chain of records in the scratch file: what was where before. Its only limit is the disk.
+- **Lines** for the screen are worked out when needed. In a very long paragraph they are counted from a place shortly before,
+  not from its start, so they may break a little differently after a jump.
+- **Links** (footnotes, bookmarks, section ends) are places in the text and move with it. Deleting a footnote's number deletes
+  the footnote.
 - **Cut, copy and paste** bring footnotes along, and bookmarks if both their ends were cut and the document
   hasn't got them any more. Pasted text that ends in the middle of a paragraph takes over the layout found
   there. Replacing a selection, by typing or pasting, is one undo step.
-- **Saving** writes in small pieces to a temporary file beside the document, which then takes its place.
+- **Saving** writes in small pieces to a temporary file beside the document, which then takes its place. The old file
+  stays as `.BAK`. Damaged formatting tables lose the formatting, not the text, and are a reason not to save.
+- **Plain text** (`text_open.c`) opens by what the file holds, not by its name. DOS text stays where it is on the disk; UTF-8 and
+  other line ends are translated into the scratch file. It is saved with the letters and line ends it had, unlike in the C++
+  version, which always wrote UTF-8 with LF. Text with letters that neither code page 437 nor 850 has shows them as ? and can't
+  be saved. A new file is a Word document if its name ends in `.DOC`, else plain text.
+- **Page Down and Page Up** move the whole page and keep two rows, with the cursor in its place on the screen, as in Word 5.5.
+  The C++ version moved the cursor and scrolled only as far as needed.
 - **Formatting** changes single properties inside Word's own bytes and leaves the others as they are. A layout
   for the document's last paragraph adds a plain empty paragraph after it, as Word does.
-- **Boxes** are all one general box, filled in by the caller. Menus are fixed tables.
-- **The window** redraws only the rows that changed.
+- **Boxes** look and work as in the C++ version. `dialog.c` has what they share: panel, fields, buttons, keys and
+  questions; `box.c` the forms, `drop_list.c` the lists, `file_box.c` Open and Save As. Each system lists folders in its own
+  `folder_*.c`. Menus are fixed tables.
+- **Saving a Word document as text** keeps its looks on the screen while it is open, as in the C++ version. On DOS, a file
+  that is open already is never opened a second time.
+- **Pages** (`pages.c`) follow the C++ version's rules: rows to a page from the section's size, breaks, and paragraphs that
+  stay together or with the next. A line's page depends on all lines before it, so a list of at most 512 points (4 KB) keeps what
+  the count was there; it gets sparser as the document gets longer. The rest is counted while no key is pressed. After an
+  edit the count goes on from before it, and ends where it agrees with an old point. Going to a place far beyond
+  the count shows it at once, with ? for the page until the count gets there; the C++ version made the user wait.
+- **The window** draws only the rows that changed, and doesn't work out again lines that only moved.
+- **Parts loaded from disk:** on DOS, opening, saving, the style sheets and most boxes are in `EP.EXE` but not in memory. Open Watcom's own
+  loader reads the group that is needed into one shared place; the Makefile lists the groups (`LOADED_1` and on). A private function
+  whose address is given away may only be called while its group is loaded, so what calls it (`box.c`, `dialog.c`, `drop_list.c`,
+  `edit.c`) always stays in memory. If the disk with `EP.EXE` can't be read, `dos16.c` asks for it and tries again.
 - **The screen** has one small interface, `screen.h`, with a file for each system: straight into video
   memory on DOS, ncurses on Linux. PDCurses is not used.
-- The C++ version is the answer key: `make compare` reads Word files with both and compares
-  every letter, format, link and section, then the files that both save. `make check` does thousands of
-  random edits and undoes them, and presses random keys on a made-up screen.
+- **Checks:** `make check` does random edits in two documents and undoes them, also on a full disk, presses random keys on
+  a made-up screen, opens damaged files, and compares the sums of saved samples with `tests/saved.txt`. The first ones were
+  made when the files were still equal to those of the versions before, which had been checked against Word 5.5.
+  `tests/pages_check.c` compares the page count after random edits with one made from nothing.
+  `make measure` builds a DOS program that measures memory and time.
+
+Limits: a file of about 8 MB, which is Word's own, and 65,535 different formats.
 
 Steps:
 
-1. **Built:** open a Word file, show it in Draft view and scroll. With NEWS.DOC, a Word 5.5 sample,
-   it uses about 200 KB on a 4 MB PC in DOSBox-X (limit 1 MB); `EP.EXE` is 76 KB. Lines use the
-   whole window, and style sheets are not applied.
-2. **Built:** typing, undo and saving. All 26 Word samples and the demos come back equal: the saved
-   file has the same contents as the C++ version's, nearly always the same bytes. On a 386 in
-   DOSBox-X a letter takes 5 to 15 ms and saving NEWS.DOC 0.2 s, with about 270 KB in use. `EP.EXE` is
-   102 KB.
-3. **Built:** menus, dialog boxes, selecting text, letter and paragraph formatting. Word 5.5 opened and saved
-   again a file with every one of these properties and kept them all. About 250 KB in use with NEWS.DOC;
-   `EP.EXE` is 120 KB. Not yet: fonts by name (they need a printer), text whose looks come from a style sheet
-   (step 5), and in Draft view space before and after paragraphs and justified lines.
-4. Pages, sections, columns, headers and footnotes.
-5. Style sheets.
+1. **Built:** open a Word file, show it in Draft view and scroll. Lines used the whole window at first, and style sheets were not applied.
+2. **Built:** typing, undo and saving.
+3. **Built:** menus, dialog boxes, selecting text, cut, copy and paste, letter and paragraph formatting,
+   and the File menu's New, Open, Save and Save As.
+
+   Then the storage was changed to the one above. `EP.EXE` is 267 KB, of which about 190 KB are in memory at a time. On a PC with 384 KB, about 103 KB stay free with a document
+   open, whatever its length. On a slow 386 in DOSBox-X a letter takes 20 to 30 ms, Enter and Page Down 40 to 90, Page Up 90 to 160; Word 5.5 takes
+   10 to 20, 20 to 105 and 50 to 100. Saving 70,000 paragraphs takes both about 100 seconds.
+   **Built since:** Format Tabs, Tabs on Ruler, Borders, Section, Margins, Header/Footer and Position. They give the same
+   files as the C++ version. A layout changed on the very last paragraph adds an empty paragraph after it, as in Word 5.5,
+   because the file can't hold it otherwise; the C++ version lost it.
+   Also the lists of fonts and sizes and Printer Setup. `printer.c` reads a description once and keeps only the fonts' names;
+   printing will read the letter widths when it needs them. Without the folder `printers` the built-in TTY is used, so `EP.EXE` still
+   works alone. `settings.c` keeps the chosen printer in the same `ep.ini` as the C++ version and leaves its other lines alone.
+   **Agreed difference:** Format Character of a selection that isn't all alike shows `[-]`, or an empty field, for what is mixed; the C++
+   version showed the first letter's setting. In every box a mixed check box goes from `[-]` to On, Off and back to `[-]`, which
+   leaves the text as it is. Word 5.5 shows `[-]` too, but then for every check box.
+   Next, before several open documents: the whole Insert menu, then Layout view.
+4. Pages, sections, columns, headers and footnotes. **Built:** page numbers, page rules in Draft view, and paragraphs that stay together.
+5. **Built:** style sheets, with Attach, Apply, Record and Define Styles. `style_sheet.c` reads and writes them, `styles.c` keeps the
+   versions that undo may need, `style_files.c` knows the files, and the boxes are in `style_commands.c`, `style_boxes.c` and `style_forms.c`.
+   **Better than the C++ version:** a section whose looks come from a style can be changed directly, as paragraphs can; the C++ version
+   refused. Enter carries bold and the like on to the next paragraph.
 6. Search, bookmarks, pictures, settings and colours.
 7. Fonts and Print Preview, as a piece that is loaded only when needed.
 
@@ -86,9 +125,8 @@ Not aims: Word for Windows `.doc` files, a mouse-driven graphical interface.
   screens that can do less; DOS gets its own drawing of the same design.
 - Printing will go to the printer port on DOS, the print spooler on Windows
   and CUPS on Linux.
-- MS-DOS means a 386 or newer, built with DJGPP (GCC for 32-bit DOS), which
-  keeps the current code. 8088 and 286 PCs are not supported: they would need
-  a 16-bit compiler and a much bigger rewrite. The DOS build has run in
+- MS-DOS means a 386 or newer. The C version is built with Open Watcom as a 16-bit
+  program; the C++ version was a 32-bit one built with DJGPP. The DOS builds have run in
   DOSBox-X only, not yet on a real PC.
 
 ## Screen
@@ -658,9 +696,9 @@ To do (not yet placed in the order above):
   chosen number; the section starts on the same page or a new one; number of
   columns; its own margins, header and footer, or those of the section before.
   Includes laying out columns and keeping sections when saving Word files.
-- A saved format that today's Word (Microsoft 365) opens, with the formatting,
-  sections and notes intact. Candidates: `.docx`, Word's own format now, or
-  `.rtf`, which is simpler and which Word 5.5 can also read. To be decided.
+- **Goal: open and save `.docx` and `.rtf`**, so that documents can go to and from today's Word
+  (Microsoft 365) with the formatting, sections and notes intact. What Electric Platen can't hold is
+  listed, never dropped silently. To be decided: how it is built on DOS, where memory is short.
 - Electric Platen's own file format, for what Word 5.5 files can't hold. `.EPD`
   extends the Word 5.5 format: the same layout, with the additions (pictures,
   characters Word lacks) in an extra block that has its own version number.

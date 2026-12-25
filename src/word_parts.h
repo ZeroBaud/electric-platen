@@ -5,7 +5,7 @@
 
 /* A Word file is made of 128-byte pages: a header page, the text, letter formats, paragraph formats,
    then a few tables. The header gives the page where each of them starts. */
-enum { PAGE_SIZE = 128, WINDOW_SIZE = 2048 };
+enum { PAGE_SIZE = 128 };
 #define NO_SECTION_FORMAT 0xFFFFFFFFu
 
 /* Places in the header page. The name in the format documents stands beside each. */
@@ -41,45 +41,19 @@ enum { SUMMARY_VALUES = 9, SUMMARY_HEADING = 20 };
 /* Word gives 102 as the length of a positioned paragraph's format, but stores 108 bytes. */
 enum { POSITIONED_LENGTH = 102, POSITIONED_SIZE = 108 };
 
-/* A view of a few KB of an open file that moves along with the reading. */
-typedef struct {
-    int file;         /* The system's number for the open file. */
-    uint32_t start;   /* Place in the file of the first byte. */
-    size_t length;    /* How many bytes are valid. */
-    int failed;       /* 1 after a read that didn't work. */
-    uint8_t bytes[WINDOW_SIZE];
-} Window;
-
+/* Reads a little-endian word. */
 static inline unsigned number16(const uint8_t *bytes) { return bytes[0] | (unsigned)bytes[1] << 8; }
+/* Reads a little-endian file place. */
 static inline uint32_t number32(const uint8_t *bytes) { return number16(bytes) | (uint32_t)number16(bytes + 2) << 16; }
+/* Stores a little-endian word. */
 static inline void put16(uint8_t *bytes, unsigned value) {
     bytes[0] = (uint8_t)value;
     bytes[1] = (uint8_t)(value >> 8);
 }
+/* Stores a little-endian file place. */
 static inline void put32(uint8_t *bytes, uint32_t value) {
     put16(bytes, (unsigned)(value & 0xFFFF));
     put16(bytes + 2, (unsigned)(value >> 16));
 }
 
-/* Word counts letters where we count bytes of UTF-8. */
-static inline uint32_t letters_in(const char *text, size_t length) {
-    uint32_t letters = 0;
-    size_t place;
-    for (place = 0; place < length; ++place) letters += ((uint8_t)text[place] & 0xC0) != 0x80;
-    return letters;
-}
-static inline int has_link(const Paragraph *paragraph, unsigned kind) {
-    const Link *link = paragraph_links(paragraph);
-    unsigned number;
-    for (number = 0; number < paragraph->link_count; ++number)
-        if (link[number].kind == kind) return 1;
-    return 0;
-}
-
-/* `length` bytes (at most WINDOW_SIZE) of the file from `place`, or NULL if they can't be read. */
-const uint8_t *window_bytes(Window *window, uint32_t place, size_t length);
-
-/* Reads footnote links, bookmarks and sequences into a document whose text was just read, with every
-   paragraph still as stored. Returns why some of them were lost, or NULL. */
-const char *word_read_links(Document *document, Window *window, const uint8_t *header, uint32_t file_size);
 #endif

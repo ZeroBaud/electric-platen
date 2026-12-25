@@ -1,207 +1,381 @@
-/* A small shared form with a separate draft supplied by its caller. */
+/* The C++ choice and measurement forms, using the shared dialog surfaces. */
 #include "box.h"
-#include "screen.h"
-#include "document.h"
+#include "drop_list.h"
+#include "utf8.h"
+#include "properties.h"
 #include <string.h>
 
-typedef struct { int top, left, width, height, columns, per_column; } BoxLayout;
+typedef struct { int focus, replace, invalid; size_t caret; const char *problem; } FormState;
+typedef struct { int top, left, width, height, visible, first; } FormPlace;
+static const char *const buttons[] = { "OK", "Cancel" };
 
-/* Lower an ASCII shortcut without locale-dependent rules. */
-static uint32_t lower_key(uint32_t key) {
-    return key >= 'A' && key <= 'Z' ? key + 'a' - 'A' : key;
+/* Count form rows up to a field, including its heading. */
+static int field_row(const BoxField *fields, int number, int choices) {
+    int row = 0, field;
+    for (field = 0; field <= number; ++field) {
+        if (!choices && fields[field].heading) ++row;
+        if (field != number) ++row;
+    }
+    return row;
 }
 
-/* Fit up to eleven fields in two columns on a standard DOS screen. */
-static BoxLayout box_layout(int count) {
-    BoxLayout layout;
-    int rows, columns;
+/* Fit each reference form and scroll enough to show the focused control. */
+static FormPlace form_place(const BoxField *fields, int count, int focus, int choices, int extra) {
+    FormPlace place;
+    int rows, columns, total = field_row(fields, count - 1, choices) + 1, wanted;
     screen_size(&rows, &columns);
-    layout.columns = count > 6 ? 2 : 1;
-    layout.per_column = (count + layout.columns - 1) / layout.columns;
-    layout.width = 78;
-    layout.height = layout.per_column * 3 + 6;
-    layout.top = (rows - layout.height) / 2;
-    layout.left = (columns - layout.width) / 2;
-    return layout;
+    place.width = choices ? 64 : extra ? 66 : 58;
+    if (place.width > columns - 2) place.width = columns - 2;
+    place.visible = rows - (choices ? 8 : 10);
+    if (place.visible > total) place.visible = total;
+    if (place.visible < 1) place.visible = 1;
+    place.height = place.visible + (choices ? 6 : 8);
+    place.top = rows > place.height ? (rows - place.height) / 2 : 0;
+    place.left = columns > place.width ? (columns - place.width) / 2 : 0;
+    wanted = focus < count ? field_row(fields, focus, choices) - place.visible + 1 : total - place.visible;
+    place.first = wanted > 0 ? wanted : 0;
+    if (choices && place.first > total - place.visible) place.first = total - place.visible;
+    return place;
 }
 
-/* Draw a clipped label, leaving out its shortcut marker. */
-static void field_label(int row, int column, const char *text, int room, uint8_t colors) {
-    while (*text && room-- > 0) {
-        int marked = *text == '&';
-        if (marked) ++text;
-        if (!*text) break;
-        screen_letter(row, column++, (unsigned char)*text++, marked ? COLORS((colors >> 4) == BLUE ? YELLOW : RED, colors >> 4) : colors);
+/* Write UTF-8 text to a fixed number of cells, without adding an ellipsis. */
+static void field_text(int row, int column, const char *text, int room, Colors colors) {
+    size_t place = 0, size, length = strlen(text);
+    while (place < length && room-- > 0) {
+        uint32_t letter = letter_at(text, length, place, &size);
+        screen_letter(row, column++, letter, colors);
+        place += size;
     }
 }
 
-/* Locate the value cell of one field. */
-static void field_place(BoxLayout layout, int number, int *row, int *column) {
-    *row = layout.top + 4 + (number % layout.per_column) * 3;
-    *column = layout.left + 2 + (number / layout.per_column) * (layout.width / layout.columns);
+/* Draw the exact Paragraph validation sentence without shortcut markers. */
+static void draw_error(int row, int column, int room, const char *label) {
+    char text[96];
+    char *end = text;
+    const char *start = "Invalid ";
+    while (*start) *end++ = *start++;
+    while (*label) { if (*label != '&') *end++ = *label; ++label; }
+    strcpy(end, ". Check the units and range.");
+    field_text(row, column, text, room, color_for(COLOR_BOX));
 }
 
-void frame_draw(int top, int left, int height, int width, uint8_t colors) {
-    const int bottom = top + height - 1, right = left + width - 1;
-    int row;
-    for (row = top; row <= bottom; ++row) {
-        screen_fill(row, left, width, row == top || row == bottom ? 0x2500 : ' ', colors);
-        screen_letter(row, left, row == top ? 0x250C : row == bottom ? 0x2514 : 0x2502, colors);
-        screen_letter(row, right, row == top ? 0x2510 : row == bottom ? 0x2518 : 0x2502, colors);
-    }
-}
-
-/* Paint the form and place the cursor only in the focused text field. */
-static void draw_box(const char *title, BoxField *fields, int count, const char *hint,
-                     int focus, size_t caret, int invalid) {
-    BoxLayout layout = box_layout(count);
-    const int title_width = (int)strlen(title), title_column = layout.left + (layout.width - title_width) / 2;
-    int number, button_row = layout.top + layout.height - 3;
-    frame_draw(layout.top, layout.left, layout.height, layout.width, COLORS(BLACK, LIGHT_GRAY));
-    screen_fill(layout.top, title_column - 1, title_width + 2, ' ', COLORS(BLACK, LIGHT_GRAY));
-    screen_write(layout.top, title_column, title, strlen(title), COLORS(BLACK, LIGHT_GRAY));
-    screen_cursor(-1, 0);
-    for (number = 0; number < count; ++number) {
-        int value_row, column, room = layout.width / layout.columns - 4;
-        uint8_t colors = number == focus ? COLORS(WHITE, BLUE) : COLORS(BLACK, WHITE);
-        field_place(layout, number, &value_row, &column);
-        if (fields[number].heading)
-            field_label(value_row - 2, column, fields[number].heading, room, COLORS(BLUE, LIGHT_GRAY));
-        field_label(value_row - 1, column, fields[number].label, room, COLORS(BLACK, LIGHT_GRAY));
-        screen_fill(value_row, column, 25, ' ', colors);
-        if (fields[number].kind == FIELD_CHECK) {
-            const char *value = fields[number].value;
-            const char *mark = !*value ? "   " : !strcmp(value, "On") ? "[X]" : "[ ]";
-            screen_write(value_row, column, mark, 3, colors);
-        } else {
-            screen_write(value_row, column, fields[number].value, strlen(fields[number].value), colors);
-            if (fields[number].choices) screen_letter(value_row, column + 24, 0x2193, colors);
-            if (number == focus && fields[number].kind == FIELD_TEXT) {
-                size_t offset = 0, letters = 0, size;
-                while (offset < caret) { letter_at(fields[number].value, caret, offset, &size); offset += size; ++letters; }
-                screen_cursor(value_row, column + (int)letters);
-            }
-        }
-    }
-    field_label(button_row, layout.left + 24, "[ &OK ]", 8,
-                focus == count ? COLORS(WHITE, BLUE) : COLORS(BLACK, LIGHT_GRAY));
-    field_label(button_row, layout.left + 42, "[ &Cancel ]", 12,
-                focus == count + 1 ? COLORS(WHITE, BLUE) : COLORS(BLACK, LIGHT_GRAY));
-    if (invalid) hint = "Check this value, or clear it to leave it unchanged.";
-    if (hint) screen_write(button_row + 1, layout.left + 2, hint,
-                           strlen(hint) < 74 ? strlen(hint) : 74, COLORS(BLACK, LIGHT_GRAY));
-    screen_show();
-}
-
-/* Choose the next named value, including when the original value was mixed. */
-static void cycle_field(BoxField *field, int direction) {
-    int count = 0, chosen = -1;
-    if (field->kind == FIELD_CHECK) {
-        strcpy(field->value, !strcmp(field->value, "On") ? "Off" : "On");
-    } else {
-        if (!field->choices) return;
-        while (field->choices[count]) {
-            if (!strcmp(field->value, field->choices[count])) chosen = count;
-            ++count;
-        }
-        if (!count) return;
-        if (chosen < 0) chosen = direction > 0 ? 0 : count - 1;
-        else chosen = (chosen + direction + count) % count;
-        strncpy(field->value, field->choices[chosen], sizeof field->value - 1);
-        field->value[sizeof field->value - 1] = 0;
-    }
-    field->changed = 1;
-}
-
-/* Step to the preceding UTF-8 boundary in a text field. */
+/* Find a byte boundary before the caret. */
 static size_t previous_place(const char *text, size_t place) {
     if (place) --place;
     while (place && ((unsigned char)text[place] & 0xc0) == 0x80) --place;
     return place;
 }
 
-/* Edit the small text buffer without cutting a UTF-8 letter in half. */
-static void text_key(BoxField *field, uint32_t key, size_t *caret, int *replace) {
-    size_t length = strlen(field->value), size = 0, end = *caret;
-    char added[4];
-    if (key == KEY_HOME) { *caret = 0; *replace = 0; return; }
-    if (key == KEY_END) { *caret = length; *replace = 0; return; }
-    if (key == KEY_LEFT) { *caret = previous_place(field->value, *caret); *replace = 0; return; }
-    if (key == KEY_RIGHT) {
-        if (*caret < length) { letter_at(field->value, length, *caret, &size); *caret += size; }
-        *replace = 0; return;
+/* Draw one field's surface and its reference label or check mark. */
+static void draw_field(FormPlace place, BoxField *field, int row, int focused, int choices, const FormState *state) {
+    int column = place.left + (choices ? 28 : 30), width = choices ? place.width - 31 : 18;
+    int use = focused && (choices || state->replace) ? COLOR_BOX_CHOSEN : COLOR_FIELD;
+    if (!choices && field->kind == FIELD_CHECK) {
+        use = focused ? COLOR_BOX_CHOSEN : COLOR_BOX;
+        screen_write(row, place.left + 4, !strcmp(field->value, "On") ? "[X] " :
+                     !strcmp(field->value, "Off") ? "[ ] " : "[-] ", 4, color_for(use));
+        label_draw(row, place.left + 8, field->label, use);
+        return;
     }
-    if (key != 8 && key != 127 && key != KEY_DELETE && !(key >= 32 && key < 0x110000)) return;
-    if (*replace) { field->value[0] = 0; length = end = *caret = 0; *replace = 0; }
-    if (key == 8 || key == 127) *caret = previous_place(field->value, *caret);
+    {
+        int length = label_draw(row, place.left + (choices ? 2 : 4), field->label, COLOR_BOX);
+        if (choices) screen_letter(row, place.left + 2 + length, ':', color_for(COLOR_BOX));
+    }
+    screen_fill(row, column, width, ' ', color_for(use));
+    {
+        size_t first = 0, size, letters = 0, cursor = 0;
+        while (cursor < state->caret && cursor < strlen(field->value) && focused) { letter_at(field->value, strlen(field->value), cursor, &size); cursor += size; ++letters; }
+        if (!choices && focused && !state->replace && letters > (size_t)(width - 5)) {
+            size_t skip = letters - (size_t)(width - 5);
+            while (skip--) { letter_at(field->value, strlen(field->value), first, &size); first += size; }
+        }
+        field_text(row, column + 1, field->kind == FIELD_CHECK && !*field->value ? "[-]" : field->value + first, width - (choices ? 2 : 4), color_for(use));
+        if (!choices && focused && !state->replace && field->kind == FIELD_TEXT)
+            screen_cursor(row, column + 1 + (letters > (size_t)(width - 5) ? width - 5 : (int)letters));
+    }
+    if (field->drops_list) screen_letter(row, choices ? place.left + place.width - 4 : column + width - 2,
+                                      0x25bc, color_for(use));
+}
+
+/* Draw only the box over its previous image; the caller restores any covered backdrop. */
+static void draw_form(const char *title, BoxField *fields, int count, const char *note,
+                      const FormState *state, FormPlace place, int choices, const char *const *labels, int button_count) {
+    int field;
+    panel_draw(place.top, place.left, place.height, place.width, title);
+    screen_cursor(-1, 0);
+    for (field = 0; field < count; ++field) {
+        int row = field_row(fields, field, choices) - place.first;
+        if (!choices && fields[field].heading && row - 1 >= 0 && row - 1 < place.visible)
+            field_text(place.top + 1 + row, place.left + 2, fields[field].heading, place.width - 4,
+                       (Colors)(color_for(COLOR_BOX) | LOOK_BOLD << LOOK_SHIFT));
+        if (row >= 0 && row < place.visible)
+            draw_field(place, &fields[field], place.top + 2 + row, state->focus == field, choices, state);
+    }
+    if (!choices) {
+        if (state->invalid >= 0)
+            draw_error(place.top + place.height - 5, place.left + 2, place.width - 4, fields[state->invalid].label);
+        else if (state->problem) field_text(place.top + place.height - 5, place.left + 2, state->problem, place.width - 4, color_for(COLOR_BOX));
+        else if (note) field_text(place.top + place.height - 5, place.left + 2, note, place.width - 4, color_for(COLOR_BOX));
+        hint_draw("Tab  Next    Down  List    Enter  OK    Esc  Cancel");
+    } else if (state->focus < count)
+        hint_draw(fields[state->focus].drops_list ?
+            "Up/Down  Field    Space  List    Left/Right  Change    Enter  OK    Esc  Cancel" :
+            "Up/Down  Field    Left/Right  Change    Enter  OK    Esc  Cancel");
+    if (button_count == 2 || state->focus >= count)
+        buttons_draw(place.top + place.height - 3, place.left, place.width, labels, button_count, state->focus - count);
+    else {
+        int number, total = 0, column;
+        for (number = 0; number < button_count; ++number) total += label_width(labels[number]) + 6;
+        column = place.left + (place.width - total - 3 > 1 ? place.width - total - 3 : 1);
+        for (number = 0; number < button_count - 2; ++number) column += label_width(labels[number]) + 6;
+        buttons_draw(place.top + place.height - 3, place.left, place.width, labels, button_count, button_count);
+        screen_letter(place.top + place.height - 3, column, '[', color_for(COLOR_BUTTON));
+        screen_letter(place.top + place.height - 3, column + 5, ']', color_for(COLOR_BUTTON));
+    }
+    screen_show();
+}
+
+/* Select a complete value on a focus move. */
+static void focus_on(FormState *state, int focus) {
+    state->focus = focus;
+    state->caret = 0;
+    state->replace = 1;
+    state->invalid = -1;
+    state->problem = NULL;
+}
+
+/* Leaves a mixed setting as the text has it, and with it those of its group that were mixed too. */
+static void restore_mixed(BoxField *fields, int count, int number) {
+    int other;
+    for (other = 0; other < count; ++other) {
+        if (other != number && (!fields[number].exclusive_group || fields[other].exclusive_group != fields[number].exclusive_group)) continue;
+        if (!fields[other].was_mixed) continue;
+        *fields[other].value = 0;
+        fields[other].changed = 0;
+    }
+}
+
+/* Toggle a check or advance a choice, preserving changed-only application. */
+static void step_field(BoxField *fields, int count, int number, int direction) {
+    BoxField *field = &fields[number];
+    int total = 0, selected = -1, other;
+    if (field->step) field->step(field->value, direction);
+    else if (field->kind == FIELD_CHECK) {
+        /* Of mixed text a check box goes from mixed to On, Off and back; then nothing changes after all. */
+        const char *last = direction > 0 ? "Off" : "On";
+        if (field->was_mixed && !strcmp(field->value, last)) { restore_mixed(fields, count, number); return; }
+        strcpy(field->value, !*field->value ? (direction > 0 ? "On" : "Off") : !strcmp(field->value, "On") ? "Off" : "On");
+    }
+    else if (field->choices) {
+        while (field->choices[total]) {
+            if (!strcmp(field->value, field->choices[total])) selected = total;
+            ++total;
+        }
+        if (!total) return;
+        selected = selected < 0 ? (direction > 0 ? 0 : total - 1) : (selected + direction + total) % total;
+        strcpy(field->value, field->choices[selected]);
+    } else return;
+    field->changed = 1;
+    if (field->exclusive_group && !strcmp(field->value, "On"))
+        for (other = 0; other < count; ++other)
+            if (other != number && fields[other].exclusive_group == field->exclusive_group) {
+                strcpy(fields[other].value, "Off");
+                fields[other].changed = 1;
+            }
+}
+
+/* Edit a small UTF-8 measurement with selection, arrows and deletion. */
+static void edit_field(BoxField *field, FormState *state, uint32_t key) {
+    size_t length = strlen(field->value), end, size = 0;
+    char added[4];
+    if (state->caret > length) state->caret = length;
+    if (key == 1) { state->replace = 1; return; }
+    if (key == KEY_HOME) { state->caret = 0; state->replace = 0; return; }
+    if (key == KEY_END) { state->caret = length; state->replace = 0; return; }
+    if (key == KEY_LEFT) { state->caret = previous_place(field->value, state->caret); state->replace = 0; return; }
+    if (key == KEY_RIGHT) {
+        if (state->replace) state->caret = length;
+        else if (state->caret < length) { letter_at(field->value, length, state->caret, &size); state->caret += size; }
+        state->replace = 0; return;
+    }
+    if (key != 8 && key != 127 && key != KEY_DELETE && !(key >= 32 && key <= 0x10ffff)) return;
+    if (state->replace) { *field->value = 0; length = state->caret = 0; state->replace = 0; }
+    end = state->caret;
+    if (key == 8 || key == 127) state->caret = previous_place(field->value, state->caret);
     else if (key == KEY_DELETE) {
         if (end < length) { letter_at(field->value, length, end, &size); end += size; }
     } else size = put_letter(added, key);
     if (key == 8 || key == 127 || key == KEY_DELETE) size = 0;
-    if (length - (end - *caret) + size >= sizeof field->value) return;
-    memmove(field->value + *caret + size, field->value + end, length - end + 1);
-    if (size) memcpy(field->value + *caret, added, size);
-    *caret += size;
+    {
+        size_t place = 0, characters = 0, step;
+        while (place < length) { letter_at(field->value, length, place, &step); place += step; ++characters; }
+        if (size && characters >= (size_t)(field->text_limit ? field->text_limit : 24)) return;
+    }
+    if (length - (end - state->caret) + size >= sizeof field->value) return;
+    memmove(field->value + state->caret + size, field->value + end, length - end + 1);
+    if (size) memcpy(field->value + state->caret, added, size);
+    state->caret += size;
     field->changed = 1;
+    state->invalid = -1;
 }
 
-/* Keep invalid changed values open at their field; empty values mean no request. */
-static int invalid_field(BoxField *fields, int count) {
+/* Validate changed nonblank values and select the first invalid field. */
+static int validate_fields(BoxField *fields, int count, FormState *state) {
+    int field;
+    for (field = 0; field < count; ++field)
+        if (fields[field].changed && *fields[field].value && fields[field].allowed &&
+            !fields[field].allowed(field, fields[field].value)) {
+            focus_on(state, field);
+            state->invalid = field;
+            return 0;
+        }
+    return 1;
+}
+
+/* Run a drop list and restore the backdrop once when it closes. */
+static void choose_field(const Backdrop *backdrop, BoxField *fields, FormState *state, FormPlace place, int choices) {
+    BoxField *field = &fields[state->focus];
+    int selected = 0, number, result;
+    if (!field->choices) return;
+    if (field->step && *field->value) {
+        int wanted, offered;
+        if (measurement_read(field->value, "pt", &wanted))
+            for (number = 0; field->choices[number]; ++number) {
+                selected = number;
+                if (measurement_read(field->choices[number], "pt", &offered) && offered >= wanted) break;
+            }
+    }
+    for (number = 0; field->choices[number]; ++number)
+        if (!strcmp(field->value, field->choices[number])) selected = number;
+    result = drop_list(place.top + 2 + field_row(fields, state->focus, choices) - place.first,
+                       place.left + (choices ? 28 : 30), choices ? place.width - 31 : 18,
+                       field->choices, selected, field->value, state->focus,
+                       choices || field->kind == FIELD_TEXT ? field->allowed : NULL);
+    backdrop->draw(backdrop->context);
+    if (result == 1) { if (field->step) field->step(field->value, 0); field->changed = 1; state->replace = 1; state->invalid = -1; }
+}
+
+/* Interpret the focused control's keys using its reference form's rules. */
+static void control_key(const Backdrop *backdrop, BoxField *fields, int count, FormState *state,
+                        FormPlace place, uint32_t key, int choices) {
     int number;
-    for (number = 0; number < count; ++number)
-        if (fields[number].changed && *fields[number].value && fields[number].allowed &&
-            !fields[number].allowed(number, fields[number].value)) return number;
-    return -1;
+    if (state->focus >= count) {
+        if (choices && (key == KEY_LEFT || key == KEY_RIGHT)) focus_on(state, state->focus == count ? count + 1 : count);
+        return;
+    }
+    if (key >= KEY_ALT && key < KEY_ALT + 128) return;
+    if (choices) {
+        if (key == ' ' && fields[state->focus].drops_list) choose_field(backdrop, fields, state, place, 1);
+        else if (key == ' ' || key == KEY_LEFT || key == KEY_RIGHT)
+            step_field(fields, count, state->focus, key == KEY_LEFT ? -1 : 1);
+    } else if (fields[state->focus].kind == FIELD_CHECK) {
+        if (key == ' ') step_field(fields, count, state->focus, 1);
+    } else if (key == KEY_DOWN || (key == ' ' && (fields[state->focus].kind != FIELD_TEXT || state->replace)))
+        choose_field(backdrop, fields, state, place, 0);
+    else if (fields[state->focus].kind == FIELD_TEXT) edit_field(&fields[state->focus], state, key);
+    else if (key >= 'A' && key <= 'z' && fields[state->focus].choices) {
+        BoxField *field = &fields[state->focus];
+        int current = -1;
+        for (number = 0; field->choices[number]; ++number) if (!strcmp(field->value, field->choices[number])) current = number;
+        current = drop_initial(field->choices, current, key);
+        if (current >= 0) { strcpy(field->value, field->choices[current]); field->changed = 1; }
+    }
 }
 
-/* Run a form until acceptance or cancellation, retaining mixed untouched fields. */
-int box_fields(const char *title, BoxField *fields, int field_count, const char *hint) {
-    int focus = 0, replace = 1, invalid = 0, number;
-    size_t caret;
-    if (field_count < 1 || field_count > 11) return 0;
-    for (number = 0; number < field_count; ++number) fields[number].changed = 0;
-    caret = strlen(fields[0].value);
+/* Validate first, then let the caller keep an unsuccessful application open. */
+static int accept_form(BoxField *fields, int count, FormState *state, const BoxExtras *extras) {
+    if (!validate_fields(fields, count, state)) return 0;
+    state->problem = extras && extras->accept ? extras->accept(extras->context, fields) : NULL;
+    return !state->problem || !*state->problem;
+}
+
+/* Share focus, validation and backdrop policy while keeping the two reference key maps. */
+static int run_form(const Backdrop *backdrop, const char *title, BoxField *fields, int count,
+                    const char *note, int choices, const BoxExtras *extras) {
+    FormState state = { 0, 1, -1, 0, NULL };
+    const char *labels[5];
+    int number, extra = extras ? extras->count : 0, button_count = extra + 2;
+    if (count < 1 || count > 11 || extra < 0 || extra > 3) return 0;
+    for (number = 0; number < extra; ++number) labels[number] = extras->buttons[number];
+    labels[extra] = buttons[0];
+    labels[extra + 1] = buttons[1];
+    for (number = 0; number < count; ++number) {
+        fields[number].changed = 0;
+        fields[number].was_mixed = !*fields[number].value;
+    }
+    backdrop->draw(backdrop->context);
     for (;;) {
+        FormPlace place = form_place(fields, count, state.focus, choices, extra);
         uint32_t key;
-        int next = focus;
-        draw_box(title, fields, field_count, hint, focus, caret, invalid);
+        int action, old_focus;
+        char previous[97];
+        draw_form(title, fields, count, note, &state, place, choices, labels, button_count);
         key = screen_key();
-        if (key == 27 || key == KEY_ALT + 'c') return 0;
-        if (key == KEY_RESIZED) {
-            int rows, columns, row;
-            screen_size(&rows, &columns);
-            for (row = 0; row < rows; ++row)
-                screen_fill(row, 0, columns, ' ', COLORS(LIGHT_GRAY, BLUE));
+        action = dialog_action(key, !choices && state.focus < count, state.focus >= count);
+        if (key == KEY_RESIZED) { backdrop->draw(backdrop->context); continue; }
+        if (action == ACTION_CANCEL) return 0;
+        if (action == ACTION_ACCEPT) {
+            if (state.focus == count + extra + 1) return 0;
+            if (state.focus >= count && state.focus < count + extra) {
+                state.invalid = -1;
+                state.problem = extras->button(extras->context, fields, state.focus - count);
+            } else if (accept_form(fields, count, &state, extras)) return 1;
             continue;
         }
-        if (key != 13 && key != KEY_ALT + 'o') invalid = 0;
-        if (key == 13 || key == KEY_ALT + 'o') {
-            if (key == 13 && focus == field_count + 1) return 0;
-            next = invalid_field(fields, field_count);
-            if (next < 0) return 1;
-            invalid = 1;
-        } else if (key == 9 || key == KEY_SHIFT + 9) {
-            next = (focus + (key == 9 ? 1 : field_count + 1)) % (field_count + 2);
-        } else if (key >= KEY_ALT && key < KEY_ALT + 128) {
-            for (number = 0; number < field_count; ++number) {
-                const char *mark = strchr(fields[number].label, '&');
-                if (mark && lower_key((unsigned char)mark[1]) == lower_key(key - KEY_ALT)) { next = number; break; }
-            }
-        } else if (focus < field_count) {
-            BoxField *field = &fields[focus];
-            if ((key == KEY_UP || key == KEY_DOWN) && field->choices)
-                cycle_field(field, key == KEY_UP ? -1 : 1);
-            else if (field->kind == FIELD_CHECK && (key == ' ' || key == KEY_LEFT || key == KEY_RIGHT))
-                cycle_field(field, 1);
-            else if (field->kind == FIELD_CHOICE && (key == ' ' || key == KEY_LEFT || key == KEY_RIGHT))
-                cycle_field(field, key == KEY_LEFT ? -1 : 1);
-            else if (field->kind == FIELD_TEXT) text_key(field, key, &caret, &replace);
-            if (field->choices && (key == KEY_UP || key == KEY_DOWN)) { caret = strlen(field->value); replace = 1; }
-        } else if (key == KEY_LEFT || key == KEY_RIGHT) next = focus == field_count ? field_count + 1 : field_count;
-        if (next != focus || invalid) {
-            focus = next;
-            caret = focus < field_count ? strlen(fields[focus].value) : 0;
-            replace = 1;
+        if (action == ACTION_NEXT || action == ACTION_PREVIOUS || (choices && (key == KEY_UP || key == KEY_DOWN))) {
+            int backward = action == ACTION_PREVIOUS || key == KEY_UP;
+            focus_on(&state, (state.focus + (backward ? count + button_count - 1 : 1)) % (count + button_count));
+            continue;
         }
+        if (action == ACTION_SHORTCUT) {
+            uint32_t letter = small_letter(key >= KEY_ALT ? key - KEY_ALT : key);
+            if (!choices && letter == 'c') return 0;
+            if (!choices && letter == 'o') {
+                if (accept_form(fields, count, &state, extras)) return 1;
+                continue;
+            }
+            for (number = 0; number < extra; ++number)
+                if (label_letter(labels[number]) == letter) {
+                    state.invalid = -1;
+                    state.problem = extras->button(extras->context, fields, number);
+                    break;
+                }
+            if (number < extra) continue;
+            for (number = 0; number < count; ++number)
+                if (label_letter(fields[number].label) == letter) {
+                    focus_on(&state, number);
+                    if (fields[number].kind == FIELD_CHECK) {
+                        step_field(fields, count, number, 1);
+                        if (extras && extras->changed) extras->changed(extras->context, fields, number);
+                    }
+                    break;
+                }
+            continue;
+        }
+        old_focus = state.focus;
+        if (old_focus < count) strcpy(previous, fields[old_focus].value);
+        control_key(backdrop, fields, count, &state, place, key, choices);
+        if (old_focus < count && strcmp(previous, fields[old_focus].value)) {
+            state.problem = NULL;
+            if (extras && extras->changed) extras->changed(extras->context, fields, old_focus);
+        } else if (old_focus < count && fields[old_focus].kind == FIELD_TEXT &&
+                   (key == 8 || key == 127 || key == KEY_DELETE || (key >= 32 && key <= 0x10ffff)))
+            state.problem = NULL;
     }
+}
+
+/* Show the measurement form with caller-owned staging hooks. */
+int box_form(const Backdrop *backdrop, const char *title, BoxField *fields, int count,
+             const char *note, const BoxExtras *extras) {
+    return run_form(backdrop, title, fields, count, note, 0, extras);
+}
+
+/* Show the reusable Paragraph form. */
+int box_fields(const Backdrop *backdrop, const char *title, BoxField *fields, int count, const char *note) {
+    return run_form(backdrop, title, fields, count, note, 0, NULL);
+}
+
+/* Show the reusable Character choice rows. */
+int box_choices(const Backdrop *backdrop, const char *title, BoxField *fields, int count) {
+    return run_form(backdrop, title, fields, count, NULL, 1, NULL);
 }

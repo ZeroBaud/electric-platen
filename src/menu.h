@@ -3,12 +3,17 @@
 #include <stdint.h>
 /* The menu bar in row 0 and its pull-down menus, in the shape and order of Word 5.5. */
 enum { COMMAND_NONE, COMMAND_SAVE, COMMAND_EXIT, COMMAND_UNDO, COMMAND_REDO, COMMAND_CHARACTER, COMMAND_PARAGRAPH,
-       COMMAND_CUT, COMMAND_COPY, COMMAND_PASTE, COMMAND_SELECT_ALL, COMMANDS };
+       COMMAND_CUT, COMMAND_COPY, COMMAND_PASTE, COMMAND_SELECT_ALL, COMMAND_RULER, COMMAND_RIBBON, COMMAND_STATUS_BAR,
+       COMMAND_NEW, COMMAND_OPEN, COMMAND_SAVE_AS, COMMAND_TABS, COMMAND_RULER_TABS, COMMAND_BORDERS, COMMAND_SECTION,
+       COMMAND_MARGINS, COMMAND_HEADER_FOOTER, COMMAND_POSITION,
+       COMMAND_FONT, COMMAND_FONT_SIZE, COMMAND_PRINTER_SETUP,
+       COMMAND_DEFINE_STYLES, COMMAND_RECORD_STYLE, COMMAND_APPLY_STYLE, COMMAND_ATTACH_STYLES, COMMANDS };
 
 void menu_bar_draw(void);
 /* The menu a key opens: F10 or Alt alone selects the bar, Alt and a letter opens a menu. -1 for other keys. */
 int menu_for_key(uint32_t key);
-/* Lets the user choose; draws over the document. `usable[command]` is 0 for one that has nothing to do now.
+/* Lets the user choose; draws over the document. `usable[command]` is 0 for nothing to do now, 1 for usable,
+   or 2 for usable and switched on (shown with a mark). Unavailable commands show their reason.
    `redraw(context)` puts the document back when another menu opens. COMMAND_NONE if they left. */
 int menu_run(uint32_t first_key, const int *usable, void (*redraw)(void *context), void *context);
 #endif

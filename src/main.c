@@ -1,75 +1,75 @@
-/* Electric Platen: edit the Word document named on the command line. */
-#include "screen.h"
-#include "window.h"
-#include "word_file.h"
+/* Electric Platen: edit the Word document or plain text named on the command line. */
+#include "edit.h"
 #include "memory.h"
-#include <stdio.h>
+#include "screen.h"
+#include "store.h"
+#include "window.h"
+#include "file_box.h"
+#include "text_file.h"
+#include "printer.h"
+#include "settings.h"
+#include "style_files.h"
+#ifdef __WATCOMC__
+#include "dos16.h"
+#endif
 #include <errno.h>
+#include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 
-#ifdef __DJGPP__
-#include <crt0.h>
-/* DJGPP asks for 512 KB of stack unless told otherwise. */
-unsigned _stklen = 32 * 1024;
-/* Do not add startup code for wildcard expansion. */
-char **__crt0_glob_function(char *argument) { (void)argument; return NULL; }
-/* Do not add startup code for a settings file. */
-void __crt0_load_environment_file(char *program) { (void)program; }
+/* How many pages of files stay in memory: 16 KB on DOS. */
+#ifdef __WATCOMC__
+enum { PAGES_IN_MEMORY = 32 };
+#else
+enum { PAGES_IN_MEMORY = 256 };
 #endif
 
-/* Explain a failure before opening, or after closing, our screen. */
-static int stop_with(const char *message) {
-    fputs(message, stderr);
-    fputs("\n", stderr);
-    return 1;
+/* Opens the document, or makes a new one if there is no such file. Returns what went wrong, or NULL. */
+static const char *open_document(Document *document, const char *path) {
+    const char *problem = NULL;
+    if (strlen(path) >= PATH_ROOM) return "This name is too long.";
+    if (!*path) return document_new(document, path) ? NULL : "There isn't enough memory for Electric Platen.";
+    if (access(path, F_OK) == 0) return document_open(document, path, &problem) ? NULL : problem;
+    if (errno != ENOENT) return "This file can't be opened.";
+    return document_new(document, path) ? NULL : "There isn't enough memory for Electric Platen.";
 }
 
-/* Make the single empty paragraph and Word's default five-column tab width. */
-static int new_document(Document *document) {
-    Paragraph heading = { 0 };
-    Paragraph *paragraph;
-    document_begin(document);
-    document->code_page = 437;
-    document->options[4] = 720 & 255;
-    document->options[5] = 720 >> 8;
-    if (!document->letter_formats.count || !document->paragraph_formats.count ||
-        !document->section_formats.count || !document->names.count) return 0;
-    paragraph = paragraph_new(&heading, NULL, NULL, NULL);
-    if (!paragraph) return 0;
-    if (!document_replace(document, 0, 0, NULL, 1, &paragraph)) {
-        memory_free(paragraph);
-        return 0;
-    }
-    return 1;
-}
-
-/* Distinguish a missing file from an existing file which cannot be read. */
-static int open_document(Document *document, const char *path, const char **problem) {
-    if (access(path, F_OK) == 0) return word_read(document, path, problem);
-    if (errno != ENOENT) {
-        *problem = "Can't open this file.";
-        return 0;
-    }
-    if (new_document(document)) return 1;
-    document_free(document);
-    *problem = "Not enough memory for a new document.";
-    return 0;
-}
-
-/* Give ownership to the editor and release it after the screen is restored. */
-int main(int argument_count, char **arguments) {
+/* Edits one document. Returns what went wrong before that, or NULL. */
+static const char *run(const char *program, const char *path) {
     Document document;
     Editor editor;
-    const char *problem;
-    if (argument_count != 2) return stop_with("Give the name of one Word document.");
-    if (!open_document(&document, arguments[1], &problem)) return stop_with(problem);
+    const char *problem, *message;
+    if (!store_open(PAGES_IN_MEMORY) || !formats_open()) return "There isn't enough memory for Electric Platen.";
+    problem = open_document(&document, path);
+    if (problem) return problem;
     editor_begin(&editor, &document);
-    if (!screen_open()) {
-        editor_free(&editor);
-        return stop_with("Electric Platen can't use this screen.");
-    }
-    window_run(&editor, arguments[1]);
-    screen_close();
+    settings_begin(program);
+    message = printer_begin(program);
+    problem = styles_load(&editor, path);
+    if (problem) message = problem;
+    problem = NULL;
+    if (screen_open()) {
+        window_run(&editor, path, message);
+        screen_close();
+    } else problem = "Electric Platen can't use this screen.";
     editor_free(&editor);
-    return 0;
+    return problem;
+}
+
+int main(int argument_count, char **arguments) {
+    const char *problem = "Give the name of one document, or none.";
+#ifdef __WATCOMC__
+    dos_begin();
+#endif
+    if (argument_count <= 2) problem = run(argument_count ? arguments[0] : "", argument_count == 2 ? arguments[1] : "");
+    printer_end();
+    settings_end();
+    clipping_free();
+    styles_close();
+    formats_close();
+    store_close();
+    if (!problem) return 0;
+    fputs(problem, stderr);
+    fputs("\n", stderr);
+    return 1;
 }

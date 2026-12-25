@@ -5,7 +5,7 @@
 
 typedef union { size_t size; void *alignment; } BlockHeader;
 
-static size_t in_use, most_used;
+static unsigned long in_use, most_used;
 
 void *memory_resize(void *block, size_t size) {
     BlockHeader *header = block ? (BlockHeader *)block - 1 : NULL;
@@ -25,15 +25,17 @@ void *memory_resize(void *block, size_t size) {
 }
 
 void memory_free(void *block) { memory_resize(block, 0); }
-size_t memory_in_use(void) { return in_use; }
-size_t memory_most_used(void) { return most_used; }
+unsigned long memory_in_use(void) { return in_use; }
+unsigned long memory_most_used(void) { return most_used; }
 
 int memory_grow(void **list, size_t *room, size_t needed, size_t item_size) {
     size_t new_room;
     void *bigger;
     if (needed <= *room) return 1;
     new_room = needed + needed / 8 + 8;
-    if (new_room > (size_t)-1 / item_size) return 0;
+    /* On 16-bit DOS a list ends at 64 KB, and sizes wrap around there. */
+    if (new_room < needed || new_room > ((size_t)-1 - 16) / item_size) new_room = ((size_t)-1 - 16) / item_size;
+    if (new_room < needed) return 0;
     bigger = memory_resize(*list, new_room * item_size);
     if (!bigger) return 0;
     *list = bigger;

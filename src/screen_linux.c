@@ -3,6 +3,7 @@
 #endif
 #include <ncursesw/curses.h>
 #include <locale.h>
+#include <stdlib.h>
 #include <limits.h>
 #include <wchar.h>
 /* Capture curses keys before the shared interface declares its own names. */
@@ -11,7 +12,7 @@ enum { TERMINAL_UP = KEY_UP, TERMINAL_DOWN = KEY_DOWN,
        TERMINAL_HOME = KEY_HOME, TERMINAL_END = KEY_END,
        TERMINAL_PAGE_UP = KEY_PPAGE, TERMINAL_PAGE_DOWN = KEY_NPAGE,
        TERMINAL_RESIZED = KEY_RESIZE, TERMINAL_DELETE = KEY_DC,
-       TERMINAL_F10 = KEY_F(10), TERMINAL_BACK_TAB = KEY_BTAB,
+       TERMINAL_F10 = KEY_F(10), TERMINAL_F2 = KEY_F(2), TERMINAL_F4 = KEY_F(4), TERMINAL_BACK_TAB = KEY_BTAB,
        TERMINAL_SHIFT_LEFT = KEY_SLEFT, TERMINAL_SHIFT_RIGHT = KEY_SRIGHT,
        TERMINAL_SHIFT_HOME = KEY_SHOME, TERMINAL_SHIFT_END = KEY_SEND,
        TERMINAL_CONTROL_HOME = 0x600, TERMINAL_CONTROL_END,
@@ -24,15 +25,36 @@ enum { TERMINAL_UP = KEY_UP, TERMINAL_DOWN = KEY_DOWN,
 #undef KEY_HOME
 #undef KEY_END
 #undef COLORS
+#include "codepage.h"
+#include "properties.h"
 #include "screen.h"
-#include "document.h"
+#include "utf8.h"
 
+enum { SHADES = 11 };
 static SCREEN *terminal;
-static int opened, saved_cursor = ERR, color_count;
+static int opened, saved_cursor = ERR, color_count, show_wanted;
 /* PC color order differs from the terminal's ANSI order. */
 static const short terminal_colors[16] = {
     0, 4, 2, 6, 1, 5, 3, 7, 8, 12, 10, 14, 9, 13, 11, 15
 };
+
+/* A color's number in the cube of 6 by 6 by 6 colors that terminals with 256 have from number 16 on. */
+static short cube_color(const uint8_t *wanted) {
+    static const uint8_t levels[] = {0x00, 0x5F, 0x87, 0xAF, 0xD7, 0xFF};
+    int part, number = 0;
+    if (wanted[0] == wanted[1] && wanted[1] == wanted[2] && wanted[0] >= 8 && wanted[0] < 0xFF)
+        return (short)(232 + (wanted[0] - 8 + 5) / 10); /* The grays have finer steps. */
+    for (part = 0; part < 3; ++part) {
+        int level, nearest = 0;
+        for (level = 1; level < 6; ++level)
+            if (abs(levels[level] - wanted[part]) < abs(levels[nearest] - wanted[part])) nearest = level;
+        number = number * 6 + nearest;
+    }
+    return (short)(16 + number);
+}
+
+/* The terminal's number for one of our sixteen colors. */
+static short terminal_color(int number) { return show_wanted ? cube_color(wanted_colors[number]) : terminal_colors[number]; }
 
 /* Start curses, retaining the terminal settings for endwin to restore. */
 int screen_open(void)
@@ -50,14 +72,17 @@ int screen_open(void)
     set_escdelay(25); /* A lone Escape must not wait for curses' one-second default. */
     saved_cursor = curs_set(0);
     color_count = 0;
+    colors_choose(0);
     if (has_colors() && start_color() != ERR) {
         int available = tigetnum("colors");
+        show_wanted = available >= 256;
+        colors_choose(show_wanted);
         if (available >= 16 && COLOR_PAIRS >= 257) color_count = 16;
         else if (available >= 8 && COLOR_PAIRS >= 65) color_count = 8;
         for (background = 0; background < color_count; ++background)
             for (foreground = 0; foreground < color_count; ++foreground)
                 init_pair((short)(1 + background * color_count + foreground),
-                          terminal_colors[foreground], terminal_colors[background]);
+                          terminal_color(foreground), terminal_color(background));
     }
     define_key("\033[A", TERMINAL_UP);
     define_key("\033[B", TERMINAL_DOWN);
@@ -105,14 +130,33 @@ void screen_size(int *rows, int *columns)
     else { *rows = 0; *columns = 0; }
 }
 
-/* Draw one cell, substituting for letters that cannot occupy a single cell. */
-void screen_letter(int row, int column, uint32_t letter, uint8_t colors)
-{
-    int rows, columns, foreground = colors & 15, background = colors >> 4;
+/* A terminal has real bold and underlined letters, so those need no color of their own. */
+static attr_t real_look(Colors *colors) {
+    const unsigned look = *colors >> LOOK_SHIFT;
+    const Colors plain = (Colors)(*colors & 255), page = color_for(COLOR_PAGE);
     attr_t attributes = A_NORMAL;
+    *colors = plain;
+    if (look & LOOK_BOLD) attributes |= A_BOLD;
+    if (look & LOOK_UNDERLINE) attributes |= A_UNDERLINE;
+#ifdef A_ITALIC
+    if (look & LOOK_ITALIC) attributes |= A_ITALIC;
+#endif
+    if (plain == color_for(COLOR_BOLD) || plain == color_for(COLOR_UNDERLINE)) { if (look & (LOOK_BOLD | LOOK_UNDERLINE)) *colors = page; }
+    else if (look && (plain == color_reversed(color_for(COLOR_BOLD)) || plain == color_reversed(color_for(COLOR_UNDERLINE))))
+        *colors = color_reversed(page);
+    return attributes;
+}
+
+/* Draw one cell, substituting for letters that cannot occupy a single cell. */
+void screen_letter(int row, int column, uint32_t letter, Colors colors)
+{
+    int rows, columns, foreground, background;
+    attr_t attributes = real_look(&colors);
     short pair = 0;
     wchar_t text[2];
     cchar_t cell;
+    foreground = colors & 15;
+    background = colors >> 4 & 15;
     screen_size(&rows, &columns);
     if (row < 0 || row >= rows || column < 0 || column >= columns) return;
     text[0] = letter <= (uint32_t)WCHAR_MAX ? (wchar_t)letter : L'?';
@@ -123,14 +167,74 @@ void screen_letter(int row, int column, uint32_t letter, uint8_t colors)
         if (color_count == 8 && foreground >= 8) attributes |= A_BOLD;
     } else {
         if (foreground >= 8) attributes |= A_BOLD;
-        if (background == LIGHT_GRAY || background == WHITE) attributes |= A_REVERSE;
+        if (background == 7 || background == 15) attributes |= A_REVERSE;
     }
     if (setcchar(&cell, text, attributes, pair, NULL) != ERR)
         mvwadd_wch(stdscr, row, column, &cell);
 }
 
+/* The pair of a color and the page's background shaded by some percent, in steps of ten. More shading stands out
+   more: it goes from a little lighter than the page to the color of the text. */
+static short shaded_pair(int foreground, int percent)
+{
+    static uint8_t made[SHADES][16];
+    const Colors page = color_for(COLOR_PAGE);
+    const uint8_t *ink = wanted_colors[page & 15];
+    const int step = percent > 100 ? SHADES - 1 : (percent + 5) / 10;
+    const short pair = (short)(1 + 16 * 16 + step * 16 + foreground);
+    if (!made[step][foreground]) {
+        uint8_t surface[3], start[3];
+        int part, light = 0;
+        for (part = 0; part < 3; ++part) {
+            start[part] = part == 2 ? 0xAF : 0; /* The first shade that such a terminal can tell from the page. */
+            surface[part] = (uint8_t)((start[part] * (10 - step) + ink[part] * step) / 10);
+            light += surface[part] * (part == 1 ? 6 : part ? 1 : 3);
+        }
+        init_pair(pair, light > 1100 && foreground != (page >> 4 & 15) ? 16 : terminal_color(foreground), cube_color(surface));
+        made[step][foreground] = 1;
+    }
+    return pair;
+}
+
+/* Gives letters a shaded background, or puts a pattern in the spaces if there aren't enough colors. */
+void screen_shade(int row, int column, int count, int percent)
+{
+    const int in_color = show_wanted && COLOR_PAIRS > 1 + 16 * 16 + SHADES * 16;
+    int rows, columns;
+    screen_size(&rows, &columns);
+    if (row < 0 || row >= rows || column < 0) return;
+    for (; count > 0 && column < columns; --count, ++column) {
+        cchar_t cell;
+        wchar_t text[CCHARW_MAX];
+        attr_t attributes;
+        short pair;
+        if (mvwin_wch(stdscr, row, column, &cell) == ERR || getcchar(&cell, text, &attributes, &pair, NULL) == ERR) continue;
+        if (in_color) {
+            if (pair < 1 || pair > 16 * 16 || (pair - 1) / 16 != (color_for(COLOR_PAGE) >> 4 & 15)) continue; /* Selected. */
+            pair = shaded_pair((pair - 1) % 16, percent);
+        } else if (text[0] == L' ') text[0] = percent < 34 ? 0x2591 : percent < 67 ? 0x2592 : 0x2593;
+        if (setcchar(&cell, text, attributes, pair, NULL) != ERR) mvwadd_wch(stdscr, row, column, &cell);
+    }
+}
+
+/* Changes the colors of letters that are on the screen already. */
+void screen_recolor(int row, int column, int count, Colors colors)
+{
+    int rows, columns;
+    screen_size(&rows, &columns);
+    if (row < 0 || row >= rows || column < 0) return;
+    for (; count > 0 && column < columns; --count, ++column) {
+        cchar_t cell;
+        wchar_t text[CCHARW_MAX];
+        attr_t attributes;
+        short pair;
+        if (mvwin_wch(stdscr, row, column, &cell) == ERR || getcchar(&cell, text, &attributes, &pair, NULL) == ERR) continue;
+        screen_letter(row, column, (uint32_t)text[0], colors);
+    }
+}
+
 /* Decode shared UTF-8 text without an intermediate buffer. */
-void screen_write(int row, int column, const char *text, size_t length, uint8_t colors)
+void screen_write(int row, int column, const char *text, size_t length, Colors colors)
 {
     size_t place = 0;
     int rows, columns;
@@ -145,7 +249,7 @@ void screen_write(int row, int column, const char *text, size_t length, uint8_t 
 }
 
 /* Clip a run before drawing, including a run starting left of the screen. */
-void screen_fill(int row, int column, int count, uint32_t letter, uint8_t colors)
+void screen_fill(int row, int column, int count, uint32_t letter, Colors colors)
 {
     int rows, columns;
     screen_size(&rows, &columns);
@@ -177,6 +281,19 @@ void screen_show(void)
     if (opened) refresh();
 }
 
+int screen_key_waiting(void)
+{
+    wint_t key;
+    int result;
+    if (!opened) return 1;
+    nodelay(stdscr, TRUE);
+    result = wget_wch(stdscr, &key);
+    nodelay(stdscr, FALSE);
+    if (result == ERR) return 0;
+    if (result == KEY_CODE_YES) ungetch((int)key); else unget_wch((wchar_t)key);
+    return 1;
+}
+
 /* Block for Unicode input, translating only the agreed special keys. */
 uint32_t screen_key(void)
 {
@@ -206,6 +323,8 @@ uint32_t screen_key(void)
         }
         switch (key) {
         case TERMINAL_F10: return KEY_F10;
+        case TERMINAL_F2: return KEY_F2;
+        case TERMINAL_F4: return KEY_F4;
         case TERMINAL_BACK_TAB: return KEY_SHIFT + 9;
         case TERMINAL_SHIFT_UP: return KEY_SHIFT + KEY_UP;
         case TERMINAL_SHIFT_DOWN: return KEY_SHIFT + KEY_DOWN;
@@ -234,4 +353,8 @@ uint32_t screen_key(void)
         default: break;
         }
     }
+}
+
+void screen_bytes(int row, int column, const uint8_t *bytes, unsigned count, int code_page, Colors colors) {
+    for (; count; --count, ++bytes) screen_letter(row, column++, letter_from_byte(*bytes, code_page), colors);
 }

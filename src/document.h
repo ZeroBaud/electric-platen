@@ -1,107 +1,140 @@
 #ifndef EP_DOCUMENT_H
 #define EP_DOCUMENT_H
-/* A document in memory, kept small enough for a DOS PC.
+/* A document that stays on disk. Its text is a list of pieces, each a stretch of an opened file or of
+ * the scratch file. Text is never changed or moved: an edit changes the list.
  *
- * Text is UTF-8, so an ordinary letter takes one byte. Positions in a paragraph count bytes.
- * Formatting is Word's own bytes: each different one is kept once, in a table, and used by its
- * number. A paragraph names a format for each stretch of letters, not for each letter.
- * Everything about a paragraph is in one block of memory: the record, its links, its runs, then its
- * text. A block is never changed once it is in the document: an edit makes a new one in its place,
- * and undo keeps the old one. */
+ * The text is as Word has it: one byte per letter in the document's code page, CR LF at a paragraph's end, and
+ * a form feed for a page or section break, which ends its paragraph too. A place counts bytes from the
+ * start of the text. No place lies between a CR and its LF. */
 #include <stddef.h>
 #include <stdint.h>
+#include "formats.h"
 
-/* Each different format once. Number 0 is empty: Word's default formatting. */
-typedef struct {
-    uint8_t *bytes;    /* For each format its length, then its bytes. */
-    size_t bytes_used, bytes_room;
-    uint32_t *places;  /* Where each format begins in `bytes`. */
-    size_t count, places_room;
-} FormatTable;
+enum { LETTER_TAB = 9, LETTER_LF = 10, LETTER_NEW_LINE = 11, LETTER_BREAK = 12, LETTER_CR = 13, LETTER_COLUMN_BREAK = 14,
+       LETTER_SOFT_HYPHEN = 31 };
 
-/* Letters side by side with the same formatting. A longer stretch takes several runs. */
 typedef struct {
-    uint16_t length; /* In bytes of text. */
-    uint16_t format; /* Number in Document.letter_formats. */
-} LetterRun;
+    uint32_t place, length;  /* In the file `source`. */
+    /* Of scratch text: format numbers. Of a file's text: numbers of changes; the format itself is
+       looked up in the file. */
+    uint16_t letters, paragraphs;
+    uint16_t source;
+} Piece;
 
-/* A place in a paragraph's text that something else in the document refers to. */
-enum { BOOKMARK_START, BOOKMARK_END, NOTE_NUMBER, NOTE_TEXT, SEQUENCE_MARK, SEQUENCE_REFERENCE };
+/* What else points at a place in the text, in the order of the places. */
+enum { BOOKMARK_START, BOOKMARK_END, NOTE_NUMBER, NOTE_TEXT, SEQUENCE_MARK, SEQUENCE_REFERENCE,
+       SECTION_END /* Just behind the break; `value` is the section's format. */ };
 typedef struct {
-    uint32_t place;  /* In bytes of text; the end of the text is allowed. */
-    uint8_t kind;    /* NOTE_NUMBER is a footnote's number in the main text. NOTE_TEXT stands at place 0
-                        of the first paragraph of that footnote. Both are in the same order. */
-    uint8_t action;  /* SEQUENCE_MARK: what it does to the numbering. */
-    uint16_t name;   /* Number in Document.names of a bookmark or sequence; else 0. */
-    uint16_t value;  /* SEQUENCE_MARK: its number. SEQUENCE_REFERENCE: the bookmark's name. */
+    uint32_t place;
+    uint16_t name, value;
+    uint8_t kind, action;
 } Link;
 
+/* How a plain text is saved; 0 for a Word document. */
+enum { PLAIN_TEXT = 1, TEXT_IS_UTF8 = 2 /* else the document's code page */, TEXT_ENDS_IN_LF = 4 /* else CR LF */,
+       TEXT_HAS_MARK = 8 /* Begins with the mark of UTF-8. */,
+       TEXT_LOST_LETTERS = 16 /* Some show as ?, so not even the text may be saved. */,
+       TEXT_FROM_WORD = 32 /* A Word document that was saved as text: it keeps its looks while it is open. */ };
+
+/* Where a Word file keeps its formats, so that they can be looked up when needed. */
 typedef struct {
-    uint32_t text_length; /* In bytes. The text isn't closed with a zero. */
-    uint16_t link_count;
-    uint16_t run_count;
-    uint16_t paragraph_format; /* Number in Document.paragraph_formats. */
-    uint16_t mark_format;      /* Letter format of the paragraph's end mark; 0 if a break ends it. */
-    uint16_t section;          /* 1 + a number in Document.section_formats if a section ends here, else 0. */
-} Paragraph;
+    uint32_t text_end;                                       /* Place in the file just behind the text. */
+    uint32_t first_page[2], after_pages[2];                  /* For letters and paragraphs, in pages of 128 bytes. */
+} FormatPlaces;
+
+typedef struct { uint32_t place; uint32_t length; uint16_t count; } PieceBlock; /* A page of pieces in the scratch file. */
 
 typedef struct {
-    Paragraph **paragraphs; /* Always at least one. */
-    size_t paragraph_count, paragraph_room;
-    FormatTable letter_formats, paragraph_formats, section_formats;
-    uint16_t final_section;  /* The last section's format, as in Paragraph.section; 0 if it has none. */
-    int code_page;           /* 437 or 850; 0 in a file means 437 too. */
-    const char *cannot_save; /* Why saving would lose something, or NULL. */
-    FormatTable names;       /* Of bookmarks and sequences, in the code page's bytes. Number 0 is no name. */
-    /* The formats of the empty paragraph that Word writes after the last section's break. */
-    uint16_t closing_mark_format, closing_paragraph_format;
-    /* What else a Word file says about its document, in Word's own bytes. */
+    PieceBlock *blocks;        /* In the order of the text. */
+    size_t block_count, block_room;
+    uint32_t length;           /* Of all text, in bytes. */
+    uint32_t main_end;         /* Where the footnotes' texts begin, or `length`. */
+    /* If the last section has a format, Word closes it with a break and an empty paragraph, and that break
+       isn't in the text. 1 + the section's format, or 0; then the formats of the empty paragraph's mark. */
+    uint16_t final_section, closing_mark_format, closing_paragraph_format;
+    uint16_t last_paragraph_format, last_mark_format; /* Of the last paragraph, whose mark isn't in the text. */
+    uint16_t files;                 /* A bit for each file that pieces came from; the document keeps them open. */
+    Link *links;
+    size_t link_count, link_room;
+    int code_page;             /* 437 or 850; 0 in a file means 437 too. */
+    uint8_t text_form;         /* PLAIN_TEXT and more, or 0. */
+    const char *cannot_save;   /* Why saving would lose something, or NULL. */
     char style_sheet[66], printer[8];
-    uint8_t options[8];      /* Revision marks, widow control, default tab width and so on. */
-    uint8_t autosave_flags;
-    uint8_t *summary;        /* Title, author and so on; NULL if there is none. */
-    uint32_t summary_size;
+    uint16_t shown_sheet;      /* The number of the sheet that is applied (styles.h), or 0. */
+    uint8_t options[8], autosave_flags;
+    uint8_t *summary;
+    size_t summary_size;
 } Document;
 
-/* A place in the document's text, between two letters. */
-typedef struct { size_t paragraph, place; } TextPlace;
-
-/* Letters inside a paragraph with a meaning of their own, as Word stores them. LETTER_BREAK (a page or
-   section break) can only be a paragraph's last letter, and then stands in place of its end mark. */
-enum { LETTER_TAB = 9, LETTER_NEW_LINE = 11, LETTER_BREAK = 12, LETTER_COLUMN_BREAK = 14, LETTER_SOFT_HYPHEN = 31 };
-
-static inline const Link *paragraph_links(const Paragraph *paragraph) { return (const Link *)(paragraph + 1); }
-static inline const LetterRun *paragraph_runs(const Paragraph *paragraph) {
-    return (const LetterRun *)(paragraph_links(paragraph) + paragraph->link_count);
-}
-static inline const char *paragraph_text(const Paragraph *paragraph) {
-    return (const char *)(paragraph_runs(paragraph) + paragraph->run_count);
-}
-
-void document_begin(Document *document); /* Empty, without any paragraph yet. */
+int document_begin(Document *document); /* Empty text. 0 without memory. */
 void document_free(Document *document);
-/* Makes a paragraph that isn't in the document yet, or NULL when there is no memory.
-   `heading` holds everything but the links, the runs and the text. Give it back with memory_free(). */
-Paragraph *paragraph_new(const Paragraph *heading, const Link *links, const LetterRun *runs, const char *text);
-size_t paragraph_size(const Paragraph *paragraph); /* The bytes its block takes. */
-int paragraph_ends_in_break(const Paragraph *paragraph); /* 1 if its last letter is LETTER_BREAK. */
-/* Puts `added` new paragraphs in the place of `removed` old ones, from number `first` on. The old ones go
-   into the list `old` (room for `removed`), and belong to the caller then. Returns 0 when there is
-   no memory; the document is unchanged then. Never needs memory if `added` is at most `removed`. */
-int document_replace(Document *document, size_t first, size_t removed, Paragraph **old,
-                     size_t added, Paragraph *const *fresh);
 
-/* The number of a format, added if it is new; -1 when there is no memory or no number left. */
-int format_number(FormatTable *table, const uint8_t *bytes, size_t length);
-/* A format's bytes. Word leaves out bytes at the end that have their default value. */
-const uint8_t *format_bytes(const FormatTable *table, unsigned number, size_t *length);
+/* ---- Reading ---- */
+typedef struct {
+    const Document *document;
+    uint32_t piece_start;
+    Piece piece;
+    size_t block, number;      /* Where that piece stands in the list. */
+    /* The formats found last, and up to where in the text they hold. */
+    uint32_t letters_until, paragraphs_until, letters_from, paragraphs_from;
+    uint16_t letter_format, paragraph_format;
+    /* Bytes copied from around the last place, and the paragraph found last. */
+    uint8_t bytes[64];
+    uint32_t bytes_from, found_start, found_next;
+    size_t byte_count;
+} TextReader;
+void reader_begin(TextReader *reader, const Document *document, uint32_t place);
+/* The byte at a place, or -1 behind the end or after a disk error. Quick for neighbouring places, either way. */
+int text_byte(TextReader *reader, uint32_t place);
+/* The same for as many bytes as are at hand, at least one: faster for going through a text. They are good until the
+   reader is used again. Returns NULL behind the end or after a disk error. */
+const uint8_t *text_run(TextReader *reader, uint32_t place, unsigned *count);
+/* The formats stored for a place; `*until` (may be NULL) is how far the same one is known to go on. */
+unsigned letter_format_at(TextReader *reader, uint32_t place, uint32_t *until);
+unsigned paragraph_format_at(TextReader *reader, uint32_t place, uint32_t *until);
+/* Copies up to `length` bytes that lie side by side; returns how many, 0 at the end. */
+size_t text_copy(TextReader *reader, uint32_t place, uint8_t *bytes, size_t length);
 
-/* The letter at a place in UTF-8 text, and how many bytes it takes (at least 1). */
-uint32_t letter_at(const char *text, size_t length, size_t place, size_t *size);
-/* Writes one letter as UTF-8 into up to 4 bytes; returns how many. */
-size_t put_letter(char *text, uint32_t letter);
+uint32_t paragraph_start(TextReader *reader, uint32_t place);
+/* The same, but looks at most so many bytes back; returns 0xFFFFFFFF if it starts before that. */
+uint32_t paragraph_start_near(TextReader *reader, uint32_t place, uint32_t most);
+/* Just before the CR or the break, or the end of the text. */
+uint32_t paragraph_end(TextReader *reader, uint32_t place);
+/* Behind the mark or break: where the next one starts, or the end of the text. */
+uint32_t paragraph_next(TextReader *reader, uint32_t place);
+unsigned format_of_paragraph(TextReader *reader, uint32_t place);
 
-/* What a letter's formatting asks of the screen. */
-enum { LOOK_BOLD = 1, LOOK_ITALIC = 2, LOOK_UNDERLINE = 4, LOOK_STRIKE = 8, LOOK_HIDDEN = 16, LOOK_CAPITALS_OR_RAISED = 32 };
-unsigned letter_look(const Document *document, unsigned letter_format);
+/* ---- Changing ---- */
+typedef struct { uint32_t place, count; } StoredList; /* Pieces or links in the scratch file. */
+
+/* Pieces to put into a document: some from memory, then a stored list, then one more. */
+typedef struct {
+    const Piece *first;
+    size_t first_count;
+    StoredList list;
+    Piece last;          /* Left out if its length is 0. */
+} PieceSource;
+
+/* Puts pieces in the place of the text from `from` to `to`, and keeps the files they come from open as long as the
+   document lives. The list only; links and `main_end` stay as they are. Readers must begin again.
+   Returns 0, with nothing changed, if there is no room. */
+int pieces_put(Document *document, uint32_t from, uint32_t to, const PieceSource *source);
+int pieces_replace(Document *document, uint32_t from, uint32_t to, const Piece *pieces, size_t count); /* The same from memory. */
+/* Calls `take` with each piece between two places, cut to them. Stops when it returns 0, and returns that. */
+int pieces_between(const Document *document, uint32_t from, uint32_t to, int (*take)(void *context, const Piece *piece), void *context);
+
+/* 1 if a paragraph starts at a place. Looks only at the bytes before it. */
+int starts_paragraph(TextReader *reader, uint32_t place);
+
+int document_has_notes(const Document *document);
+int document_add_link(Document *document, Link link); /* Behind those at the same place. 0 without memory. */
+size_t first_link_from(const Document *document, uint32_t place); /* The number of the first link at or behind a place. */
+
+/* Files a document's pieces come from keep their format places here, by the file's number. */
+void format_places_set(int file, const FormatPlaces *places);
+const FormatPlaces *format_places(int file);
+/* The number of the format a Word file stores for a place in it, and the stretch it holds for, as places in the
+   file. Damage gives default formatting for that stretch, and sets the mark that format_damage() takes away. */
+unsigned stored_format(int file, int table, uint32_t place, uint32_t *from, uint32_t *until);
+int format_damage(void);
 #endif

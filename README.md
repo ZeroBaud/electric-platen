@@ -24,7 +24,8 @@ See [where it stands](#where-it-stands).
 
 **Electric Platen is being written again in C**, because this version, in C++, needs too much
 memory for a DOS PC with 4 MB. Version 0.5.0 is no longer developed, but it is the one to use:
-the [C version](#the-c-version) can only type and do basic formatting in a Word file so far.
+the [C version](#the-c-version) can open, edit, format and save so far, but has no Insert menu, Layout view or Print Preview yet.
+Its code is in [`archive/cpp`](archive/cpp).
 
 ## Features
 
@@ -89,11 +90,12 @@ the [C version](#the-c-version) can only type and do basic formatting in a Word 
 - Opens and saves Word for DOS files up to Word 5.5, keeping character and
   paragraph formatting, sections, notes, bookmarks and document information.
   These are not Word for Windows `.doc` files.
-- Reads plain text as UTF-8, or CP437 if it is not valid UTF-8; saves it as UTF-8.
+- Reads plain text as UTF-8, or CP437 if it is not valid UTF-8. Version 0.5.0 saves it as UTF-8; the C version
+  keeps the letters and line ends the file had.
 - A skippable start-up screen, display preferences and 23 colour schemes.
 
 Linux runs in a terminal, including over SSH. Use at least 80 columns by 25 rows.
-MS-DOS now builds and runs on a 386 or better with VGA and the CWSDPMI memory
+Version 0.5.0 runs on MS-DOS on a 386 or better with VGA and the CWSDPMI memory
 extender beside the program. DOS support is early: tried only in DOSBox-X,
 never on a real PC. There is no ready-made DOS program to download.
 Windows has not been built or tried yet.
@@ -135,62 +137,50 @@ On a 386, some keys are still slower than in Word 5.5, mostly in long documents 
 
 ### The C version
 
-It is in the folder [`src`](src); the C++ version has moved to [`archive/cpp`](archive/cpp). The goal is the whole word processor, with a document open, in 2 MB on
-a DOS PC with 4 MB. Three steps are built: open a Word for DOS file, type in it with undo and redo, format
-letters and paragraphs, and save it. Footnotes and bookmarks in the file are kept. Cut, copy and paste work
-within the document. What the menus show in grey isn't built. With one of Word 5.5's sample documents open in DOSBox-X, it uses about
-250 KB; the C++ version used about 2.8 MB. It has not been tried on a real PC.
+It is in the folder [`src`](src). On DOS it is an ordinary 16-bit program, as Word 5.5 was: `EP.EXE` needs
+nothing beside it. The document stays on disk and only the parts in use are in memory, so its
+length hardly matters: a document of 70,000 paragraphs opens, can be edited and is saved on a PC with 384 KB. It has
+run in DOSBox-X only, not yet on a real PC.
 
-`build/ep NAME.DOC` opens that file, or starts a new one if there is none. F10, Escape or
+Built so far: start, open and save Word for DOS and plain text files, also under another name; type in it with undo and redo, cut, copy and paste, format
+letters, paragraphs and sections, use and change style sheets, and save it. Footnotes and bookmarks in the file are kept. Draft view shows where
+pages end, and the status bar the page and line. What the menus show in
+grey isn't built. F2 and F4 drop the lists of fonts and sizes. File > Printer Setup chooses whose fonts those are, if the folder
+`printers` is beside the program; its choice is kept in `ep.ini`, on DOS beside the program and on Linux in
+`~/.config/electric-platen`. Saving keeps the file as it was before under the same name with `.BAK`.
+
+While it runs, a temporary file `EPTMPnnn.TMP` may stand in the folder that `TEMP` names, or else in the current one.
+If the computer stops in the middle, it can be deleted.
+
+`build/ep NAME.DOC` opens that file, or starts a new one if there is none; without a name it starts an empty document. F10, Escape or
 Alt and a letter opens the menus. Shift with the cursor keys selects text, Ctrl+A all of it.
 Ctrl+X, Ctrl+C and Ctrl+V cut, copy and paste. Ctrl+B is bold, Ctrl+U underline,
-Ctrl+S saves, Ctrl+Q leaves, Ctrl+Z and Ctrl+Y undo and redo.
+Ctrl+N starts a new document, Ctrl+O opens one, Ctrl+S saves, Ctrl+Q leaves, Ctrl+Z and Ctrl+Y undo and redo.
 
 The steps to come are in the [design](docs/design.md#the-c-version).
 
 ## Build
 
-The C version needs a C compiler, make and wide-character ncurses on Linux, and DJGPP for DOS:
+The C version needs a C compiler, make and wide-character ncurses on Linux. For DOS it needs
+[Open Watcom](https://github.com/open-watcom/open-watcom-v2) 2.0 in `/opt/watcom`, or where `WATCOM` says:
 
 ```
 make                    # Linux: build/ep
-make dos                # DOS: build/dos/EP.EXE; put CWSDPMI.EXE beside it
+make dos                # DOS: build/dos/EP.EXE
+make check              # all checks; needs Python 3
 build/ep demos/NEWSLET.DOC
 ```
 
-The C++ version, on Linux, needs a C++20 compiler, CMake 3.20 or later and wide-character ncurses.
-
-```
-cmake -S archive/cpp -B archive/cpp/build
-cmake --build archive/cpp/build
-archive/cpp/build/ep_tests     # run the core tests
-archive/cpp/build/ep demos/NEWSLET.DOC   # open a demo document
-ctest --test-dir archive/cpp/build --output-on-failure  # all test programs, including Format
-```
-
-### Cross-building the C++ version for DOS
-
-Use DJGPP's `i386-pc-msdosdjgpp-g++` and an already built DOS PDCurses tree:
-
-```
-cmake -S archive/cpp -B var/build-dos -DCMAKE_TOOLCHAIN_FILE=archive/cpp/cmake/djgpp.cmake -DEP_PDCURSES_DIR=/path/to/pdcurses
-cmake --build var/build-dos
-```
-
-Put `CWSDPMI.EXE` beside the DOS programs and keep the `printers` folder beside
-the editor. PDCurses and CWSDPMI are not downloaded or distributed here.
-The DOS programs include DJGPP's maths emulator, so a maths chip is not needed.
-DOS tests look for the Word samples in `samples`, or in the folder named by
-`EP_SAMPLES`.
+To build version 0.5.0, check out its tag; the README there says how.
 
 ## Use
 
-This is about the C++ version. The C version shows its few keys at the bottom of the screen.
+This is about version 0.5.0, in C++. The keys of the C version are [above](#the-c-version).
 
 ```
-archive/cpp/build/ep                # new document
-archive/cpp/build/ep letter.doc     # open a file
-archive/cpp/build/ep --version
+build/ep                # new document
+build/ep letter.doc     # open a file
+build/ep --version
 ```
 
 Any key skips the start-up screen. Opening a file skips it too.

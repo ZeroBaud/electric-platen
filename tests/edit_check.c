@@ -1,322 +1,331 @@
-/* Fixed-seed editing stress check; link with the C reader and editor. */
+/* Random edits in two documents that are open at once, with pasting between them. Every few steps the
+ * documents must be sound; at the end all is undone, redone and undone again.
+ * edit_check FILE FILE [SEED [PAGES [full]]]
+ * With "full" the disk is expected to be full now and then: an edit may be refused, but must then change nothing. */
+#include "../src/codepage.h"
 #include "../src/edit.h"
 #include "../src/memory.h"
-#include "../src/codepage.h"
+#include "../src/settings.h"
+#include "../src/store.h"
+#include "../src/style_files.h"
 #include "../src/word_file.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-static uint32_t random_state = 0x51A7E123u;
+enum { STEPS = 20000 };
+static uint32_t random_state;
+static Editor editors[2];
+static uint32_t cursors[2];
+static int disk_is_full, refusals;
 
-/* Supplies the same random sequence on Linux and DOS. */
-static uint32_t random_number(void) {
+/* Returns a repeatable random number below the limit. */
+static uint32_t random_below(uint32_t limit) {
     random_state = random_state * 1664525u + 1013904223u;
-    return random_state;
+    return limit ? (random_state >> 8) % limit : 0;
 }
 
-/* Checks one immutable block, including UTF-8 run boundaries. */
-static const char *check_paragraph(const Document *document, const Paragraph *paragraph) {
-    size_t number, length = 0, previous = 0;
-    const char *text = paragraph_text(paragraph);
-    if (paragraph->paragraph_format >= document->paragraph_formats.count ||
-        paragraph->mark_format >= document->letter_formats.count ||
-        paragraph->section > document->section_formats.count) return "paragraph format missing";
-    for (number = 0; number < paragraph->run_count; ++number) {
-        const LetterRun *run = paragraph_runs(paragraph) + number;
-        if (!run->length) return "empty run";
-        if (run->format >= document->letter_formats.count) return "letter format missing";
-        length += run->length;
-        if (length > paragraph->text_length) return "runs exceed text";
-        if (length < paragraph->text_length && ((unsigned char)text[length] & 0xC0) == 0x80)
-            return "run splits UTF-8 letter";
+/* Mixes one number into the document checksum. */
+static uint32_t mixed_in(uint32_t sum, uint32_t number) { return (sum ^ number) * 16777619u; }
+
+/* A checksum of the text, the formats by their bytes, and the links. */
+static uint32_t document_sum(const Document *document, int with_bookmarks) {
+    TextReader reader;
+    uint32_t sum = 2166136261u, place;
+    size_t number;
+    reader_begin(&reader, document, 0);
+    for (place = 0; place < document->length; ++place) {
+        const int byte = text_byte(&reader, place);
+        sum = mixed_in(mixed_in(sum, (uint32_t)byte), letter_format_at(&reader, place, NULL));
+        if (byte == LETTER_LF || byte == LETTER_BREAK) sum = mixed_in(sum, paragraph_format_at(&reader, place, NULL));
     }
-    if (length != paragraph->text_length) return "runs do not cover text";
-    for (number = 0; number < paragraph->link_count; ++number) {
-        const Link *link = paragraph_links(paragraph) + number;
-        if (link->place < previous || link->place > length) return "link outside text or out of order";
-        if (link->kind == NOTE_TEXT && link->place) return "footnote text link moved";
-        if (link->place < length && ((unsigned char)text[link->place] & 0xC0) == 0x80) return "link inside UTF-8 letter";
-        previous = link->place;
+    for (number = 0; number < document->link_count; ++number) {
+        const Link *link = document->links + number;
+        if (link->kind <= BOOKMARK_END && !with_bookmarks) continue;
+        sum = mixed_in(mixed_in(sum, link->place), link->kind);
+        sum = mixed_in(mixed_in(sum, link->name), link->value);
     }
-    for (number = 0; number < length; ++number)
-        if (text[number] == LETTER_BREAK && number + 1 != length) return "break inside paragraph";
-    return NULL;
+    return mixed_in(mixed_in(mixed_in(mixed_in(sum, document->last_paragraph_format), document->last_mark_format), document->final_section), document->shown_sheet);
 }
 
-/* Checks document invariants and independently totals undo storage. */
-static const char *check_editor(const Editor *editor, TextPlace cursor) {
-    const Document *document = &editor->document;
-    size_t paragraph_number, number, change_number, kept_bytes = 0, numbers = 0, notes = 0;
-    const char *problem;
-    if (!document->paragraph_count || cursor.paragraph >= document->paragraph_count) return "cursor outside document";
-    if (cursor.place > document->paragraphs[cursor.paragraph]->text_length) return "cursor outside paragraph";
-    if (cursor.place && paragraph_text(document->paragraphs[cursor.paragraph])[cursor.place - 1] == LETTER_BREAK)
-        return "cursor behind break";
-    if (editor->done > editor->change_count) return "undo boundary outside history";
-    for (paragraph_number = 0; paragraph_number < document->paragraph_count; ++paragraph_number) {
-        const Paragraph *paragraph = document->paragraphs[paragraph_number];
-        problem = check_paragraph(document, paragraph);
-        if (problem) return problem;
-        for (number = 0; number < paragraph->link_count; ++number) {
-            numbers += paragraph_links(paragraph)[number].kind == NOTE_NUMBER;
-            notes += paragraph_links(paragraph)[number].kind == NOTE_TEXT;
+/* Adds the length of one piece and rejects empty pieces. */
+static int count_length(void *context, const Piece *piece) {
+    *(uint32_t *)context += piece->length;
+    return piece->length != 0;
+}
+
+/* Checks what must always be true. */
+static const char *check(const Document *document, uint32_t cursor) {
+    uint32_t length = 0, last = 0, first_note = document->length;
+    size_t number, numbers = 0, notes = 0;
+    TextReader reader;
+    if (!pieces_between(document, 0, document->length, count_length, &length) || length != document->length) return "pieces don't add up";
+    if (cursor > document->length) return "cursor outside text";
+    reader_begin(&reader, document, 0);
+    if (cursor && text_byte(&reader, cursor - 1) == LETTER_CR && text_byte(&reader, cursor) == LETTER_LF) return "cursor inside a mark";
+    for (number = 0; number < document->link_count; ++number) {
+        const Link *link = document->links + number;
+        if (link->place < last || link->place > document->length) return "link out of order or outside";
+        last = link->place;
+        if (link->kind == NOTE_NUMBER) { ++numbers; if (notes) return "footnote number inside a footnote"; }
+        if (link->kind == NOTE_TEXT) {
+            if (!notes++) first_note = link->place;
+            if (!starts_paragraph(&reader, link->place)) return "footnote doesn't start a paragraph";
         }
+        if (link->kind == SECTION_END && (!link->place || text_byte(&reader, link->place - 1) != LETTER_BREAK)) return "section without a break";
     }
     if (numbers != notes) return "footnote counts differ";
-    for (change_number = 0; change_number < editor->change_count; ++change_number) {
-        const Change *change = editor->changes + change_number;
-        if (!change_number && change->with_previous) return "orphan undo group";
-        for (number = 0; number < change->kept_count; ++number) {
-            problem = check_paragraph(document, change->kept[number]);
-            if (problem) return problem;
-            kept_bytes += paragraph_size(change->kept[number]);
-        }
-    }
-    return kept_bytes == editor->kept_bytes ? NULL : "kept_bytes differs";
+    if (first_note != document->main_end) return "footnotes begin elsewhere";
+    return store_failed() && !disk_is_full ? "disk error" : NULL;
 }
 
-/* Compares format values rather than unused formats added during editing. */
-static int same_format(const FormatTable *left, unsigned left_number, const FormatTable *right, unsigned right_number) {
-    size_t left_length, right_length;
-    const uint8_t *left_bytes = format_bytes(left, left_number, &left_length);
-    const uint8_t *right_bytes = format_bytes(right, right_number, &right_length);
-    return left_length == right_length && (!left_length || !memcmp(left_bytes, right_bytes, left_length));
+/* A place where the cursor may stand. */
+static uint32_t random_place(const Document *document) {
+    uint32_t place = random_below(document->length + 1);
+    TextReader reader;
+    reader_begin(&reader, document, place);
+    if (place && text_byte(&reader, place) == LETTER_LF && text_byte(&reader, place - 1) == LETTER_CR) --place;
+    return place;
 }
 
-/* Compares restored document contents, including all stored metadata and links. */
-static int same_document(const Document *left, const Document *right) {
-    size_t paragraph_number, number;
-    if (left->paragraph_count != right->paragraph_count || left->final_section != right->final_section ||
-        left->code_page != right->code_page || left->closing_mark_format != right->closing_mark_format ||
-        left->closing_paragraph_format != right->closing_paragraph_format || left->summary_size != right->summary_size ||
-        left->autosave_flags != right->autosave_flags || strcmp(left->style_sheet, right->style_sheet) ||
-        memcmp(left->printer, right->printer, sizeof left->printer) || memcmp(left->options, right->options, sizeof left->options) ||
-        (left->summary_size && memcmp(left->summary, right->summary, left->summary_size))) return 0;
-    for (paragraph_number = 0; paragraph_number < left->paragraph_count; ++paragraph_number) {
-        const Paragraph *first = left->paragraphs[paragraph_number], *second = right->paragraphs[paragraph_number];
-        if (first->text_length != second->text_length || first->run_count != second->run_count ||
-            first->link_count != second->link_count || first->section != second->section ||
-            !same_format(&left->paragraph_formats, first->paragraph_format, &right->paragraph_formats, second->paragraph_format) ||
-            !same_format(&left->letter_formats, first->mark_format, &right->letter_formats, second->mark_format) ||
-            memcmp(paragraph_text(first), paragraph_text(second), first->text_length)) return 0;
-        for (number = 0; number < first->run_count; ++number) {
-            const LetterRun *first_run = paragraph_runs(first) + number, *second_run = paragraph_runs(second) + number;
-            if (first_run->length != second_run->length ||
-                !same_format(&left->letter_formats, first_run->format, &right->letter_formats, second_run->format)) return 0;
-        }
-        for (number = 0; number < first->link_count; ++number) {
-            const Link *first_link = paragraph_links(first) + number, *second_link = paragraph_links(second) + number;
-            if (first_link->place != second_link->place || first_link->kind != second_link->kind ||
-                first_link->action != second_link->action || first_link->name != second_link->name ||
-                first_link->value != second_link->value) return 0;
-        }
-    }
-    return 1;
+/* A stretch near the cursor. */
+static void random_stretch(const Editor *editor, uint32_t cursor, uint32_t *from, uint32_t *to) {
+    *from = cursor;
+    *to = random_place(&editor->document);
+    if (*to < *from) { *from = *to; *to = cursor; }
+    if (*to - *from > 400) *to = *from;
 }
 
-/* Exercises every original footnote number explicitly before random typing can obscure it. */
-static const char *check_note_deletions(Editor *editor, const Document *original, TextPlace *cursor) {
-    size_t paragraph_number, number;
-    const char *problem;
-    for (paragraph_number = 0; paragraph_number < original->paragraph_count; ++paragraph_number) {
-        const Paragraph *paragraph = original->paragraphs[paragraph_number];
-        for (number = 0; number < paragraph->link_count; ++number) {
-            const Link *link = paragraph_links(paragraph) + number;
-            if (link->kind != NOTE_NUMBER || link->place >= paragraph->text_length) continue;
-            cursor->paragraph = paragraph_number; cursor->place = link->place;
-            edit_cursor_moved(editor);
-            if (edit_delete(editor, cursor) != EDIT_DONE) return "footnote deletion refused";
-            if ((problem = check_editor(editor, *cursor)) != NULL) return problem;
-            if (editor->done < 2 || !editor->changes[editor->done - 1].with_previous) return "footnote deletion not grouped";
-            if (edit_undo(editor, cursor) != EDIT_DONE || !same_document(&editor->document, original)) return "footnote undo differs";
-            if (edit_redo(editor, cursor) != EDIT_DONE) return "footnote redo refused";
-            if ((problem = check_editor(editor, *cursor)) != NULL) return problem;
-            if (edit_undo(editor, cursor) != EDIT_DONE || !same_document(&editor->document, original)) return "second footnote undo differs";
-        }
-    }
-    cursor->paragraph = 0; cursor->place = 0; edit_cursor_moved(editor);
-    return NULL;
-}
-
-/* Chooses a legal insertion point without ever standing behind a break. */
-static void move_cursor(const Document *document, TextPlace *cursor) {
-    const Paragraph *paragraph;
-    const char *text;
-    cursor->paragraph = random_number() % document->paragraph_count;
-    paragraph = document->paragraphs[cursor->paragraph]; text = paragraph_text(paragraph);
-    cursor->place = random_number() % ((size_t)paragraph->text_length + 1);
-    while (cursor->place && cursor->place < paragraph->text_length && ((unsigned char)text[cursor->place] & 0xC0) == 0x80)
-        --cursor->place;
-    if (cursor->place && text[cursor->place - 1] == LETTER_BREAK) --cursor->place;
-}
-
-/* Sets one random property and checks that the text has it afterwards, and nothing else is different. */
-static const char *random_formatting(Editor *editor, TextPlace cursor) {
-    TextPlace from = cursor, to;
-    int values[MOST_PROPERTIES], before[MOST_PROPERTIES], after[MOST_PROPERTIES], result, number, property;
-    const int letters = (random_number() >> 16) % 3 != 0;
+/* Sets one random property and checks that nothing else changed. */
+static const char *random_format(Editor *editor, uint32_t cursor) {
+    const int letters = random_below(3) != 0;
+    const int count = letters ? (int)LETTER_PROPERTIES : (int)PARAGRAPH_PROPERTIES;
+    const int property = (int)random_below((uint32_t)count);
+    int values[MOST_PROPERTIES], before[MOST_PROPERTIES], after[MOST_PROPERTIES], number, result;
+    uint32_t from, to;
+    random_stretch(editor, cursor, &from, &to);
     for (number = 0; number < MOST_PROPERTIES; ++number) values[number] = MIXED;
-    move_cursor(&editor->document, &to);
-    if (to.paragraph > cursor.paragraph + 6 || (random_number() >> 16) % 4 == 0) to = cursor;
-    if (to.paragraph < from.paragraph || (to.paragraph == from.paragraph && to.place < from.place)) { from = to; to = cursor; }
-    if (to.paragraph > from.paragraph + 6) from = to;
-    if (letters) {
-        property = (int)((random_number() >> 16) % LETTER_PROPERTIES);
-        values[property] = property == SIZE_HALF_POINTS ? 1 + (int)((random_number() >> 16) % 255) :
-            property == RAISED_HALF_POINTS ? (int)((random_number() >> 16) % 256) - 128 : (int)((random_number() >> 16) % 2);
-        edit_letter_values(editor, from, to, before);
-        result = edit_format_letters(editor, cursor, from, to, values);
-        edit_letter_values(editor, from, to, after);
-        if (property == CAPITALS || property == SMALL_CAPITALS) /* One switches the other off. */
-            before[CAPITALS + SMALL_CAPITALS - property] = after[CAPITALS + SMALL_CAPITALS - property];
-    } else {
-        property = (int)((random_number() >> 16) % PARAGRAPH_PROPERTIES);
-        values[property] = property >= INDENT_LEFT && property <= SPACE_AFTER ? (int)((random_number() >> 16) % 3000) : 1;
-        edit_paragraph_values(editor, from.paragraph, to.paragraph, before);
-        result = edit_format_paragraphs(editor, cursor, from.paragraph, to.paragraph, values);
-        edit_paragraph_values(editor, from.paragraph, to.paragraph, after);
-    }
+    if (letters) values[property] = property == SIZE_HALF_POINTS ? 1 + (int)random_below(255) :
+        property == RAISED_HALF_POINTS ? (int)random_below(256) - 128 : (int)random_below(2);
+    else values[property] = property >= INDENT_LEFT && property <= SPACE_AFTER ? 300 * (int)random_below(8) : 1; /* Few different ones, as below. */
+    if (letters) edit_letter_values(editor, from, to, before); else edit_paragraph_values(editor, from, to, before);
+    result = letters ? edit_format_letters(editor, cursor, from, to, values) : edit_format_paragraphs(editor, cursor, from, to, values);
     if (result == EDIT_STYLED) return NULL;
     if (result < 0) return "formatting refused";
+    if (letters) edit_letter_values(editor, from, to, after); else edit_paragraph_values(editor, from, to, after);
+    if (letters && property == CAPITALS) before[SMALL_CAPITALS] = after[SMALL_CAPITALS];
+    if (letters && property == SMALL_CAPITALS) before[CAPITALS] = after[CAPITALS];
     if (after[property] != values[property]) return "formatting not applied";
-    for (number = 0; number < (letters ? (int)LETTER_PROPERTIES : (int)PARAGRAPH_PROPERTIES); ++number)
-        if (number != property && before[number] != after[number]) return "formatting changed something else";
+    for (number = 0; number < count; ++number) if (number != property && before[number] != after[number]) return "formatting changed something else";
     return NULL;
 }
 
-/* Adds a number to a running checksum. */
-static uint32_t mixed_in(uint32_t sum, size_t number) { return (sum ^ (uint32_t)number) * 16777619u; }
-
-/* A checksum of all text, formats and links but bookmarks, however the letters are divided into runs. */
-static uint32_t document_sum(const Document *document) {
-    uint32_t sum = 2166136261u;
-    size_t paragraph_number, number, letter, place;
-    for (paragraph_number = 0; paragraph_number < document->paragraph_count; ++paragraph_number) {
-        const Paragraph *paragraph = document->paragraphs[paragraph_number];
-        const char *text = paragraph_text(paragraph);
-        sum = mixed_in(mixed_in(mixed_in(sum, paragraph->paragraph_format), paragraph->mark_format), paragraph->section);
-        for (number = place = 0; number < paragraph->run_count; ++number)
-            for (letter = 0; letter < paragraph_runs(paragraph)[number].length; ++letter, ++place)
-                sum = mixed_in(mixed_in(sum, (unsigned char)text[place]), paragraph_runs(paragraph)[number].format);
-        for (number = 0; number < paragraph->link_count; ++number) {
-            const Link *link = paragraph_links(paragraph) + number;
-            if (link->kind > BOOKMARK_END) sum = mixed_in(mixed_in(sum, link->place), link->kind);
+/* Changes a tab stop, borders, a position or a header, and checks that a refusal changes nothing. */
+static int random_extra(Editor *editor, uint32_t cursor, uint32_t from, uint32_t to) {
+    static const uint8_t counts[] = {0, BORDER_VALUES, POSITION_VALUES, HEADER_VALUES, TAB_VALUES};
+    static const uint8_t limits[][BORDER_VALUES] = {{0}, {3, 4, 2, 2, 2, 2, 101, 8, 8}, {200, 3, 200, 2, 200, 200}, {3, 2, 2, 2, 200, 2}, {3, 200, 200, 4, 4}};
+    FormatChange changes[2];
+    const int kind = 1 + (int)random_below(4), count = kind == CHANGE_TAB ? 2 : 1, most = 1 + (int)random_below(2);
+    int number, value;
+    for (number = 0; number < count; ++number) {
+        changes[number].kind = kind;
+        for (value = 0; value < MOST_PROPERTIES; ++value) {
+            /* Few different ones: the shared table of formats has 60,000 bytes. */
+            const int limit = value < counts[kind] ? limits[kind][value] : 0;
+            changes[number].values[value] = MIXED;
+            if (limit && random_below(4) < (uint32_t)most) changes[number].values[value] = limit == 200 ? 720 * (1 + (int)random_below(4)) : (int)random_below(limit < 4 ? (uint32_t)limit : 4);
         }
-        sum = mixed_in(sum, paragraph->text_length);
+        if (kind == CHANGE_TAB) {
+            if (changes[number].values[TAB_ACTION] == MIXED) changes[number].values[TAB_ACTION] = TAB_SET;
+            if (changes[number].values[TAB_PLACE] == MIXED) changes[number].values[TAB_PLACE] = 720;
+        }
     }
-    return sum;
+    if (kind == CHANGE_HEADER) return edit_header_footer(editor, cursor, from, to, changes[0].values);
+    return edit_change_paragraphs(editor, cursor, from, to, changes, count);
 }
 
-/* 1 if every bookmark in the document has one start and one end. */
-static int bookmarks_are_whole(const Document *document) {
-    size_t paragraph_number, number, name;
-    for (name = 1; name < document->names.count; ++name) {
-        size_t ends[2] = {0, 0};
-        for (paragraph_number = 0; paragraph_number < document->paragraph_count; ++paragraph_number)
-            for (number = 0; number < document->paragraphs[paragraph_number]->link_count; ++number) {
-                const Link *link = paragraph_links(document->paragraphs[paragraph_number]) + number;
-                if (link->kind <= BOOKMARK_END && link->name == name) ++ends[link->kind];
-            }
-        if (ends[0] != ends[1] || ends[0] > 1) return 0;
-    }
-    return 1;
+/* Changes a margin or another setting of the sections. */
+static int random_section(Editor *editor, uint32_t cursor, uint32_t from, uint32_t to) {
+    const int is_margin = (int)random_below(2), property = (int)random_below(is_margin ? MARGIN_VALUES : SECTION_VALUES);
+    int32_t values[MOST_SECTION_VALUES], after[MOST_SECTION_VALUES];
+    int value, result;
+    for (value = 0; value < MOST_SECTION_VALUES; ++value) values[value] = SECTION_MIXED;
+    values[property] = is_margin ? (property == MARGIN_MIRROR ? (int32_t)random_below(2) : property >= PAGE_WIDTH ? 9000 + (int32_t)random_below(9000) : (int32_t)random_below(3000)) :
+        property == SECTION_GAP || property == SECTION_LINE_DISTANCE ? (int32_t)random_below(1500) : (int32_t)random_below(5);
+    result = edit_format_sections(editor, cursor, from, to, is_margin, values);
+    if (result < 0) return result;
+    edit_section_values(editor, from, to, is_margin, after);
+    if (property != MARGIN_RIGHT && after[property] != values[property]) { puts("section setting not applied"); return EDIT_WRONG_LETTER; }
+    return result;
 }
 
-/* Copies, cuts, pastes or replaces a random stretch, and checks what can be known about the outcome. */
-static const char *random_clipping(Editor *editor, TextPlace *cursor) {
-    TextPlace from = *cursor, to;
-    const unsigned action = (unsigned)((random_number() >> 16) % 6);
-    const uint32_t before = document_sum(&editor->document);
-    const int whole = bookmarks_are_whole(&editor->document);
+/* Attaches the built-in style sheet, applies a style, or changes one. Applying must show what the style says. */
+static const char *random_style(Editor *editor, uint32_t cursor) {
+    static const uint8_t codes[] = {30, 88, 89, 90, 31, 32, 33, 1};
+    const int code = codes[random_below(sizeof codes)], action = (int)random_below(3);
+    const Style *style;
+    Style changed;
+    uint32_t from, to;
+    int values[MOST_PROPERTIES], result;
+    if (!editor->document.shown_sheet || !random_below(8)) return styles_attach_normal(editor, cursor) ? "attaching ran out of room" : NULL;
+    if (!action) {
+        const char *problem = style_at_cursor(editor, cursor, code, &changed);
+        if (problem) return strstr(problem, "resolved") ? NULL : "taking a style ran out of room"; /* A style that this sheet hasn't got. */
+        style = style_find(styles_sheet(editor->document.shown_sheet), code);
+        strcpy(changed.key, style->key);
+        return style_put(editor, cursor, &changed) ? "changing a style ran out of room" : NULL;
+    }
+    random_stretch(editor, cursor, &from, &to);
+    result = edit_apply_style(editor, cursor, from, to, code);
+    if (result == EDIT_NO_ROOM) return "applying ran out of room";
+    if (result != EDIT_DONE || code == 1) return NULL;
+    style = style_find(styles_sheet(editor->document.shown_sheet), code);
+    if (edit_paragraph_style(editor, from) != code) return "the style wasn't applied";
+    edit_paragraph_values(editor, from, from, values);
+    {
+        size_t length;
+        const uint8_t *bytes = format_bytes(PARAGRAPH_FORMATS, style->layout, &length);
+        if (values[INDENT_LEFT] != paragraph_property(bytes, length, INDENT_LEFT) || values[ALIGNMENT] != paragraph_property(bytes, length, ALIGNMENT)) return "the style doesn't show";
+    }
+    return NULL;
+}
+
+/* One of the two. What a paragraph or section has already can make them impossible. */
+static const char *random_layout(Editor *editor, uint32_t cursor) {
+    const uint32_t before = document_sum(&editor->document, 1);
+    uint32_t from, to;
     int result;
-    move_cursor(&editor->document, &to);
-    if ((random_number() >> 16) % 2) { to.paragraph = cursor->paragraph; to.place = 0; }
-    if (to.paragraph < from.paragraph || (to.paragraph == from.paragraph && to.place < from.place)) { from = to; to = *cursor; }
-    if (to.paragraph > from.paragraph + 6) from = to;
-    edit_cursor_moved(editor);
+    random_stretch(editor, cursor, &from, &to);
+    result = random_below(3) ? random_extra(editor, cursor, from, to) : random_section(editor, cursor, from, to);
+    if (result == EDIT_NO_ROOM) return "layout ran out of room";
+    if (result <= 0 && document_sum(&editor->document, 1) != before) return "a refused layout changed the document";
+    return result == EDIT_WRONG_LETTER || result == EDIT_BLOCKED ? "layout went wrong" : NULL;
+}
+
+/* Cuts, copies and pastes, also from the other document. */
+static const char *random_clip(Editor *editor, uint32_t *cursor) {
+    const unsigned action = random_below(6);
+    uint32_t from, to, sum;
+    int result;
+    random_stretch(editor, *cursor, &from, &to);
     if (action == 0) result = edit_copy(editor, from, to);
     else if (action == 1) result = edit_letter_over(editor, cursor, from, to, 'x');
     else if (action == 2) result = edit_enter_over(editor, cursor, from, to);
-    else if (action == 3) result = edit_paste(editor, cursor, from, to);
+    else if (action < 5) result = edit_paste(editor, cursor, from, to);
     else {
+        sum = document_sum(&editor->document, 0);
         result = edit_cut(editor, cursor, from, to);
-        if (result == EDIT_DONE && action == 5) {
-            result = edit_paste(editor, cursor, *cursor, *cursor);
-            if (result != EDIT_DONE) return "pasting back refused";
-            if (document_sum(&editor->document) != before) return "cut and paste changed the document";
-            if (cursor->paragraph != to.paragraph || cursor->place != to.place) return "cursor not behind pasted text";
+        if (result == EDIT_DONE) {
+            if (edit_paste(editor, cursor, *cursor, *cursor) != EDIT_DONE) return "pasting back refused";
+            if (document_sum(&editor->document, 0) != sum) return "cut and paste changed the document";
         }
     }
-    if (result == EDIT_NO_MEMORY) return "clipping ran out of memory";
-    if ((result != EDIT_DONE || action == 0) && document_sum(&editor->document) != before) return "document changed without an edit";
-    if (whole && !bookmarks_are_whole(&editor->document)) return "clipping left half a bookmark";
-    return NULL;
+    return result == EDIT_NO_ROOM ? "clipping ran out of room" : NULL;
 }
 
-/* Exercises mostly typing, with consecutive deletion, splits, history and cursor movement. */
-static const char *random_edits(Editor *editor, TextPlace *cursor) {
-    size_t step;
-    for (step = 0; step < 20000; ++step) {
-        unsigned action = (unsigned)((random_number() >> 16) % 100);
-        int result = EDIT_DONE;
-        const char *problem;
-        if (action < 63) {
-            uint32_t letter = 32 + ((random_number() >> 16) % 95);
-            if (action < 3) letter = letter_from_byte((uint8_t)(128 + (random_number() >> 16) % 128), editor->document.code_page);
-            if (action == 3) letter = LETTER_TAB;
-            result = edit_letter(editor, cursor, letter);
-        } else if (action < 71) result = edit_backspace(editor, cursor);
-        else if (action < 79) result = edit_delete(editor, cursor);
-        else if (action < 83) result = edit_enter(editor, cursor);
-        else if (action < 89) result = edit_undo(editor, cursor);
-        else if (action < 93) result = edit_redo(editor, cursor);
-        else if (action < 95) { if ((problem = random_formatting(editor, *cursor)) != NULL) return problem; }
-        else if (action < 97) { if ((problem = random_clipping(editor, cursor)) != NULL) return problem; }
-        else { move_cursor(&editor->document, cursor); edit_cursor_moved(editor); }
-        if (result == EDIT_NO_MEMORY) return "edit ran out of memory";
-        if (result < 0 && result != EDIT_BLOCKED) return "unexpected edit refusal";
-        if ((step + 1) % 50 == 0 && (problem = check_editor(editor, *cursor)) != NULL) return problem;
-    }
-    return NULL;
+/* Deletes a row of letters where a bookmark or footnote number is near, forwards or backwards. */
+static int delete_near_link(Editor *editor, uint32_t *cursor) {
+    const Document *document = &editor->document;
+    const int forwards = (int)random_below(2);
+    unsigned steps = disk_is_full ? 1 : 2 + random_below(12), number;
+    int result = EDIT_DONE;
+    if (!document->link_count) return EDIT_NOTHING;
+    *cursor = document->links[random_below((uint32_t)document->link_count)].place;
+    for (number = random_below(6); number; --number) if (forwards ? *cursor > 0 : *cursor < document->length) *cursor += forwards ? -1 : 1;
+    if (*cursor > document->length) *cursor = document->length;
+    if (*cursor && check(document, *cursor)) --*cursor; /* Not inside a mark. */
+    edit_cursor_moved(editor);
+    for (; steps && result == EDIT_DONE; --steps) result = forwards ? edit_delete(editor, cursor) : edit_backspace(editor, cursor);
+    return result;
 }
 
-/* Checks every whole-group swap through two complete history round trips. */
-static const char *round_trip(Editor *editor, const Document *original, TextPlace *cursor) {
+static const char *random_step(void) {
+    const int which = (int)random_below(2);
+    Editor *editor = &editors[which];
+    uint32_t *cursor = &cursors[which];
+    const unsigned action = random_below(100);
+    int result = EDIT_DONE;
+    if (action < 1) result = delete_near_link(editor, cursor);
+    else if (action < 58) result = edit_letter(editor, cursor, action < 3 ? letter_from_byte((uint8_t)(128 + random_below(128)), editor->document.code_page) : 32 + random_below(95));
+    else if (action < 66) result = edit_backspace(editor, cursor);
+    else if (action < 74) result = edit_delete(editor, cursor);
+    else if (action < 78) result = edit_enter(editor, cursor);
+    else if (action < 84) result = edit_undo(editor, cursor);
+    else if (action < 88) result = edit_redo(editor, cursor);
+    else if (action < 91) return random_format(editor, *cursor);
+    else if (action < 96) return random_clip(editor, cursor);
+    else if (action < 97 && !random_below(4)) return random_below(9) ? random_layout(editor, *cursor) : random_style(editor, *cursor);
+    else { *cursor = random_place(&editor->document); edit_cursor_moved(editor); }
+    return result == EDIT_NO_ROOM ? "edit ran out of room" : result < 0 && result != EDIT_BLOCKED ? "unexpected refusal" : NULL;
+}
+
+/* One step on a full disk. */
+static const char *refused_step(void) {
+    uint32_t sums[2];
     const char *problem;
-    unsigned pass;
-    for (pass = 0; pass < 2; ++pass) {
-        while (edit_undo(editor, cursor) == EDIT_DONE)
-            if ((problem = check_editor(editor, *cursor)) != NULL) return problem;
-        if (editor->saved_at != NEVER_SAVED && !same_document(&editor->document, original)) return "undo did not restore original";
-        if (!pass) while (edit_redo(editor, cursor) == EDIT_DONE)
-            if ((problem = check_editor(editor, *cursor)) != NULL) return problem;
-    }
+    int which;
+    for (which = 0; which < 2; ++which) sums[which] = document_sum(&editors[which].document, 1);
+    problem = random_step();
+    if (!problem || !(strstr(problem, "room") || strstr(problem, "refused"))) return problem;
+    ++refusals;
+    if (strstr(problem, "pasting back")) return NULL; /* The cut before it went well. */
+    for (which = 0; which < 2; ++which) if (sums[which] != document_sum(&editors[which].document, 1)) return "a refused edit changed the document";
     return NULL;
 }
 
-/* Reads twice, stresses one copy, and reports one line after freeing all counted memory. */
-int main(int argument_count, char **arguments) {
-    Document original, working;
-    Editor editor;
-    TextPlace cursor = {0, 0};
-    const char *problem = NULL, *read_problem = NULL;
-    int have_original = 0, have_editor = 0;
-    if (argument_count != 2) problem = "give one Word filename";
-    else if (!word_read(&original, arguments[1], &read_problem)) problem = read_problem;
-    else {
-        have_original = 1;
-        if (!word_read(&working, arguments[1], &read_problem)) problem = read_problem;
-        else {
-            editor_begin(&editor, &working); have_editor = 1;
-            problem = check_editor(&editor, cursor);
-            if (!problem) problem = check_note_deletions(&editor, &original, &cursor);
-            if (!problem) problem = random_edits(&editor, &cursor);
-            if (!problem) problem = round_trip(&editor, &original, &cursor);
-        }
+/* Undoes everything, redoes everything and undoes it again. */
+static const char *round_trip(int which, uint32_t original) {
+    Editor *editor = &editors[which];
+    const uint32_t edited = document_sum(&editor->document, 1);
+    const int was_at_end = editor->redo == NO_CHANGE;
+    const char *problem = NULL;
+    int pass, result, steps = 0;
+    for (pass = 0; pass < 2 && !problem; ++pass) {
+        while ((result = edit_undo(editor, &cursors[which])) == EDIT_DONE)
+            if (++steps % 16 == 0 && (problem = check(&editor->document, cursors[which])) != NULL) return problem;
+        if (result != EDIT_NOTHING) return "undo refused";
+        if (document_sum(&editor->document, 1) != original) return "undo did not restore the original";
+        if (edit_unsaved(editor)) return "the original counts as changed";
+        if (pass) break;
+        while (edit_redo(editor, &cursors[which]) == EDIT_DONE) {}
+        if (was_at_end && document_sum(&editor->document, 1) != edited) return "redo did not bring the edits back";
     }
-    if (have_editor) editor_free(&editor);
-    if (have_original) document_free(&original);
-    if (memory_in_use()) problem = "memory was not freed";
+    return problem;
+}
+
+/* Runs the requested document check and returns failure on an error. */
+int main(int count, char **arguments) {
+    const char *problem = NULL;
+    uint32_t sums[2];
+    int which, step;
+    if (count < 3) return 2;
+    random_state = count > 3 ? (uint32_t)strtoul(arguments[3], NULL, 10) * 7919u + 1u : 1u;
+    disk_is_full = count > 5;
+    setenv("XDG_CONFIG_HOME", "/nowhere", 1); /* Never the user's own Normal style sheet. */
+    settings_begin("");
+    if (!store_open(count > 4 ? (size_t)atoi(arguments[4]) : 8) || !formats_open()) return 2;
+    for (which = 0; which < 2; ++which) {
+        Document document;
+        if (!word_open(&document, arguments[1 + which], &problem)) { puts(problem); return 2; }
+        editor_begin(&editors[which], &document);
+        sums[which] = document_sum(&document, 1);
+        problem = check(&editors[which].document, 0);
+        if (problem) { printf("%s at the start\n", problem); return 1; }
+    }
+    for (step = 0; step < (disk_is_full ? STEPS / 5 : STEPS) && !problem; ++step) {
+        problem = disk_is_full ? refused_step() : random_step();
+        if (!problem && step % 20 == 0) for (which = 0; which < 2 && !problem; ++which) problem = check(&editors[which].document, cursors[which]);
+    }
+    if (problem) printf("step %d: ", step);
+    for (which = 0; which < 2 && !problem && !disk_is_full; ++which) problem = round_trip(which, sums[which]);
+    for (which = 0; which < 2; ++which) editor_free(&editors[which]);
+    clipping_free();
+    settings_end();
+    styles_close();
+    formats_close();
+    store_close();
+    if (!problem && memory_in_use()) problem = "memory was not freed";
+    if (!problem && disk_is_full && !refusals) problem = "the disk was never full";
     puts(problem ? problem : "same");
-    return problem ? 1 : 0;
+    return problem != NULL;
 }

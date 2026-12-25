@@ -25,14 +25,15 @@ build/ep demos/NEWSLET.DOC
 
 ## Changing them
 
-The documents are written by `archive/cpp/make_demos.cpp`, with the C++ version. Change it, not the files, then run:
+The documents were written by `make_demos.cpp` of the C++ version, which is under the tag `v0.5.0`. Change it, not the files,
+and build it there; it writes them into the folder it is given:
 
 ```
-cmake -S archive/cpp -B archive/cpp/build
-cmake --build archive/cpp/build
-archive/cpp/build/make_demos demos
-archive/cpp/build/demo_tests
-archive/cpp/build/style_tests
+cmake -S . -B build
+cmake --build build
+build/make_demos demos
+build/demo_tests
+build/style_tests
 ```
 
 `demo_tests` checks the general demos; `style_tests` checks `STYLES.DOC` and

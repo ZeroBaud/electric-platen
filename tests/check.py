@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+"""Run builds and checks through one pool of at most six workers."""
+import argparse
+import concurrent.futures
+import hashlib
+import os
+from pathlib import Path
+import random
+import shlex
+import shutil
+import subprocess
+import tempfile
+import time
+
+CORE = 'utf8 memory store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files settings folder_linux edit'.split()
+WINDOW = 'dialog drop_list file_commands lines pages menu box form_fields printer font_lists format_box paragraph_boxes section_boxes ruler_tabs style_commands style_boxes style_forms colors bars page_paint window'.split()
+FLAGS = '-std=c99 -D_XOPEN_SOURCE=700 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-pie -no-pie'.split()
+
+
+def run(command, *, allowed=(0,), full=None):
+    """Run a child, rejecting unexpected status codes and sanitizer diagnostics."""
+    if full is not None:
+        # Set limits in the child shell; preexec_fn is unsafe in a threaded runner.
+        command = ['bash', '-c', 'trap "" XFSZ; ulimit -f "$1"; shift; exec "$@"', 'full', str(full), *command]
+    result = subprocess.run(list(map(str, command)), capture_output=True, timeout=90)
+    if result.returncode not in allowed or result.stderr:
+        raise RuntimeError('%s (exit %d)\n%s%s' % (' '.join(map(str, command)), result.returncode,
+                           result.stdout.decode(errors='replace'), result.stderr.decode(errors='replace')))
+    return result
+
+
+def pool_run(pool, tasks):
+    """Collect every result, reporting all failures instead of losing child statuses."""
+    results, failed = [], False
+    futures = [pool.submit(function, *arguments) for function, arguments in tasks]
+    for future in concurrent.futures.as_completed(futures):
+        try:
+            results.append(future.result())
+        except Exception as problem:
+            print(problem, flush=True)
+            failed = True
+    return results, failed
+
+
+def build_object(compiler, source, output, includes, defines):
+    """Compile one sanitized object; any warning is a build failure."""
+    run([*compiler, *FLAGS, *includes, *defines, '-c', source, '-o', output])
+
+
+def link_program(compiler, source, output, objects, includes=(), defines=()):
+    """Link a test to the already built objects."""
+    run([*compiler, *FLAGS, *includes, *defines, source, *objects, '-o', output])
+
+
+def expect_same(program, arguments, full=None):
+    """Check both the exit status and the promised success message."""
+    result = run([program, *arguments], full=full)
+    if result.stdout.strip() != b'same':
+        raise RuntimeError('%s: %s' % (arguments, result.stdout.decode(errors='replace')))
+
+
+def backup(work, number, path):
+    """Save over a disposable copy and check repeated backups and undo."""
+    copy = work / ('backup%d.DOC' % number)
+    original = work / ('original%d.DOC' % number)
+    run([work / 'resave', path, copy])
+    shutil.copyfile(copy, original)
+    expect_same(work / 'backup_check', [copy, original])
+
+
+def text_cases():
+    """Plain texts, each with what saving must make of it: None if it must be refused."""
+    dos = b'One\r\n\r\n\tcaf\x82 \xe1\r\n'
+    long_line = b'word ' * 700
+    cases = [(dos, dos), (b'One\ntwo\n', b'One\ntwo\n'), (b'no end', None), (b'', None), (b'\n', b'\n'),
+             ('caf\u00e9 \u2500\u2524\n'.encode(), 'caf\u00e9 \u2500\u2524\n'.encode()),
+             ('caf\u00e9\r\nna\u00efve\r\n'.encode(), 'caf\u00e9\r\nna\u00efve\r\n'.encode()),
+             ('\ufeffa\u00f1o\n'.encode(), '\ufeffa\u00f1o\n'.encode()),
+             ('only in 850: \u00d8 \u00c3\n'.encode(), 'only in 850: \u00d8 \u00c3\n'.encode()),
+             ('curly \u201cquotes\u201d\n'.encode(), 'refused'),
+             (b'page\r\n\x0cnext\r\n', b'page\r\n\x0cnext\r\n'), (b'mixed\r\nends\nhere\r\n', b'mixed\r\nends\r\nhere\r\n'),
+             (b'\xc3\n\xa9 broken \xff\n', b'\xc3\n\xa9 broken \xff\n'), (b'overlong \xc0\xaf\n', b'overlong \xc0\xaf\n'),
+             (long_line + b'\r\n' + dos * 60, long_line + b'\r\n' + dos * 60)]
+    cases = [(data, data + b'\n' if saved is None else saved) for data, saved in cases]
+    randomizer = random.Random(437)
+    letters = 'ab c\t.\u00e9\u00fc\u2592\u03c0'
+    for end in ('\n', '\r\n'):
+        for _ in range(20):
+            text = ''.join(randomizer.choice(letters) if randomizer.randrange(30) else end for _ in range(randomizer.randrange(3000))) + end
+            cases += [(text.encode(), text.encode()), ] + ([(text.encode('cp437'), text.encode('cp437'))] if '\u00e9' in text else [])
+    return cases
+
+
+def text_file(work, number, data, saved):
+    """Open and save a plain text: every byte must come back, or it must be refused."""
+    path, output = work / ('text%d.TXT' % number), work / ('saved-text%d.TXT' % number)
+    path.write_bytes(data)
+    result = run([work / 'resave', path, output], allowed=(0, 1))
+    if (saved == 'refused') != (result.returncode == 1) or (saved != 'refused' and output.read_bytes() != saved):
+        raise RuntimeError('text %d: %r was not saved as expected' % (number, data[:60]))
+
+
+def damaged_file(work, number, path):
+    """Open and save a damaged file: it may be refused, but nothing may crash or be left behind."""
+    run([work / 'resave', path, work / ('saved-damaged%d.DOC' % number)], allowed=(0, 1))
+
+
+def saved_sum(work, number, path, expected, renew):
+    """Hash one resaved sample; known samples must continue to save successfully."""
+    output = work / ('sum%d.DOC' % number)
+    result = run([work / 'resave', path, output], allowed=(0, 1))
+    if result.returncode:
+        if path in expected and not renew:
+            raise RuntimeError('%s: a previously saved sample was refused' % path)
+        return None
+    digest = hashlib.sha256(output.read_bytes()).hexdigest()
+    if not renew and expected.get(path) != digest:
+        raise RuntimeError('%s: saved SHA-256 differs or is missing; review before --new-sums' % path)
+    return path, digest
+
+
+def measure(work):
+    """Exercise the host memory and I/O measurement with sanitizer checks."""
+    run([work / 'measure', 'demos/REPORT.DOC', work / 'measured.DOC', '8'])
+
+
+def window_check(work, path, seed):
+    """Run the random-key screen check, whose status includes its own assertions."""
+    run([work / 'window_check', path, seed])
+
+
+def main():
+    """Build once, schedule all independent checks, and return one reliable status."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--new-sums', action='store_true')
+    options = parser.parse_args()
+    started = time.monotonic()
+    files = sorted(str(path) for root in ('demos', 'var/samples')
+                                      for path in Path(root).rglob('*') if path.is_file() and path.suffix.lower() == '.doc')
+    if not files:
+        print('No sample files found.')
+        return 1
+    expected = {}
+    if not options.new_sums:
+        for line in Path('tests/saved.txt').read_text().splitlines():
+            digest, path = line.split('  ', 1)
+            expected[path] = digest
+        missing = [path for path in expected if not Path(path).exists() and not path.startswith('var/samples/')]
+        if missing:
+            raise RuntimeError('Missing samples: ' + ', '.join(missing))
+    compiler = shlex.split(os.environ.get('CC', 'gcc'))
+    with tempfile.TemporaryDirectory(prefix='ep-check-') as directory:
+        work = Path(directory)
+        os.environ['TEMP'] = str(work)
+        os.environ['ASAN_OPTIONS'] = 'detect_leaks=1:halt_on_error=1'
+        os.environ['UBSAN_OPTIONS'] = 'halt_on_error=1:print_stacktrace=1'
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+            sources = [('src', part) for part in CORE]
+            sources += [('src', part) for part in WINDOW]
+            objects = {}
+            tasks = []
+            for folder, part in sources:
+                output = work / (part + '.o')
+                objects[folder, part] = output
+                tasks.append((build_object, (compiler, '%s/%s.c' % (folder, part), output, [], [])))
+            _, failed = pool_run(pool, tasks)
+            if failed:
+                return 1
+            core = [objects['src', part] for part in CORE]
+            names = ['resave', 'edit_check', 'backup_check', 'measure']
+            tasks = [(link_program, (compiler, 'tests/%s.c' % name, work / name, core)) for name in names]
+            tasks.append((link_program, (compiler, 'tests/pages_check.c', work / 'pages_check',
+                          core + [objects['src', part] for part in ('lines', 'pages')])))
+            tasks.append((link_program, (compiler, 'tests/window_check.c', work / 'window_check',
+                          core + [objects['src', part] for part in WINDOW])))
+            _, failed = pool_run(pool, tasks)
+            if failed:
+                return 1
+            tasks = []
+            randomizer = random.Random(550384)
+            for number in range(300):
+                data = bytearray(Path(randomizer.choice(files)).read_bytes())
+                if data:
+                    for _ in range(randomizer.randrange(1, 9)):
+                        data[randomizer.randrange(len(data))] = randomizer.randrange(256)
+                    if randomizer.randrange(8) == 0:
+                        del data[randomizer.randrange(len(data)):]
+                path = work / ('damaged%03d.DOC' % number)
+                path.write_bytes(data)
+                tasks.append((damaged_file, (work, number, path)))
+            tasks += [(text_file, (work, number, data, saved)) for number, (data, saved) in enumerate(text_cases())]
+            tasks.append((measure, (work,)))
+            tasks += [(saved_sum, (work, number, path, expected, options.new_sums)) for number, path in enumerate(files)]
+            pairs = [('demos/HANDBOOK.DOC', 'demos/NEWSLET.DOC', '8'),
+                     ('var/samples/word55/NEWS.DOC', 'var/samples/word55/OCTOBER.DOC', '32'),
+                     ('demos/REPORT.DOC', 'var/samples/CLAUDE.DOC', '4'),
+                     ('var/samples/ANNOT.DOC', 'var/samples/word55/CHARTEST.DOC', '6'),
+                     ('var/samples/BOOK.DOC', 'var/samples/SECT5.DOC', '8'),
+                     ('var/samples/CLAUDE4.DOC', 'var/samples/word55/WINNERS.DOC', '5')]
+            # Keep substantial edit coverage even without the optional private samples.
+            pairs.append(('demos/REPORT.DOC', 'demos/NEWSLET.DOC', '4'))
+            for first, second, pages in pairs:
+                if Path(first).exists() and Path(second).exists():
+                    for seed in ('1', '2', '3'):
+                        tasks.append((expect_same, (work / 'edit_check', [first, second, seed, pages])))
+            for path in ('demos/HANDBOOK.DOC', 'demos/REPORT.DOC', 'demos/NEWSLET.DOC',
+                         'var/samples/word55/NEWS.DOC', 'var/samples/word55/OCTOBER.DOC',
+                         'var/samples/BOOK.DOC', 'var/samples/SECT5.DOC'):
+                if Path(path).exists():
+                    for seed in ('1', '2'):
+                        tasks.append((expect_same, (work / 'pages_check', [path, seed])))
+            second = 'var/samples/word55/NEWS.DOC' if Path('var/samples/word55/NEWS.DOC').exists() else 'demos/NEWSLET.DOC'
+            for room in (0, 5, 20, 40, 60):
+                tasks.append((expect_same, (work / 'edit_check', ['demos/REPORT.DOC', second, str(room), '6', 'full'], room)))
+            for number, path in enumerate(('demos/REPORT.DOC', 'var/samples/word55/NEWS.DOC', 'var/samples/BOOK.DOC')):
+                if Path(path).exists():
+                    tasks.append((backup, (work, number, path)))
+            for path in ('demos/HANDBOOK.DOC', 'demos/NEWSLET.DOC', 'var/samples/word55/NEWS.DOC',
+                         'var/samples/word55/OCTOBER.DOC', 'var/samples/CLAUDE.DOC',
+                         'var/samples/word55/PRINTERS.DOC', 'README.md'):
+                if Path(path).exists():
+                    for seed in ('1', '2'):
+                        tasks.append((window_check, (work, path, seed)))
+            results, failed = pool_run(pool, tasks)
+            leftovers = list(work.glob('EP*.TMP'))
+            if leftovers:
+                print('Scratch files were not released: ' + ', '.join(map(str, leftovers)))
+                failed = True
+            sums = dict(result for result in results if result is not None)
+            if options.new_sums and not failed:
+                Path('tests/saved.txt').write_text(''.join('%s  %s\n' % (sums[path], path) for path in sorted(sums)))
+                print('Wrote %d saved-file SHA-256 sums.' % len(sums))
+            print('%d checks; %.1f seconds; %s.' % (len(tasks), time.monotonic() - started, 'FAILED' if failed else 'passed'))
+            return int(failed)
+
+
+if __name__ == '__main__':
+    try:
+        raise SystemExit(main())
+    except Exception as problem:
+        print(problem)
+        raise SystemExit(1)

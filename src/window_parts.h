@@ -1,0 +1,107 @@
+#ifndef EP_WINDOW_PARTS_H
+#define EP_WINDOW_PARTS_H
+/* What window.c, which does what the keys ask, shares with page_paint.c and bars.c, which draw. */
+#include "colors.h"
+#include "edit.h"
+#include "lines.h"
+#include "file_box.h"
+#include "font_lists.h"
+#include "memory.h"
+#include "menu.h"
+#include "pages.h"
+
+/* One row of the text area. A line of text can have several: see row_kind(). */
+typedef struct {
+    TextLine line;
+    int part;             /* Which of the line's rows this is. */
+    int is_page_rule;     /* 1 for the rule above that row, where a new page begins. */
+    unsigned page, page_line; /* Where the row will be printed; the page is 0 while that isn't known. */
+    uint32_t selected_from, selected_to;
+    int selected_mark;    /* 1 if the paragraph mark at its end is selected. */
+    int is_known;         /* 1 while `line` is right. */
+    int painted_at;       /* Which row of the screen shows it, or -1. */
+    int is_empty;         /* 1 below the end of the text. */
+} Row;
+
+enum { MESSAGE_ROOM = 160 };
+typedef struct {
+    Editor *editor;
+    char path[PATH_ROOM]; /* Where Save writes, or empty. */
+    LineBreaker breaker;
+    uint32_t top;         /* The line that the first visible row belongs to, */
+    int top_part;         /* and which of its rows that is. */
+    int top_is_rule;      /* 1 to show the page rule above that row too. */
+    Pages pages;
+    PagePoint below;      /* What the page count is behind the last visible row. */
+    int pages_known;      /* 0 while the pages of the visible rows are still being counted. */
+    uint32_t cursor, anchor;
+    int is_selecting;     /* 1 while the text from `anchor` to `cursor` is selected. */
+    Row *rows;
+    int cursor_row;       /* Its number in `rows`. */
+    int wanted_column;    /* For moving up and down past short lines, or -1. */
+    const char *message;  /* Shown once in the bottom row, or NULL. */
+    char notice[80];      /* Room for a message that has a name in it. */
+    int needs_layout;     /* 1 if everything must be placed anew before the next drawing. */
+
+    /* Where everything stands on the screen. A row of -1 isn't shown. */
+    int height, width;
+    int has_ribbon, has_ruler, has_status_bar; /* What the user wants to see. */
+    int ribbon_row, title_row, ruler_row, text_top, status_row;
+    int row_count;        /* Of text. */
+    int page_width;       /* The widest section's columns. */
+    int text_left, text_width; /* The part of the screen that shows the page. */
+    int first_column;     /* The page's first visible column. */
+
+    /* What the bars show now, so that only what changes is drawn. A negative number is nothing. */
+    long shown_letters;
+    int shown_unsaved, shown_alignment, shown_style, shown_column;
+    unsigned shown_style_sheet; /* `shown_style` is a style of this version of a sheet. */
+    unsigned shown_page, shown_total, shown_page_line;
+    int ruler_preview;    /* 1 + the format the ruler shows instead of the cursor's paragraph's, or 0. */
+    int shown_ruler_format, shown_ruler_width, shown_thumb, shown_thumb_length;
+    char shown_message[MESSAGE_ROOM];
+    size_t shown_message_length;
+} Window;
+
+/* window.c */
+void redraw_all(void *context);        /* Puts the document back on the screen after a menu or box. */
+Backdrop window_backdrop(Window *window);
+int selection_range(const Window *window, uint32_t *from, uint32_t *to); /* 1 if there is any; else both are the cursor. */
+void refresh_styles(Window *window);   /* After a change that can alter the looks of everything. */
+void show_from_start(Window *window);  /* After another document was put in the window. */
+
+/* file_commands.c */
+const char *file_name(const char *path);       /* Without its folders; "(Untitled)" if it is empty. */
+void new_command(Window *window);
+void open_command(Window *window);
+int save_command(Window *window, int asks_name); /* 1 if it was saved. */
+int may_close(Window *window);         /* Asks whether to save changes; 0 to stay. */
+void show_limits(Window *window);      /* Says what the opened file has that can't be saved. */
+
+void append_text(char *target, size_t room, const char *text); /* As much as fits in `room` bytes. */
+/* Shows a text in a box over the document, broken into lines. Returns the chosen button, or -1. */
+int show_box(Window *window, const char *title, const char *text, const char *const *buttons, int focus);
+void show_problem(Window *window, const char *title, const char *text);
+
+/* style_commands.c */
+int may_leave_styles(Window *window);  /* Asks about style sheets with unsaved changes; 0 to stay. */
+void attach_styles_command(Window *window);
+void styles_command(Window *window, int command); /* Apply, Record or Define Styles. */
+
+/* page_paint.c */
+void paint_row(Window *window, const Row *row, int screen_row);
+
+/* ruler_tabs.c */
+void set_ruler_tabs(Window *window, uint32_t from, uint32_t to); /* Format > Tabs on Ruler. */
+
+/* bars.c */
+void place_bars(Window *window); /* Works out where everything stands, from the screen's size and the page's width. */
+void paint_empty_window(Window *window); /* The menu bar and the window without its text; the bars draw themselves anew. */
+void paint_title(Window *window);
+void paint_ribbon(Window *window);
+int ribbon_font_width(const Window *window, const char *name); /* Without its label. */
+void paint_ruler(Window *window);
+void paint_scroll_bars(Window *window);
+void paint_status(Window *window, int column); /* The cursor's column, from 0. */
+void paint_message(Window *window, const char *text); /* In the bottom row. */
+#endif

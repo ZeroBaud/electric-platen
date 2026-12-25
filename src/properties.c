@@ -1,10 +1,9 @@
 /* Reads and changes single properties in Word's format bytes.
  * Source: Microsoft Word 5.0 (PC) Binary File Format, 19 May 1989, appendices CHP and PAP. */
-#include "format.h"
-#include "memory.h"
+#include "properties.h"
 #include <string.h>
 
-enum { LONGEST_FORMAT = 255, STYLED = 1 };
+enum { STYLED = 1 };
 
 /* Where a letter property is kept: which byte, which bits of it, and how far left they stand. */
 typedef struct { uint8_t place, mask, shift; } BitField;
@@ -49,15 +48,16 @@ int letter_property(const uint8_t *bytes, size_t length, int property) {
 
 int paragraph_property(const uint8_t *bytes, size_t length, int property) {
     const int flags = paragraph_byte(bytes, length, 1);
-    int place, value;
+    int place;
+    long value;
     if (property == ALIGNMENT) return flags & 3;
     if (property == KEEP_TOGETHER) return (flags & 4) != 0;
     if (property == KEEP_WITH_NEXT) return (flags & 8) != 0;
     place = measurement_places[property - INDENT_LEFT];
-    value = paragraph_byte(bytes, length, (size_t)place) | paragraph_byte(bytes, length, (size_t)place + 1) << 8;
-    if ((property == INDENT_FIRST && value >= 32768) || (property == LINE_SPACING && value == 65536 + SPACING_AUTO))
-        value -= 65536;
-    return value;
+    value = paragraph_byte(bytes, length, (size_t)place) | (long)paragraph_byte(bytes, length, (size_t)place + 1) << 8;
+    if ((property == INDENT_FIRST && value >= 32768L) || (property == LINE_SPACING && value == 65536L + SPACING_AUTO))
+        value -= 65536L;
+    return (int)value;
 }
 
 int letter_property_allowed(int property, int value) {
@@ -70,9 +70,9 @@ int letter_property_allowed(int property, int value) {
 int paragraph_property_allowed(int property, int value) {
     if (property == ALIGNMENT) return value >= 0 && value <= 3;
     if (property == KEEP_TOGETHER || property == KEEP_WITH_NEXT) return value == 0 || value == 1;
-    if (property == INDENT_FIRST) return value >= -32768 && value <= 32767;
+    if (property == INDENT_FIRST) return value >= -LONGEST_MEASUREMENT && value <= LONGEST_MEASUREMENT;
     if (property == LINE_SPACING && value == SPACING_AUTO) return 1;
-    return value >= 0 && value <= 65535 && !(property == LINE_SPACING && value == 65536 + SPACING_AUTO);
+    return value >= 0 && value <= LONGEST_MEASUREMENT;
 }
 
 /* Puts a letter property into the bytes. The caller has filled in all bytes that were left out. */
@@ -104,14 +104,8 @@ static size_t bytes_needed(int property, int is_letter) {
     return (size_t)measurement_places[property - INDENT_LEFT] + 2;
 }
 
-/* Changes a format of either kind. Bytes are only added as far as a changed property needs them, so
-   that an untouched format keeps the length Word gave it. */
-static int format_changed(FormatTable *table, unsigned format, const int *values, int is_letter) {
-    uint8_t bytes[LONGEST_FORMAT + 1];
-    size_t length;
-    const uint8_t *stored = format_bytes(table, format, &length);
-    int property, changed = 0;
-    memcpy(bytes, stored, length);
+size_t properties_change(uint8_t *bytes, size_t length, const int *values, int is_letter) {
+    int property;
     for (property = 0; property < (is_letter ? (int)LETTER_PROPERTIES : (int)PARAGRAPH_PROPERTIES); ++property) {
         const int old = is_letter ? letter_property(bytes, length, property) : paragraph_property(bytes, length, property);
         if (values[property] == MIXED || values[property] == old) continue;
@@ -119,24 +113,11 @@ static int format_changed(FormatTable *table, unsigned format, const int *values
             bytes[length] = is_letter ? letter_byte(bytes, length, length) : paragraph_byte(bytes, length, length);
         if (is_letter) set_letter_property(bytes, property, values[property]);
         else set_paragraph_property(bytes, property, values[property]);
-        changed = 1;
     }
-    return changed ? format_number(table, bytes, length) : (int)format;
+    return length;
 }
 
-int letter_format_changed(Document *document, unsigned format, const int *values) {
-    return format_changed(&document->letter_formats, format, values, 1);
-}
-
-int paragraph_format_changed(Document *document, unsigned format, const int *values) {
-    return format_changed(&document->paragraph_formats, format, values, 0);
-}
-
-int format_uses_style(const FormatTable *table, unsigned format) {
-    size_t length;
-    const uint8_t *bytes = format_bytes(table, format, &length);
-    return length > 0 && (bytes[0] & STYLED);
-}
+int properties_use_style(const uint8_t *bytes, size_t length) { return length > 0 && (bytes[0] & STYLED); }
 
 /* 1 if the text is this unit, in small or capital letters, with spaces around it. */
 static int is_unit(const char *text, const char *unit) {
@@ -171,7 +152,7 @@ int measurement_read(const char *text, const char *usual_unit, int *twips) {
         int64_t result;
         if (!is_unit(text, units[unit].name)) continue;
         result = ((int64_t)whole * units[unit].above + scale * units[unit].below / 2) / ((int64_t)scale * units[unit].below);
-        if (result > 65535) return 0;
+        if (result > LONGEST_MEASUREMENT) return 0;
         *twips = negative ? -(int)result : (int)result;
         return 1;
     }
@@ -202,4 +183,20 @@ void inches_write(char *text, int twips) {
 void points_write(char *text, int twips) {
     if (twips < 0) { *text++ = '-'; twips = -twips; }
     decimal_write(text, (long)twips * 5, 100, " pt");
+}
+
+/* Word 5.0 file format, 19 May 1989, appendix CHP: byte 1 holds bold and italic, byte 3 the rest. */
+unsigned letter_look(const uint8_t *bytes, size_t length) {
+    const unsigned weight = length > 1 ? bytes[1] : 0;
+    const unsigned marks = length > 3 ? bytes[3] : 0;
+    unsigned look = 0;
+    if (weight & 0x01) look |= LOOK_BOLD;
+    if (weight & 0x02) look |= LOOK_ITALIC;
+    if (marks & 0x01) look |= LOOK_UNDERLINE;
+    if (marks & 0x04) look |= LOOK_DOUBLE_UNDERLINE;
+    if (marks & 0x02) look |= LOOK_STRIKE;
+    if (marks & 0x80) look |= LOOK_HIDDEN;
+    if (marks & 0x10) look |= LOOK_CAPITALS;
+    if ((marks & 0x30) == 0x30 || (length > 5 && bytes[5])) look |= LOOK_RAISED_OR_SMALL;
+    return look;
 }

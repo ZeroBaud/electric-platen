@@ -1,15 +1,11 @@
-/* DJGPP text-mode display: one saved image, no curses or drawing buffer. */
+/* The text screen and keyboard of a DOS PC: writes straight into video memory. */
 #include "screen.h"
-#include "document.h"
 #include "codepage.h"
+#include "dos16.h"
 #include "memory.h"
-#include <dpmi.h>
-#include <go32.h>
-#include <pc.h>
+#include "utf8.h"
 #include <signal.h>
-#include <sys/exceptn.h>
-#include <sys/farptr.h>
-#include <sys/movedata.h>
+#include <string.h>
 
 static unsigned short *saved_picture;
 static unsigned long video_address;
@@ -23,23 +19,24 @@ static unsigned short saved_cursor_shape, saved_cursor_place;
 static void video_call(unsigned short function, unsigned short first,
                        unsigned short second, unsigned short third)
 {
-    __dpmi_regs registers = { 0 };
+    union REGPACK registers;
+    memset(&registers, 0, sizeof registers);
     registers.x.ax = function;
     registers.x.bx = first;
     registers.x.cx = second;
     registers.x.dx = third;
-    __dpmi_int(0x10, &registers);
+    intr(0x10, &registers);
 }
 
 /* Change VGA blinking, preserving other attribute-controller bits.
    Reading 3BA/3DA resets the attribute index/data flip-flop. */
 static void vga_attribute(unsigned char mode)
 {
-    inportb(monochrome ? 0x3ba : 0x3da);
-    outportb(0x3c0, 0x10);
-    outportb(0x3c0, mode);
-    inportb(monochrome ? 0x3ba : 0x3da);
-    outportb(0x3c0, saved_attribute_index);
+    inp(monochrome ? 0x3ba : 0x3da);
+    outp(0x3c0, 0x10);
+    outp(0x3c0, mode);
+    inp(monochrome ? 0x3ba : 0x3da);
+    outp(0x3c0, saved_attribute_index);
 }
 
 /* Disable or restore blinking on VGA, EGA and older adapters. */
@@ -50,60 +47,94 @@ static void blinking(int restore)
     } else if (enhanced_video) {
         video_call(0x1003, restore && (saved_mode_control & 0x20) ? 1 : 0, 0, 0);
     } else {
-        outportb(monochrome ? 0x3b8 : 0x3d8,
+        outp(monochrome ? 0x3b8 : 0x3d8,
                  restore ? saved_mode_control : saved_mode_control & ~0x20);
+    }
+}
+
+/* Which of the VGA's 256 colors shows for each of the sixteen: the BIOS says so for one at a time. */
+static unsigned char color_places[16], saved_colors[16][3];
+
+/* Remembers the screen's sixteen colors. */
+static void save_colors(void)
+{
+    union REGPACK registers;
+    int number, part;
+    for (number = 0; number < 16; ++number) {
+        memset(&registers, 0, sizeof registers);
+        registers.x.ax = 0x1007;
+        registers.h.bl = (unsigned char)number;
+        intr(0x10, &registers);
+        color_places[number] = registers.h.bh;
+        outp(0x3c7, color_places[number]);
+        for (part = 0; part < 3; ++part) saved_colors[number][part] = (unsigned char)inp(0x3c9);
+    }
+}
+
+/* Puts sixteen colors on a VGA screen. Its parts of red, green and blue go from 0 to 63. */
+static void load_colors(const unsigned char (*colors)[3], int shift)
+{
+    int number, part;
+    for (number = 0; number < 16; ++number) {
+        outp(0x3c8, color_places[number]);
+        for (part = 0; part < 3; ++part) outp(0x3c9, colors[number][part] >> shift);
     }
 }
 
 /* Discover the BIOS text page and save it before altering the display. */
 int screen_open(void)
 {
-    __dpmi_regs registers = { 0 };
+    union REGPACK registers;
     unsigned mode;
     size_t bytes;
+    memset(&registers, 0, sizeof registers);
     if (saved_picture) return 1;
     registers.h.ah = 0x0f;
-    __dpmi_int(0x10, &registers);
+    intr(0x10, &registers);
     mode = registers.h.al & 0x7f;
     if (mode > 3 && mode != 7) return 0;
     monochrome = mode == 7;
     active_page = registers.h.bh;
-    screen_columns = _farpeekw(_dos_ds, 0x44a);
+    screen_columns = PEEK_WORD(0x44a);
     registers.x.ax = 0x1a00;
-    __dpmi_int(0x10, &registers);
+    intr(0x10, &registers);
     vga_video = registers.h.al == 0x1a;
     registers.x.ax = 0x1200;
     registers.x.bx = 0xff10;
-    __dpmi_int(0x10, &registers);
+    intr(0x10, &registers);
     enhanced_video = vga_video || registers.h.bh != 0xff;
-    screen_rows = enhanced_video ? _farpeekb(_dos_ds, 0x484) + 1 : 25;
+    screen_rows = enhanced_video ? PEEK_BYTE(0x484) + 1 : 25;
     if (screen_rows < 2 || screen_rows > 100 || screen_columns < 10 || screen_columns > 256)
         return 0;
     bytes = (size_t)screen_rows * screen_columns * 2;
-    video_address = (monochrome ? 0xb0000UL : 0xb8000UL) + _farpeekw(_dos_ds, 0x44e);
+    video_address = (monochrome ? 0xb0000UL : 0xb8000UL) + PEEK_WORD(0x44e);
     if (video_address + bytes > (monochrome ? 0xb8000UL : 0xc0000UL)) return 0;
     saved_picture = memory_resize(NULL, bytes);
     if (!saved_picture) return 0;
-    dosmemget(video_address, bytes, saved_picture);
+    _fmemcpy(saved_picture, FAR_PLACE(video_address), bytes);
     registers.x.ax = 0x0300;
     registers.h.bh = (unsigned char)active_page;
-    __dpmi_int(0x10, &registers);
+    intr(0x10, &registers);
     saved_cursor_shape = registers.x.cx;
     saved_cursor_place = registers.x.dx;
-    saved_mode_control = _farpeekb(_dos_ds, 0x465);
+    saved_mode_control = PEEK_BYTE(0x465);
     if (vga_video) {
-        saved_attribute_index = inportb(0x3c0);
-        inportb(monochrome ? 0x3ba : 0x3da);
-        outportb(0x3c0, 0x10);
-        saved_attribute_mode = inportb(0x3c1);
-        outportb(0x3c0, saved_attribute_index);
+        saved_attribute_index = inp(0x3c0);
+        inp(monochrome ? 0x3ba : 0x3da);
+        outp(0x3c0, 0x10);
+        saved_attribute_mode = inp(0x3c1);
+        outp(0x3c0, saved_attribute_index);
     }
     /* Otherwise Ctrl+C and Ctrl+Break would end the program, and the document with it. */
-    __djgpp_set_ctrl_c(0);
     signal(SIGINT, SIG_IGN);
-    signal(SIGQUIT, SIG_IGN);
-    enhanced_keyboard = (_farpeekb(_dos_ds, 0x496) & 0x10) != 0;
+    signal(SIGBREAK, SIG_IGN);
+    enhanced_keyboard = (PEEK_BYTE(0x496) & 0x10) != 0;
     blinking(0);
+    colors_choose(vga_video && !monochrome);
+    if (vga_video && !monochrome) {
+        save_colors();
+        load_colors(wanted_colors, 2);
+    }
     cursor_visible = cursor_row = cursor_column = -1;
     screen_cursor(-1, 0);
     return 1;
@@ -113,7 +144,8 @@ int screen_open(void)
 void screen_close(void)
 {
     if (!saved_picture) return;
-    dosmemput(saved_picture, (size_t)screen_rows * screen_columns * 2, video_address);
+    _fmemcpy(FAR_PLACE(video_address), saved_picture, (size_t)screen_rows * screen_columns * 2);
+    if (vga_video && !monochrome) load_colors(saved_colors, 0);
     blinking(1);
     video_call(0x0100, 0, saved_cursor_shape, 0);
     video_call(0x0200, (unsigned short)(active_page << 8), 0, saved_cursor_place);
@@ -129,47 +161,56 @@ void screen_size(int *rows, int *columns)
 }
 
 /* Mono adapters offer intensity and reverse instead of sixteen colors. */
-static uint8_t video_colors(uint8_t colors) {
+static uint8_t video_colors(Colors colors) {
     if (monochrome) {
-        unsigned foreground = colors & 15, background = colors >> 4;
-        colors = (uint8_t)((background == LIGHT_GRAY || background == WHITE) ? 0x70 : 0x07);
+        unsigned foreground = colors & 15, background = colors >> 4 & 15;
+        colors = (Colors)((background == 7 || background == 15) ? 0x70 : 0x07);
         if (foreground >= 8) colors |= 8;
     }
-    return colors;
+    return (uint8_t)colors;
 }
 
 /* ASCII letters need no code-page search; other letters use the shared table. */
 static unsigned video_byte(uint32_t letter) {
-    int byte = letter < 128 ? (int)letter : byte_from_letter(letter, 437);
-    if (letter == 0x2193) return 25; /* The down arrow; video memory shows control bytes as pictures. */
+    /* Video memory shows control bytes as pictures, and some letters need a stand-in. */
+    static const uint16_t pictures[][2] = {
+        {0x2022, 7}, {0x25BA, 16}, {0x25C4, 17}, {0x2191, 24}, {0x2193, 25}, {0x2192, 26}, {0x2190, 27}, {0x2194, 29},
+        {0x25BC, 31}, {0x258F, 179}, {0x2595, 179}, {0x2581, 196}, {0x2594, 196}, {0x00D7, 'x'},
+        {0x25CF, 7}, {0x25C9, 7}, {0x25CB, 9}, {0x25B8, '>'}, {0x25CA, 4}, {0x25AA, 254}, {0x2302, 127}, {0x2026, '.'}
+    };
+    int byte, number;
+    if (letter < 128) byte = (int)letter;
+    else {
+        for (number = 0; number < sizeof pictures / sizeof *pictures; ++number)
+            if (pictures[number][0] == letter) return pictures[number][1];
+        byte = byte_from_letter(letter, 437);
+    }
     return byte < 32 || byte == 127 ? '?' : (unsigned)byte;
 }
 
 /* Write one cell directly into the active video page. */
-void screen_letter(int row, int column, uint32_t letter, uint8_t colors) {
+void screen_letter(int row, int column, uint32_t letter, Colors colors) {
     unsigned short cell;
     if (!saved_picture || row < 0 || row >= screen_rows || column < 0 || column >= screen_columns)
         return;
     cell = (unsigned short)(video_byte(letter) | (unsigned)video_colors(colors) << 8);
-    _farsetsel(_dos_ds);
-    _farnspokew(video_address + ((unsigned long)row * screen_columns + column) * 2, cell);
+    PEEK_WORD(video_address + ((unsigned long)row * screen_columns + column) * 2) = cell;
 }
 
-/* Decode UTF-8 with one selector setup and one color conversion for the run. */
-void screen_write(int row, int column, const char *text, size_t length, uint8_t colors) {
+/* Writes a UTF-8 text in one color. */
+void screen_write(int row, int column, const char *text, size_t length, Colors colors) {
     size_t place = 0;
     unsigned attribute;
     unsigned long address;
     if (!saved_picture || row < 0 || row >= screen_rows || column >= screen_columns) return;
     attribute = (unsigned)video_colors(colors) << 8;
-    _farsetsel(_dos_ds);
     address = video_address + ((unsigned long)row * screen_columns + (column < 0 ? 0 : column)) * 2;
     while (place < length && column < screen_columns) {
         size_t size = 1;
         uint32_t letter = (unsigned char)text[place];
         if (letter >= 128) letter = letter_at(text, length, place, &size);
         if (column >= 0) {
-            _farnspokew(address, (unsigned short)(video_byte(letter) | attribute));
+            PEEK_WORD(address) = (unsigned short)(video_byte(letter) | attribute);
             address += 2;
         }
         ++column;
@@ -177,10 +218,22 @@ void screen_write(int row, int column, const char *text, size_t length, uint8_t 
     }
 }
 
+/* The PC's own letters are code page 437, so most bytes go to the screen as they are. */
+void screen_bytes(int row, int column, const uint8_t *bytes, unsigned count, int code_page, Colors colors) {
+    uint16_t __far *cell;
+    unsigned attribute;
+    if (!saved_picture || row < 0 || row >= screen_rows || column < 0 || column >= screen_columns) return;
+    if (count > (unsigned)(screen_columns - column)) count = (unsigned)(screen_columns - column);
+    attribute = (unsigned)video_colors(colors) << 8;
+    cell = (uint16_t __far *)FAR_PLACE(video_address) + (row * screen_columns + column);
+    for (; count; --count, ++bytes, ++cell)
+        *cell = (uint16_t)(attribute | (code_page == 437 || *bytes < 128 ? *bytes : video_byte(letter_from_byte(*bytes, code_page))));
+}
+
 /* Clip a horizontal run, translating its repeated letter just once. */
-void screen_fill(int row, int column, int count, uint32_t letter, uint8_t colors) {
+void screen_fill(int row, int column, int count, uint32_t letter, Colors colors) {
     unsigned short cell;
-    unsigned long address;
+    uint16_t __far *place;
     if (!saved_picture || row < 0 || row >= screen_rows || count <= 0) return;
     if (column < 0) {
         if (column <= -count) return;
@@ -189,12 +242,29 @@ void screen_fill(int row, int column, int count, uint32_t letter, uint8_t colors
     if (column >= screen_columns) return;
     if (count > screen_columns - column) count = screen_columns - column;
     cell = (unsigned short)(video_byte(letter) | (unsigned)video_colors(colors) << 8);
-    address = video_address + ((unsigned long)row * screen_columns + column) * 2;
-    _farsetsel(_dos_ds);
-    while (count-- > 0) {
-        _farnspokew(address, cell);
-        address += 2;
-    }
+    place = (uint16_t __far *)FAR_PLACE(video_address) + (row * screen_columns + column);
+    while (count-- > 0) *place++ = cell;
+}
+
+/* Puts a pattern in the spaces. */
+void screen_shade(int row, int column, int count, int percent)
+{
+    unsigned char __far *place;
+    const unsigned char pattern = percent < 34 ? 176 : percent < 67 ? 177 : 178;
+    if (!saved_picture || row < 0 || row >= screen_rows || column < 0) return;
+    if (count > screen_columns - column) count = screen_columns - column;
+    place = (unsigned char __far *)FAR_PLACE(video_address + ((unsigned long)row * screen_columns + column) * 2);
+    for (; count > 0; --count, place += 2) if (*place == ' ') *place = pattern;
+}
+
+/* Changes the colors of letters that are on the screen already. */
+void screen_recolor(int row, int column, int count, Colors colors)
+{
+    unsigned char __far *place;
+    if (!saved_picture || row < 0 || row >= screen_rows || column < 0) return;
+    if (count > screen_columns - column) count = screen_columns - column;
+    place = (unsigned char __far *)FAR_PLACE(video_address + ((unsigned long)row * screen_columns + column) * 2 + 1);
+    for (; count > 0; --count, place += 2) *place = video_colors(colors);
 }
 
 /* Position the hardware cursor or disable its scan lines through the BIOS. */
@@ -223,20 +293,25 @@ void screen_show(void)
 {
 }
 
-/* Poll the BIOS keyboard, yielding the DPMI time slice while idle.
-   INT 2F/1680 is the DPMI idle service (DPMI 1.0 specification). */
+int screen_key_waiting(void)
+{
+    union REGPACK registers;
+    if (!saved_picture) return 1;
+    memset(&registers, 0, sizeof registers);
+    registers.h.ah = enhanced_keyboard ? 0x11 : 0x01;
+    intr(0x16, &registers);
+    return !(registers.x.flags & 0x40);
+}
+
+/* Asks the BIOS for a key until there is one. */
 uint32_t screen_key(void)
 {
-    __dpmi_regs registers = { 0 };
+    union REGPACK registers;
+    memset(&registers, 0, sizeof registers);
     if (!saved_picture) return KEY_NONE;
-    for (;;) {
-        registers.h.ah = enhanced_keyboard ? 0x11 : 0x01;
-        __dpmi_int(0x16, &registers);
-        if (!(registers.x.flags & 0x40)) break;
-        __dpmi_yield();
-    }
+    while (!screen_key_waiting()) dos_idle();
     registers.h.ah = enhanced_keyboard ? 0x10 : 0x00;
-    __dpmi_int(0x16, &registers);
+    intr(0x16, &registers);
     /* IBM PS/2 and PC BIOS Interface Technical Reference, April 1987,
        Scan Code/Character Code Combinations, section 4 (pp. 4-23 onward):
        https://bitsavers.trailing-edge.com/pdf/ibm/pc/ps2/PS2_and_PC_BIOS_Interface_Technical_Reference_Apr87.pdf
@@ -255,12 +330,14 @@ uint32_t screen_key(void)
             if (scan == 0x81) return KEY_ALT + '0';
             if (scan == 0x0f) return KEY_SHIFT + 9;
             if (scan == 0x44) return KEY_F10;
+            if (scan == 0x3c) return KEY_F2;
+            if (scan == 0x3e) return KEY_F4;
         }
     }
     if (registers.h.al && (registers.h.al != 0xe0 || !registers.h.ah))
         return letter_from_byte(registers.h.al, 437);
     {
-        uint32_t key, shifted = (_farpeekb(_dos_ds, 0x417) & 3) ? KEY_SHIFT : 0;
+        uint32_t key, shifted = (PEEK_BYTE(0x417) & 3) ? KEY_SHIFT : 0;
         switch (registers.h.ah) {
         case 0x48: key = KEY_UP; break;
         case 0x50: key = KEY_DOWN; break;

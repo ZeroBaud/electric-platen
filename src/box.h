@@ -1,18 +1,39 @@
 #ifndef EP_BOX_H
 #define EP_BOX_H
-/* Boxes that ask something, drawn over the document. The caller redraws what was under them. */
+/* Forms keep their draft separate from the document until OK. */
+#include "dialog.h"
 
-/* One line of a box. Its value is text, both ways. */
 typedef struct {
-    const char *label;          /* "&" stands before the shortcut letter. */
+    const char *label;          /* "&" precedes the shortcut, as assigned by the C++ form. */
     const char *heading;        /* Starts a group, or NULL. */
-    enum { FIELD_CHOICE, FIELD_CHECK, FIELD_TEXT } kind; /* FIELD_TEXT can be typed in, or picked from the choices. */
-    const char *const *choices; /* Ends with NULL. NULL for a check box. */
-    char value[24];             /* Empty if the text has several. A check box: "On", "Off" or empty. */
-    int changed;                /* Set by the box when the user changed it. */
-    int (*allowed)(int field, const char *value); /* May typed text be accepted? NULL for the other kinds. */
+    enum { FIELD_CHOICE, FIELD_CHECK, FIELD_TEXT } kind;
+    const char *const *choices; /* Ends with NULL; NULL for a check box. */
+    char value[97];             /* 24 UTF-8 letters and a terminator; empty mixed values make no request. */
+    int changed;
+    int was_mixed;              /* The form sets this: the selected text didn't agree, so a check box has a third state. */
+    int drops_list;             /* Position choices cycle; only Font and Size drop in Character. */
+    int (*allowed)(int field, const char *value);
+    void (*step)(char *value, int direction); /* Optional full-range choice stepping. */
+    int exclusive_group;        /* Choosing On turns other members Off. */
+    int text_limit;             /* Maximum typed letters; zero keeps the usual 24. */
 } BoxField;
 
-/* 1 for OK, 0 for Cancel or Escape. A typed value that isn't allowed keeps the box open, at that field. */
-int box_fields(const char *title, BoxField *fields, int field_count, const char *hint);
+/* Optional staging buttons and dependent fields share the caller's single draft. Hook text stays valid until the next key. */
+typedef struct {
+    const char *const *buttons; /* Extra buttons only; count entries. */
+    int count;
+    const char *(*button)(void *context, BoxField *fields, int number);
+    void (*changed)(void *context, BoxField *fields, int number);
+    const char *(*accept)(void *context, BoxField *fields);
+    void *context;
+} BoxExtras;
+
+/* A measurement form with staging hooks; note may point into the mutable draft. */
+int box_form(const Backdrop *backdrop, const char *title, BoxField *fields, int count,
+             const char *note, const BoxExtras *extras);
+
+/* A paragraph-style form: 1 for OK, 0 for Cancel; invalid fields keep it open. */
+int box_fields(const Backdrop *backdrop, const char *title, BoxField *fields, int count, const char *note);
+/* A character-style choice form, with rows followed by OK and Cancel. */
+int box_choices(const Backdrop *backdrop, const char *title, BoxField *fields, int count);
 #endif

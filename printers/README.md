@@ -43,6 +43,6 @@ No hardware descriptions are provided: mappings, widths and selection codes
 require cited evidence before adding them. Font widths change printing and its
 preview, not the editor's fixed-cell wrapping.
 
-The program reads `.epf` files from `printers/` beside the executable (CMake
-copies this directory at configure time), or `printers/` in the working
+The program reads `.epf` files from `printers/` beside the program (`make`
+copies them there), or `printers/` in the working
 folder. Invalid descriptions produce a visible error when Printer Setup opens.
