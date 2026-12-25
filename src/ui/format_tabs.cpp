@@ -93,7 +93,7 @@ void Screen::tabs_dialog() {
     try {
         TabsDraft draft;
         const auto [first,last] = editor_.paragraph_targets();
-        for (size_t paragraph = first; paragraph <= last; ++paragraph) draft.paragraphs.push_back(editor_.document().para_format(paragraph));
+        for (size_t paragraph = first; paragraph <= last; ++paragraph) draft.paragraphs.push_back(editor_.document().shown_para_format(paragraph));
         std::vector<ui::FormField> fields = {
             {"Tab stop","",{}, {},false},
             {"Position","",{"0.5\"","1\"","1.5\"","2\""},[](const std::string& typed) {

@@ -279,7 +279,7 @@ void Screen::draw_text_line(int screen_row, const Line& line, const RowPicture& 
         if (!have_format || format_id != known_format) {
             have_format = true;
             known_format = format_id;
-            char_format = &document.char_format(line.paragraph, offset);
+            char_format = &document.shown_char_format(line.paragraph, offset);
             field_format = is_field(*char_format);
             capitals = with_capitals(U'a', *char_format) != U'a';
             format_attributes = screen_attributes(*char_format);
@@ -487,7 +487,7 @@ void Screen::draw_row(int window_row, const RowPicture& picture, size_t line_ind
 // Scrolling, or a new line, moves rows without changing them. Moving is much
 // cheaper than drawing on a slow computer.
 const ParagraphLayout& Screen::paragraph_layout_of(size_t paragraph) const {
-    const FormatBytes& format = editor_.document().para_format(paragraph);
+    const FormatBytes& format = editor_.document().shown_para_format(paragraph);
     if (format != known_layout_format_) {
         known_layout_format_ = format;
         known_layout_ = paragraph_layout(format);
@@ -663,7 +663,7 @@ void Screen::show_key_first(int status, wint_t key) {
     if (paragraph_layout_of(line.paragraph).alignment != ParagraphLayout::Left) return;
     if (deletes && (offset <= line.start || is_break(text[offset - 1]))) return;
     const auto view = geometry();
-    const auto format = editor_.current_format();
+    const auto format = editor_.current_display_format();
     const size_t right_edge = first_column_ + static_cast<size_t>(view.text_width);
     const size_t column = line.origin + (offset - line.start); // of the cursor, in the document
     const size_t text_end = std::min(line.origin + line.length, right_edge);

@@ -147,6 +147,8 @@ public:
     // format_character() changes the selection or, if there is none, the text
     // typed next.
     FormatBytes current_format() const;
+    // Resolved values for the ribbon and Character dialog, without materializing typed text.
+    FormatBytes current_display_format() const;
     void format_character(CharacterField field, int value);
     // Turns an on/off attribute off if the whole selection has it, otherwise on
     // for all of it. With no selection, flips it for the text typed next.
@@ -330,6 +332,8 @@ private:
     std::vector<SectionProperties> clipboard_sections_;
     // Complete note paragraphs belonging to references on the clipboard.
     std::vector<std::vector<ParagraphData>> clipboard_notes_;
+    // Locate the neighboring letters shared by typing and the formatting controls.
+    Position format_source() const;
     void relayout();
     void moved();                  // cursor moved by a non-vertical command
     void vertical(long delta);     // move by lines, keeping the column
@@ -348,6 +352,9 @@ private:
     bool modified_ = false;
     std::string filename_;
     FileFormat file_format_ = FileFormat::Word;
+    std::string style_warning_; // Missing or unreadable sheet, separate from save-blocking document issues.
+    // Resolve the attached name before the first layout, without modifying document bytes.
+    void load_display_styles();
     WordInfo word_info_;           // what to keep from the Word file that was opened
 };
 

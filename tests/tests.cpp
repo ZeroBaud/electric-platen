@@ -3281,7 +3281,7 @@ TEST(paragraph_external_style_notice) {
     write_file(path.string(), format_word(Document({paragraph}), info, lost));
     Editor editor;
     editor.load(path.string());
-    CHECK(editor.style_notice() == "Styles from MONTHLY.STY are not shown yet.");
+    CHECK(editor.style_notice() == "Missing style sheet: MONTHLY.STY");
     CHECK(!editor.word_save_blocked());
     CHECK(editor.column() == 1);
     std::filesystem::remove(path);

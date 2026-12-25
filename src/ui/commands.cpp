@@ -385,7 +385,7 @@ bool Screen::do_save(bool ask_name) {
 
 void Screen::format_list(CharacterField field) {
     const bool fonts = field == CharacterField::Font;
-    const FormatBytes format = editor_.current_format();
+    const FormatBytes format = editor_.current_display_format();
     const int current = character_value(format, field);
     std::vector<int> values;
     std::vector<std::string> entries;
@@ -424,7 +424,7 @@ void Screen::character_dialog() {
         {Field::SmallCapitals, "Small capitals"}, {Field::Capitals, "All capitals"}, {Field::Hidden, "Hidden"},
         {Field::Baseline, "Position"}, {Field::Font, "Font"}, {Field::Size, "Size"},
     };
-    const FormatBytes format = editor_.current_format();
+    const FormatBytes format = editor_.current_display_format();
     auto index_of = [](const std::vector<int>& values, int wanted) {
         return static_cast<int>(std::find(values.begin(), values.end(), wanted) - values.begin());
     };

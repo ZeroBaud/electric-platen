@@ -187,7 +187,7 @@ void SectionFlow::place_body(const Line& source, FreeInterval interval) {
         place(cursor_.line, row_++, interval, fragment);
         advance_fragment(*fragment);
         if (!fragment->last) {
-            const auto properties = paragraph_layout(document_.para_format(source.paragraph));
+            const auto properties = paragraph_layout(document_.shown_para_format(source.paragraph));
             cursor_.spacing = properties.styled ? 0 : std::max(0, (properties.spacing + 120) / 240 - 1);
         }
         if (column_break) { forced_column = true; row_ = top_ + height_; }
@@ -403,7 +403,8 @@ void compose_sections(ViewPage& page, const Document& document, const Layout& la
             }
         }
         const auto begin = page.lines.size();
-        if (page.band_heights.size() <= band) page.band_heights.push_back(0);
+        // The frame-only pass can skip several bands before needing a cached height.
+        if (page.band_heights.size() <= band) page.band_heights.resize(band + 1, 0);
         const auto flow = compose_band(page, document, layout, frames, top, first_column, room, limit, page.band_heights[band++]);
         if (flow.page_end || !flow.complete || flow.break_kind >= 2) break;
         if (flow.break_kind == 1) first_column = flow.column() + 1;

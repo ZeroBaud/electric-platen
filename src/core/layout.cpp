@@ -148,8 +148,8 @@ void Layout::build(const Document& doc, const PageSetup& page, const std::tm& cl
 // Compare stored decoration and geometry only; joining equal neighbours is
 // a screen convention because Appendix PAP does not specify joining rules.
 bool Layout::joined(const Document& doc, size_t first, size_t second) const {
-    const auto& first_format = doc.para_format(first);
-    const auto& second_format = doc.para_format(second);
+    const auto& first_format = doc.shown_para_format(first);
+    const auto& second_format = doc.shown_para_format(second);
     // Borders cannot join across running areas or from a running area into the body.
     const auto running_code = [](const FormatBytes& properties) {
         return properties.size() > 16 ? static_cast<unsigned char>(properties[16]) & 15 : 0;
@@ -170,7 +170,7 @@ unsigned char Layout::fields_in(const Document& doc, size_t paragraph) {
     unsigned char fields = 0;
     const auto& text = doc[paragraph];
     for (size_t offset = 0; offset < text.size(); ++offset)
-        if (is_shown_field(text[offset]) && is_field(doc.char_format(paragraph, offset)))
+        if (is_shown_field(text[offset]) && is_field(doc.shown_char_format(paragraph, offset)))
             fields |= text[offset] == 1 ? PageField : is_note_number(text[offset]) ? NoteField : ClockField;
     return fields;
 }
@@ -215,7 +215,7 @@ size_t Layout::note_number(const Document& doc, Position position) const {
     const auto& text = doc[position.paragraph];
     for (size_t offset = 0; offset < position.offset; ++offset) {
         if (is_section_break(text[offset])) number = 1;
-        else if (is_note_number(text[offset]) && is_field(doc.char_format(position.paragraph, offset))) ++number;
+        else if (is_note_number(text[offset]) && is_field(doc.shown_char_format(position.paragraph, offset))) ++number;
     }
     return number;
 }
@@ -235,7 +235,7 @@ void Layout::build_pass(const Document& doc, const PageSetup& page) {
     ++revision_;
     changed_from_ = 0;
     layout_width_ = page.layout_width;
-    if (page.layout_width) final_properties_ = doc.final_section;
+    if (page.layout_width) final_properties_ = doc.shown_final_section();
     std::vector<Line> built;
     measure_sections(doc, page, paragraph_columns_, paragraph_heights_);
     widest_columns_ = paragraph_columns_[0];
@@ -259,8 +259,8 @@ void Layout::build_pass(const Document& doc, const PageSetup& page) {
     page_columns_ = page.columns;
     page_lines_ = page.body_lines();
     const bool own_final = doc.has_section_table || doc.has_final_section;
-    final_width_ = own_final ? static_cast<int>(doc.final_section.column_width) : -1;
-    final_height_ = own_final ? static_cast<int>(doc.final_section.text_height) : -1;
+    final_width_ = own_final ? static_cast<int>(doc.shown_final_section().column_width) : -1;
+    final_height_ = own_final ? static_cast<int>(doc.shown_final_section().text_height) : -1;
     for (size_t paragraph = 0; paragraph < doc.size(); ++paragraph) {
         stamps_[paragraph] = doc.stamp(paragraph);
         paragraph_breaks_[paragraph] = doc.section_breaks(paragraph) != 0;
@@ -278,9 +278,9 @@ void Layout::build_pass(const Document& doc, const PageSetup& page) {
 
 bool Layout::update(const Document& doc, const PageSetup& page) {
     const bool own_final = doc.has_section_table || doc.has_final_section;
-    if (final_width_ != (own_final ? static_cast<int>(doc.final_section.column_width) : -1) ||
-        final_height_ != (own_final ? static_cast<int>(doc.final_section.text_height) : -1)) return false;
-    if (page.layout_width && own_final && final_properties_ != doc.final_section) return false;
+    if (final_width_ != (own_final ? static_cast<int>(doc.shown_final_section().column_width) : -1) ||
+        final_height_ != (own_final ? static_cast<int>(doc.shown_final_section().text_height) : -1)) return false;
+    if (page.layout_width && own_final && final_properties_ != doc.shown_final_section()) return false;
     const size_t old_size = stamps_.size(), new_size = doc.size();
     if (page.layout_width != layout_width_) return false;
     if (page.columns != page_columns_ || page.body_lines() != page_lines_) return false;
@@ -305,7 +305,7 @@ bool Layout::update(const Document& doc, const PageSetup& page) {
     // Two boxes that touch share one border, so a box beside the change is redone with it.
     const auto boxed = [&](size_t paragraph) {
         constexpr size_t border_byte = 16; // Kind of border in bits 4 and 5: see paragraph_layout.
-        const auto& format = doc.para_format(paragraph);
+        const auto& format = doc.shown_para_format(paragraph);
         return format.size() > border_byte && (static_cast<unsigned char>(format[border_byte]) >> 4 & 3) == ParagraphLayout::BoxBorder;
     };
     if (before && boxed(before - 1)) --before;
@@ -444,7 +444,7 @@ bool Layout::update(const Document& doc, const PageSetup& page) {
         // A positioned block can cross a sheet boundary. Editing any of its
         // paragraphs changes the earlier exclusion and the following continuation.
         size_t block_begin = before;
-        while (block_begin && positioned_paragraph(doc.para_format(block_begin - 1))) --block_begin;
+        while (block_begin && positioned_paragraph(doc.shown_para_format(block_begin - 1))) --block_begin;
         changed_from_ = std::min(changed_from_, first_line_of(block_begin));
         unchanged_tail_ = static_cast<size_t>(-1);
     }
@@ -464,7 +464,7 @@ size_t Layout::tab_width(const Document& doc, size_t paragraph, size_t offset,
             decimal = following;
             found_decimal = true;
         }
-        following += is_field(doc.char_format(paragraph, look)) ? field_text(stored[look], field_value(doc, {paragraph, look}, 1)).size() : 1;
+        following += is_field(doc.shown_char_format(paragraph, look)) ? field_text(stored[look], field_value(doc, {paragraph, look}, 1)).size() : 1;
     }
     if (!found_decimal) decimal = following;
     size_t stop = 0;
@@ -489,7 +489,7 @@ size_t Layout::tab_width(const Document& doc, size_t paragraph, size_t offset,
 template<bool Fragment>
 std::vector<Line> Layout::expanded_lines(const Document& doc, size_t paragraph_index,
                                         const ParagraphLayout& properties, int left, int right, int first_left, size_t start, int width_override) const {
-    const int page_width = Fragment ? width_override : layout_width_ && positioned_paragraph(doc.para_format(paragraph_index)) ?
+    const int page_width = Fragment ? width_override : layout_width_ && positioned_paragraph(doc.shown_para_format(paragraph_index)) ?
         position_width(doc, paragraph_index, paragraph_columns_[paragraph_index]) : paragraph_columns_[paragraph_index];
     const auto& stored = doc[paragraph_index];
     std::vector<Line> paragraph_lines;
@@ -510,7 +510,7 @@ std::vector<Line> Layout::expanded_lines(const Document& doc, size_t paragraph_i
             if (character == U'\t') {
                 width = tab_width(doc, paragraph_index, offset, properties, column, limit);
             }
-            else if (is_field(doc.char_format(paragraph_index, offset))) {
+            else if (is_field(doc.shown_char_format(paragraph_index, offset))) {
                 const auto& hints = layout_width_ ? view_field_pages_[paragraph_index] :
                     (field_pages_.empty() ? empty_hints : field_pages_[paragraph_index]);
                 width = field_text(character, field_value(doc, {paragraph_index, offset}, hints.empty() ? 1 : hints[offset])).size();
@@ -586,7 +586,7 @@ static void align_line(Line& line, const std::u32string& text, const ParagraphLa
 // Only paragraphs beside frames enter this path. Normal editing keeps its fast wrapper.
 Line Layout::wrap_fragment(const Document& document, size_t paragraph, size_t start, int width) const {
     count_layout_work(&LayoutWork::wrapped_fragments);
-    auto properties = paragraph_layout(document.para_format(paragraph));
+    auto properties = paragraph_layout(document.shown_para_format(paragraph));
     if (properties.styled) {
         properties.left = properties.right = properties.first = 0;
         properties.alignment = ParagraphLayout::Left;
@@ -614,7 +614,7 @@ void Layout::append_paragraph_body(const Document& doc, size_t paragraph_index, 
         divider.footnotes = true;
         lines.push_back(divider);
     }
-    auto properties = paragraph_layout(doc.para_format(paragraph_index));
+    auto properties = paragraph_layout(doc.shown_para_format(paragraph_index));
 
     // External styles still cannot supply geometry. Stored decoration is
     // independent and remains available to the screen renderer.
@@ -623,7 +623,7 @@ void Layout::append_paragraph_body(const Document& doc, size_t paragraph_index, 
         properties.spacing = properties.before = properties.after = 0;
         properties.alignment = ParagraphLayout::Left;
     }
-    const int page_width = layout_width_ && positioned_paragraph(doc.para_format(paragraph_index)) ?
+    const int page_width = layout_width_ && positioned_paragraph(doc.shown_para_format(paragraph_index)) ?
         position_width(doc, paragraph_index, paragraph_columns_[paragraph_index]) : paragraph_columns_[paragraph_index];
     const int left = std::clamp(cells(properties.left, twips_per_column), 0, page_width - 1);
     const int right = std::clamp(cells(properties.right, twips_per_column), 0, page_width - left - 1);
@@ -648,7 +648,7 @@ void Layout::append_paragraph_body(const Document& doc, size_t paragraph_index, 
     // Expand only paragraphs containing wide objects; ordinary typing keeps its fast path.
     bool wide = false;
     for (size_t offset = 0; !ordinary && offset < stored.size(); ++offset)
-        if (stored[offset] == U'\t' || (is_shown_field(stored[offset]) && is_field(doc.char_format(paragraph_index, offset)) &&
+        if (stored[offset] == U'\t' || (is_shown_field(stored[offset]) && is_field(doc.shown_char_format(paragraph_index, offset)) &&
             (!is_note_number(stored[offset]) || note_number(doc, {paragraph_index, offset}) > 9))) wide = true;
     if (wide) paragraph_lines = expanded_lines(doc, paragraph_index, properties, left, right, first_left);
     if (picture)

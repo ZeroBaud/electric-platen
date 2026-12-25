@@ -43,6 +43,10 @@ add_library(ep_core STATIC
   src/core/editor.cpp
   src/core/textio.cpp
   src/core/codepage.cpp
+  src/core/style_display.cpp
+  src/core/style_loading.cpp
+  src/core/style_sheet.cpp
+  src/core/word_pages.cpp
   src/core/worddoc.cpp
 )
 target_include_directories(ep_core PUBLIC src)
@@ -172,5 +176,13 @@ else()
   target_compile_definitions(format_tests PRIVATE EP_FORMAT_SAMPLES="${CMAKE_SOURCE_DIR}/var/samples/word55")
 endif()
 add_test(NAME format COMMAND format_tests)
+add_executable(style_tests tests/style_tests.cpp)
+target_link_libraries(style_tests PRIVATE ep_core_measured)
+if(EP_DOS)
+  target_compile_definitions(style_tests PRIVATE EP_STYLE_DEMOS="demos")
+else()
+  target_compile_definitions(style_tests PRIVATE EP_STYLE_DEMOS="${CMAKE_SOURCE_DIR}/demos")
+endif()
+add_test(NAME styles COMMAND style_tests)
 
 file(COPY printers DESTINATION "${CMAKE_BINARY_DIR}")

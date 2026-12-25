@@ -158,7 +158,8 @@ accepted form is one undo step; unchanged forms make no history entry.
 Paragraph edits intern only changed property bytes, preserving unrelated bits
 and tails. Their storage evidence and prefix expansion rules are recorded in
 [the format coverage](reference/word-doc-format/COVERAGE.md#paragraph-editing).
-Styled paragraphs are refused atomically until external styles can be resolved.
+Styled paragraphs without a readable attached sheet are refused atomically.
+With a sheet, direct edits freeze its resolved properties and retain the style number.
 The side-by-side flag is preserved but its editing and display are unfinished;
 the dialog says it is unavailable. Header/Footer and Position have their own boxes.
 
@@ -180,7 +181,7 @@ character not exposed by the box. Duplicate destinations and a twentieth stop
 are refused before any document mutation. OK applies the complete draft as one
 Undo step, including a pending edit; Cancel discards it. The existing ruler,
 tab layout and leader drawing handle the result in both views. No tab editing
-work is added to typing or scrolling. External styled paragraphs remain refused.
+work is added to typing or scrolling. Styled paragraphs require a readable attached sheet before their tabs can be edited.
 
 Format Borders shares the form and mixed-field rules. It edits kind, style,
 four effective sides, shading percentage and the eight named border/shading
@@ -519,8 +520,8 @@ To do (not yet placed in the order above):
 - The rest of the Format menu comes before printing. Paragraph's direct controls
   are built as described above; side by side remains unfinished. Tabs and Borders
   are built. Margins editing is built, with the paper-edge preview limit above.
-  Header/Footer and Position are built. Styles are
-  outside this work.
+  Header/Footer and Position are built. Attached style sheets are shown;
+  Attach, Apply, Record and Define Styles remain to be built.
 - Pictures, after printing, sharing the work done for print preview. Word 5.5
   keeps only a link in the text (`.G.`, then the file name, width, height and
   kind). Until then the picture's place shows a named box. Blocks of character
@@ -609,3 +610,48 @@ keep the general navigation path. Positioned pages retain their own fragment own
 ordinary rectangles carry no shared-ownership work. After a local edit, a page that
 ends at its old boundary can retain the untouched following pages when their line
 and paragraph identities have not moved.
+
+### Showing style sheets
+
+Opening a document tries its stored sheet name first, then the relative path and
+basename beside the document. DOS separators and ASCII case are handled on all
+hosts. Missing sheets leave the previous plain fallback and name the missing file;
+a missing NORMAL.STY is quiet. Invalid sheets produce a message and leave the
+fallback. The document's saved name is never rewritten by this search.
+
+Display properties are cached by the document's existing format IDs, separately
+from its stored properties. Each distinct format is resolved once; newly interned
+formats extend the caches. Empty character runs take their paragraph style's
+letters; empty paragraphs take Normal (30) when present. A one-byte character reference
+takes its character style wholesale, including in a styled paragraph: combining
+those styles has not been observed in Word. Unknown references retain their
+existing display. Longer flagged character prefixes retain their existing
+interpretation, including field semantics, because style substitution for these
+records was not observed. Full direct paragraph records use their own paragraph properties
+and retain their style's letters. Direct edits expand the effective properties,
+retain the style number and clear fStyled. Typing and Enter keep references and
+empty inherited formats. Saving, clipboard records and history use stored bytes.
+
+Document layout and screen accessors use these cached properties. Sheet replacement
+invalidates paragraph stamps once; ordinary typing, Enter, scrolling and page
+reuse retain their incremental paths. With no sheet there is no style lookup,
+cache population or additional document scan. There are no floating point values.
+Section-style caches allocate only when a sheet is loaded. Sections resolve only
+explicit fStyled references through the existing documented
+SEP decoder. This has synthetic tests but no independent Word rendering evidence;
+no implicit section style or overlay of direct section changes is inferred.
+
+Style management commands are still unavailable. Windows and real 386 speed
+have not been tested for this feature.
+
+The shared-file changes for this first Styles checkpoint are the Document display
+accessors and cache extension, Editor's startup loader and resolved Character
+summary, the existing SEP decoder made reusable, and two new core source entries
+in CMake. Layout, page measurement, drawing, ruler and formatting summaries now
+request display properties; serialization and undo still request stored ones.
+The page composer also grows its height cache through all skipped section bands:
+the required sanitizer run exposed an out-of-range access in the existing NEWS
+picture/running-text test. A synthetic regression covers this with and without
+a sheet. Page reuse tests still perform no placement or fragment wrapping after
+a stable local edit. Style tests use the existing measured core target; normal
+editor paths have no new work counters.

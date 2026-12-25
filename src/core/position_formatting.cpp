@@ -66,9 +66,9 @@ PositionPatch Editor::position_values() const {
     const auto [first, last] = paragraph_targets();
     for (size_t index = 0; index < common.size(); ++index) {
         const auto field = static_cast<PositionField>(index);
-        common[index] = position_value(document_.para_format(first), field);
+        common[index] = position_value(document_.shown_para_format(first), field);
         for (size_t paragraph = first + 1; paragraph <= last && common[index]; ++paragraph)
-            if (*common[index] != position_value(document_.para_format(paragraph), field)) common[index].reset();
+            if (*common[index] != position_value(document_.shown_para_format(paragraph), field)) common[index].reset();
     }
     return common;
 }
@@ -78,7 +78,7 @@ void Editor::format_position(const PositionPatch& patch) {
     std::vector<FormatBytes> staged;
     bool different = false;
     for (size_t paragraph = first; paragraph <= last; ++paragraph) {
-        const auto& before = document_.para_format(paragraph);
+        const auto before = document_.direct_para_format(paragraph);
         if (!before.empty() && (static_cast<unsigned char>(before[0]) & 1))
             throw std::invalid_argument("This paragraph uses a style sheet; its position can't be changed yet.");
         if (header_value(before, HeaderField::Kind))

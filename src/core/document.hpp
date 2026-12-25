@@ -8,6 +8,7 @@
 // which has character formatting of its own.
 #include <array>
 #include <optional>
+#include <memory>
 #include <cstdint>
 #include <compare>
 #include <functional>
@@ -142,6 +143,8 @@ struct StoredParagraph {
     bool operator==(const StoredParagraph&) const = default;
 };
 
+struct StyleSheet; // The parsed sheet is shared immutably; document bytes stay separate.
+
 class Document {
 public:
     Document();
@@ -202,6 +205,30 @@ public:
     }
     const FormatBytes& mark_format(size_t paragraph) const { return char_formats_[mark_format_ids_[paragraph]]; }
     const FormatBytes& para_format(size_t paragraph) const { return para_formats_[para_format_ids_[paragraph]]; }
+    // Install display properties once per distinct stored format; an empty pointer detaches.
+    void display_styles(std::shared_ptr<const StyleSheet> sheet);
+    // Whether display properties are available, without changing stored formats.
+    bool has_display_styles() const { return static_cast<bool>(style_sheet_); }
+    // Display accessors retain the ordinary format-table path when no sheet is attached.
+    const FormatBytes& shown_char_format(size_t paragraph, size_t offset) const {
+        return style_sheet_ ? shown_letters(paragraph, char_format_ids_[paragraph][offset]) : char_format(paragraph, offset);
+    }
+    // The paragraph mark inherits the same letters as empty character runs.
+    const FormatBytes& shown_mark_format(size_t paragraph) const {
+        return style_sheet_ ? shown_letters(paragraph, mark_format_ids_[paragraph]) : mark_format(paragraph);
+    }
+    // Geometry and dialogs use resolved paragraph properties, never the writer.
+    const FormatBytes& shown_para_format(size_t paragraph) const {
+        return style_sheet_ ? shown_paragraphs_[para_format_ids_[paragraph]] : para_format(paragraph);
+    }
+    // Section-style substitution uses documented SEP fields; direct sections remain literal.
+    const SectionProperties& shown_section_format(char32_t marker) const;
+    // The final section has no text marker, so resolve its public stored properties separately.
+    const SectionProperties& shown_final_section() const;
+    // Full effective properties for a direct edit, retaining a resolved style's identity.
+    FormatBytes direct_para_format(size_t paragraph) const;
+    // Resolve inherited/reference letters before a direct change; offset at the end means the mark.
+    FormatBytes direct_char_format(size_t paragraph, size_t offset) const;
     // Intern direct paragraph edits without copying text or character properties.
     void set_para_format(size_t paragraph, const FormatBytes& format);
 
@@ -228,7 +255,7 @@ public:
 
     // Applies `change` to every character from `first` up to, not including,
     // `last`, and to the paragraph marks between them. Either may come first.
-    void format_range(Position first, Position last, const std::function<FormatBytes(const FormatBytes&)>& change);
+    void format_range(Position first, Position last, const std::function<FormatBytes(const FormatBytes&)>& change, bool resolve_styles = false);
     // Deletes the same range; returns where the cursor goes afterwards.
     Position erase_range(Position first, Position last);
     // Inserts text with the formatting given instead of its neighbour's.
@@ -248,6 +275,17 @@ public:
     Position erase_at(Position position);                          // Delete
 
 private:
+    std::shared_ptr<const StyleSheet> style_sheet_; // Immutable source of the display caches.
+    std::vector<FormatBytes> shown_characters_, shown_paragraphs_, paragraph_letters_; // Indexed by existing format IDs.
+    std::vector<std::optional<SectionProperties>> shown_sections_; // Allocated only with a sheet, decoded once per revision.
+    // Extend only the newly interned format; rendering never searches the sheet.
+    void extend_style_formats();
+    // Empty character format inherits letters from the paragraph's style.
+    const FormatBytes& shown_letters(size_t paragraph, uint32_t format) const {
+        return format ? shown_characters_[format] : paragraph_letters_[para_format_ids_[paragraph]];
+    }
+    // Resolve a documented section reference without overlaying unobserved direct changes.
+    const SectionProperties& shown_section(const SectionProperties& stored) const;
     // The index of `format` in `formats`, adding it if it isn't there yet.
     uint32_t find_or_add(std::vector<FormatBytes>& formats, const FormatBytes& format);
     void join(size_t paragraph);   // joins paragraph para+1 onto para

@@ -19,7 +19,7 @@ int Screen::ruler_cell(int column) const {
 void Screen::preview_ruler(const std::vector<TabEdit>& edits) {
     ruler_preview_.reset();
     try {
-        if (!edits.empty()) ruler_preview_ = tabs_change(editor_.document().para_format(editor_.cursor().paragraph), edits);
+        if (!edits.empty()) ruler_preview_ = tabs_change(editor_.document().shown_para_format(editor_.cursor().paragraph), edits);
     } catch (const std::invalid_argument&) {} // Too many stops: said when it is let go.
 }
 
@@ -36,7 +36,7 @@ void Screen::apply_ruler(const std::vector<TabEdit>& edits, const std::string& d
 bool Screen::ruler_mouse(const ui::MouseEvent& event) {
     const auto view = geometry();
     if (event.button != 1 || view.ruler_row < 0) return false;
-    const auto& format = editor_.document().para_format(editor_.cursor().paragraph);
+    const auto& format = editor_.document().shown_para_format(editor_.cursor().paragraph);
     const int columns = editor_.layout().columns_for(editor_.cursor().paragraph);
     if (event.kind == ui::MouseKind::Press) {
         const int cell = ruler_cell(event.column);
@@ -73,7 +73,7 @@ void Screen::ruler_keys() {
     const bool shown = settings_.view.ruler;
     settings_.view.ruler = true; // Shown while it is in use, whatever View says.
     std::vector<TabEdit> edits;
-    const auto original = editor_.document().para_format(editor_.cursor().paragraph);
+    const auto original = editor_.document().shown_para_format(editor_.cursor().paragraph);
     int marker = 0;
     std::string problem;
     bool accepted = false;

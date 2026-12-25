@@ -10,8 +10,8 @@ void Layout::append_paragraph(const Document& document, size_t paragraph, std::v
     if ((document.has_section_table || document.has_final_section) && document.section_breaks(paragraph) &&
         !lines.empty() && lines.back().break_rule)
         lines.back().following_start = paragraph + 1 < document.size() ? section_starts_[paragraph + 1] :
-            static_cast<unsigned char>(document.final_section.break_kind);
-    const auto& format = document.para_format(paragraph);
+            static_cast<unsigned char>(document.shown_final_section().break_kind);
+    const auto& format = document.shown_para_format(paragraph);
     const unsigned running = format.size() > 16 ? static_cast<unsigned char>(format[16]) & 15 : 0;
     if (running)
         for (size_t line = first; line < lines.size(); ++line) lines[line].running = static_cast<unsigned char>(running);

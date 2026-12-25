@@ -10,18 +10,18 @@ void Layout::update_positions(const Document& document, size_t before, size_t ol
     if (old_end == new_end) {
         bool same = true;
         for (size_t paragraph = before; paragraph < new_end; ++paragraph)
-            same = same && positioned_paragraph(document.para_format(paragraph)) ==
+            same = same && positioned_paragraph(document.shown_para_format(paragraph)) ==
                 std::binary_search(positioned_paragraphs_.begin(), positioned_paragraphs_.end(), paragraph);
         if (same) return;
     }
     std::erase_if(positioned_paragraphs_, [&](size_t paragraph) { return paragraph >= before && paragraph < old_end; });
     for (auto& paragraph : positioned_paragraphs_) if (paragraph >= old_end) paragraph = paragraph - old_end + new_end;
     for (size_t paragraph = before; paragraph < new_end; ++paragraph)
-        if (positioned_paragraph(document.para_format(paragraph))) positioned_paragraphs_.push_back(paragraph);
+        if (positioned_paragraph(document.shown_para_format(paragraph))) positioned_paragraphs_.push_back(paragraph);
     std::sort(positioned_paragraphs_.begin(), positioned_paragraphs_.end());
 }
 int Layout::position_width(const Document& document, size_t paragraph, int column_width) const {
-    const auto& bytes = document.para_format(paragraph);
+    const auto& bytes = document.shown_para_format(paragraph);
     const auto& geometry = sections_[paragraph];
     const int whole = geometry.width * geometry.count + geometry.gap * (geometry.count - 1);
     const int value = position_value(bytes, PositionField::Width);
@@ -39,7 +39,7 @@ bool same_position(const Document& document, const Layout& layout, size_t first,
     if (layout.section_for(first).identity != layout.section_for(second).identity) return false;
     for (auto field : {PositionField::Horizontal, PositionField::HorizontalFrom, PositionField::Vertical,
             PositionField::VerticalFrom, PositionField::Width, PositionField::Distance})
-        if (position_value(document.para_format(first), field) != position_value(document.para_format(second), field)) return false;
+        if (position_value(document.shown_para_format(first), field) != position_value(document.shown_para_format(second), field)) return false;
     return true;
 }
 int axis(int value, int start, int extent, int size, int scale, int denominator, bool horizontal) {
@@ -52,7 +52,7 @@ int axis(int value, int start, int extent, int size, int scale, int denominator,
 FrameObstacle measure_frame(const ViewPage& page, const Document& document, const Layout& layout,
                             size_t paragraph, size_t first, size_t end) {
     const auto& geometry = layout.section_for(paragraph);
-    const auto& bytes = document.para_format(paragraph);
+    const auto& bytes = document.shown_para_format(paragraph);
     const auto anchor = std::find_if(page.lines.begin(), page.lines.end(), [&](const auto& place) { return place.line == first; });
     const int column = anchor == page.lines.end() ? 0 : std::clamp((anchor->left - 2) / (geometry.width + geometry.gap), 0, geometry.count - 1);
     const int whole = geometry.count * geometry.width + (geometry.count - 1) * geometry.gap;
@@ -69,7 +69,7 @@ FrameObstacle measure_frame(const ViewPage& page, const Document& document, cons
     if (horizontal == -83 || horizontal == -84) horizontal = (horizontal == -83) == (page.number % 2 == 1) ? -80 : -82;
     const int left = axis(horizontal, horizontal_start, horizontal_extent, width, whole, geometry.text_twips, true);
     const bool continued_block = first == page.first && paragraph &&
-        positioned_paragraph(document.para_format(paragraph - 1)) && same_position(document, layout, paragraph - 1, paragraph);
+        positioned_paragraph(document.shown_para_format(paragraph - 1)) && same_position(document, layout, paragraph - 1, paragraph);
     const int top = continued_block ? page.body_top :
         axis(position_value(bytes, PositionField::Vertical), vertical_start, vertical_extent, height, 1, 240, false);
     const int gap = std::max(0, position_value(bytes, PositionField::Distance));
@@ -95,7 +95,7 @@ std::vector<FrameObstacle> page_frames(const ViewPage& page, const Document& doc
     }
     // A page which starts inside an oversized frame continues it at the body top, without losing source rows.
     const auto& beginning = layout.line(page.first);
-    if (positioned_paragraph(document.para_format(beginning.paragraph)) && layout.paragraph_line(beginning.paragraph) < page.first) {
+    if (positioned_paragraph(document.shown_para_format(beginning.paragraph)) && layout.paragraph_line(beginning.paragraph) < page.first) {
         const size_t end = layout.paragraph_line(beginning.paragraph + 1);
         frames.push_back({beginning.paragraph, page.first, end, beginning.paragraph, 2, page.body_top,
             layout.frame_width(document, beginning.paragraph), static_cast<int>(end - page.first), 0, 0});

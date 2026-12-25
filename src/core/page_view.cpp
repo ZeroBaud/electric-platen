@@ -20,7 +20,7 @@ std::optional<PicturePlace> picture_place(const Document& document, size_t parag
     // NEWS marks the three-character .G. introducer hidden, rather than the whole link.
     constexpr size_t picture_prefix_length = 3;
     for (size_t offset = 0; offset < picture_prefix_length; ++offset)
-        if (!character_value(document.char_format(paragraph, offset), CharacterField::Hidden)) return {};
+        if (!character_value(document.shown_char_format(paragraph, offset), CharacterField::Hidden)) return {};
     std::vector<std::u32string> parts;
     size_t start = 3;
     for (size_t offset = start; offset <= end; ++offset) {
@@ -81,7 +81,7 @@ std::u32string Layout::field_text(char32_t character, size_t value) const {
 // Keep the named box and its caption together without loading image contents.
 std::vector<Line> Layout::picture_lines(const Document& doc, size_t paragraph_index,
                                        const PicturePlace& picture, int left, int right) const {
-    const int page_width = layout_width_ && positioned_paragraph(doc.para_format(paragraph_index)) ?
+    const int page_width = layout_width_ && positioned_paragraph(doc.shown_para_format(paragraph_index)) ?
         position_width(doc, paragraph_index, paragraph_columns_[paragraph_index]) : paragraph_columns_[paragraph_index];
     // The caption uses the same wrapping engine but begins below the box.
     auto paragraph_lines = wrap(doc[paragraph_index].substr(picture.end), paragraph_index,
@@ -100,7 +100,7 @@ std::vector<Line> Layout::picture_lines(const Document& doc, size_t paragraph_in
         std::max(minimum_width, static_cast<size_t>(wanted_width)));
     const size_t box_height = std::max<size_t>(5, static_cast<size_t>((height + divisor / 2) / divisor));
     // The box stands where its paragraph's alignment puts it; 1 is centered and 2 is right.
-    const int alignment = paragraph_value(doc.para_format(paragraph_index), ParagraphField::Alignment);
+    const int alignment = paragraph_value(doc.shown_para_format(paragraph_index), ParagraphField::Alignment);
     const size_t slack = static_cast<size_t>(available) - box_width;
     const size_t box_left = static_cast<size_t>(left) + (alignment == 1 ? slack / 2 : alignment == 2 ? slack : 0);
     std::vector<Line> box;
@@ -168,7 +168,7 @@ void Layout::measure_sections(const Document& document, const PageSetup& page,
         geometry.left_margin = static_cast<int>(static_cast<long long>(properties.left_margin) * scaled_whole / std::max(1, text_width));
         geometry.paper_width = static_cast<int>(static_cast<long long>(properties.page_width) * scaled_whole / std::max(1, text_width));
     };
-    if (document.has_section_table || document.has_final_section) measure(document.final_section);
+    if (document.has_section_table || document.has_final_section) measure(document.shown_final_section());
     else if (page.layout_width > width) width = page.layout_width;
     geometry.width = width;
     section_starts_.assign(document.size(), 0);
@@ -182,12 +182,12 @@ void Layout::measure_sections(const Document& document, const PageSetup& page,
     // Section properties belong to their ending marker (Word SEP, MS 1989 pp. 27–29).
     for (size_t paragraph = document.size(); paragraph-- > 0;) {
         if (document.section_breaks(paragraph)) {
-            measure(document.section_format(*std::find_if(document[paragraph].begin(), document[paragraph].end(), is_section_break)));
+            measure(document.shown_section_format(*std::find_if(document[paragraph].begin(), document[paragraph].end(), is_section_break)));
             ++section_identity;
         }
         geometry.identity = section_identity;
         section_starts_[paragraph] = static_cast<unsigned char>(geometry.start);
-        const auto& format = document.para_format(paragraph);
+        const auto& format = document.shown_para_format(paragraph);
         const bool running = format.size() > 16 && (static_cast<unsigned char>(format[16]) & 15);
         widths[paragraph] = running && page.layout_width ? width * geometry.count + geometry.gap * (geometry.count - 1) : width;
         heights[paragraph] = height;
@@ -207,7 +207,7 @@ bool Layout::hint_page_fields(const Document& document, size_t index, size_t pag
         return count;
     };
     for (size_t offset = current.start; offset < current.start + current.length; ++offset) {
-        if (document[paragraph][offset] != 1 || !is_field(document.char_format(paragraph, offset))) continue;
+        if (document[paragraph][offset] != 1 || !is_field(document.shown_char_format(paragraph, offset))) continue;
         auto& previous = view_field_pages_[paragraph][offset];
         changed = changed || digits(previous) != digits(page);
         previous = page;

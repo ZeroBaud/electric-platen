@@ -143,7 +143,7 @@ void Screen::draw_layout() {
                 old = &seed;
             }
             RowPicture picture = picture_of(layout.row_of(place.line), place.line, *old, place.fragment);
-            if (place.fragment || positioned_paragraph(document.para_format(picture.line.paragraph))) picture.section_width = place.width;
+            if (place.fragment || positioned_paragraph(document.shown_para_format(picture.line.paragraph))) picture.section_width = place.width;
             if (layout.has_fields(picture.line.paragraph)) picture.page_number = place.page;
             wanted.push_back({place, std::move(picture), row, clipped_left, clipped_right - clipped_left});
         }

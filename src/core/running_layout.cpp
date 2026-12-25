@@ -9,7 +9,7 @@ void Layout::update_running(const Document& document, size_t before, size_t old_
     if (old_end == new_end) {
         bool same = true;
         for (size_t paragraph = before; paragraph < new_end; ++paragraph) {
-            const auto& format = document.para_format(paragraph);
+            const auto& format = document.shown_para_format(paragraph);
             const bool running = format.size() > 16 && (static_cast<unsigned char>(format[16]) & 15);
             same = same && running == std::binary_search(running_paragraphs_.begin(), running_paragraphs_.end(), paragraph);
         }
@@ -19,7 +19,7 @@ void Layout::update_running(const Document& document, size_t before, size_t old_
     for (auto& paragraph : running_paragraphs_)
         if (paragraph >= old_end) paragraph = paragraph - old_end + new_end;
     for (size_t paragraph = before; paragraph < new_end; ++paragraph) {
-        const auto& format = document.para_format(paragraph);
+        const auto& format = document.shown_para_format(paragraph);
         if (format.size() > 16 && (static_cast<unsigned char>(format[16]) & 15)) running_paragraphs_.push_back(paragraph);
     }
     std::sort(running_paragraphs_.begin(), running_paragraphs_.end());
@@ -39,7 +39,7 @@ void PageView::add_running(ViewPage& page, const Document& document, const Layou
         const int top = (flags & 1 ? section.footer_row : section.header_row) + used;
         // One measured from the edge of the paper moves out by the margin, as far as the sheet shows.
         int shift = 0;
-        const auto& format = document.para_format(paragraph);
+        const auto& format = document.shown_para_format(paragraph);
         if (header_value(format, HeaderField::FromEdge)) {
             shift = section.left_margin;
             for (size_t line = begin; line < end; ++line)

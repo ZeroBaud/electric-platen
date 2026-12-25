@@ -50,8 +50,8 @@ bool Editor::selected(Position position) const {
            position < std::max(*selection_start_, cursor_);
 }
 
-FormatBytes Editor::current_format() const {
-    if (pending_format_) return without_field_mark(*pending_format_);
+// Typing and the ribbon agree on which neighboring character supplies the format.
+Position Editor::format_source() const {
     Position source = cursor_;
     if (has_selection()) source = std::min(*selection_start_, cursor_);
     else if (source.offset > 0) --source.offset;
@@ -66,6 +66,12 @@ FormatBytes Editor::current_format() const {
         if (!number) { source.offset = 0; break; }
         source.offset = number - 1;
     }
+    return source;
+}
+
+FormatBytes Editor::current_format() const {
+    if (pending_format_) return without_field_mark(*pending_format_);
+    const Position source = format_source();
     // A field's appearance can be copied, but new text must stay ordinary text.
     const FormatBytes& format = source.offset < document_[source.paragraph].size()
                                     ? document_.char_format(source.paragraph, source.offset)
@@ -78,15 +84,18 @@ void Editor::format_character(CharacterField field, int value) {
     if (has_selection()) {
         document_.format_range(*selection_start_, cursor_, [&](const FormatBytes& format) {
             return character_change(format, field, value);
-        });
+        }, true);
         modified_ = true;
     } else {
-        pending_format_ = character_change(current_format(), field, value);
+        const Position source = format_source();
+        const auto base = pending_format_ && !pending_format_->empty() && !(static_cast<unsigned char>(pending_format_->front()) & 1) ?
+            *pending_format_ : document_.direct_char_format(source.paragraph, source.offset);
+        pending_format_ = character_change(without_field_mark(base), field, value);
     }
 }
 
 void Editor::toggle_character(CharacterField field) {
-    bool all_on = character_value(current_format(), field) != 0;
+    bool all_on = character_value(current_display_format(), field) != 0;
     if (has_selection()) {
         all_on = true;
         const Position first = std::min(*selection_start_, cursor_);
@@ -95,10 +104,10 @@ void Editor::toggle_character(CharacterField field) {
             const size_t start = paragraph == first.paragraph ? first.offset : 0;
             const size_t end = paragraph == last.paragraph ? last.offset : document_[paragraph].size();
             for (size_t offset = start; offset < end; ++offset)
-                all_on = all_on && character_value(document_.char_format(paragraph, offset), field);
+                all_on = all_on && character_value(document_.shown_char_format(paragraph, offset), field);
             // The paragraph mark is selected too when the selection runs past it.
             if (paragraph < last.paragraph)
-                all_on = all_on && character_value(document_.mark_format(paragraph), field);
+                all_on = all_on && character_value(document_.shown_mark_format(paragraph), field);
         }
     }
     format_character(field, !all_on);
@@ -133,12 +142,17 @@ bool Editor::erase_selection() {
     return true;
 }
 
-std::string Editor::style_notice() const {
-    if (word_info_.style_sheet_name.empty()) return {};
-    for (size_t paragraph = 0; paragraph < document_.size(); ++paragraph)
-        if (paragraph_layout(document_.para_format(paragraph)).styled)
-            return "Styles from " + word_info_.style_sheet_name + " are not shown yet.";
-    return {};
+// The warning names the sheet even when no stored paragraph explicitly references it.
+std::string Editor::style_notice() const { return style_warning_; }
+
+// Use the same source as typing, then ask the document's already-resolved format table.
+FormatBytes Editor::current_display_format() const {
+    if (!document_.has_display_styles()) return current_format();
+    if (pending_format_ && !pending_format_->empty() && !(static_cast<unsigned char>(pending_format_->front()) & 1))
+        return without_field_mark(*pending_format_);
+    const Position source = format_source();
+    return without_field_mark(source.offset < document_[source.paragraph].size() ?
+        document_.shown_char_format(source.paragraph, source.offset) : document_.shown_mark_format(source.paragraph));
 }
 
 // Rewrap only when the view or its available width actually changes.
@@ -402,6 +416,7 @@ void Editor::clear() {
     filename_.clear();
     file_format_ = FileFormat::Word;
     word_info_ = WordInfo();
+    style_warning_.clear();
     relayout();
 }
 
@@ -426,6 +441,7 @@ std::string Editor::load(const std::string& path) {
     goal_column_ = 0;
     modified_ = false;
     filename_ = path;
+    load_display_styles();
     relayout();
     std::string warning;
     for (const auto& item : word_info_.not_understood) {

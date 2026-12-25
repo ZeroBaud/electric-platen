@@ -31,6 +31,8 @@ Version 0.3.1. Early days: editing and files work; printing is next.
   by side. Both views are editable; the choice is remembered.
 - Character formatting, including bold, italic, underline, capitals and
   raised or lowered text. The screen uses fixed-size cells to approximate it.
+- Shows attached Word style sheets, including paragraph and character styles, while
+  keeping the document's stored style references. Finds DOS names beside the document.
 - Shows stored paragraph indents, alignment, spacing, borders and shading.
   Tab inserts a real tab; stored tab stops are used and shown on the ruler.
 - **Tab stops on the ruler** (View > Ruler): click to set one, drag to move it, drag it off the ruler
@@ -79,7 +81,7 @@ These do not work yet:
 
 - Printing.
 - Showing pictures.
-- Style sheets: documents that rely on one look plain.
+- Attaching, applying, recording and defining styles from the Format menu.
 - Footnotes at the foot of their page in Layout.
 - Linked spreadsheets.
 
@@ -166,8 +168,8 @@ you type. Only fields you change affect the selection.
 **Format > Paragraph** (Alt+O, P) sets alignment, indents, spacing and what stays
 together on a page, for every paragraph the selection touches. Sizes can be typed in
 inches, `cm`, `pt` or `lines`. A field that is empty differs between the paragraphs, and
-stays as it is unless you fill it in. Paragraphs formatted by a Word style sheet can't be
-changed yet.
+stays as it is unless you fill it in. When the named style sheet is available, direct changes keep the style number
+and store the complete effective formatting. Missing sheets use the existing fallback.
 **Format > Tabs** (Alt+O, T) sets, moves and clears tab stops: left, center, right or on
 the decimal point, with dots, dashes or a line in the gap.
 **Format > Borders** (Alt+O, B) draws a box or single sides around paragraphs, and shades them.

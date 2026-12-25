@@ -96,7 +96,7 @@ or resolve formatting inherited from an external `.STY` (CHP byte 0).
 The rule above is the documented base interpretation supported by the
 samples, not a claim of an independent Word rendering check. Neither empty
 nor short records justify assuming that every document uses LETTER's 20.
-Style-sheet resolution remains unimplemented. Baseline, strikethrough and
+Style-sheet resolution is now described under Style display in COVERAGE.md. Baseline, strikethrough and
 double underline use the cited OFV field definitions, with no sample or
 paper validation. Double-width character encoding is not established by these
 sources and is left unimplemented.

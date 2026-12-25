@@ -5,6 +5,7 @@ for this project. The names are short so they work on MS-DOS too.
 
 | File | Shows |
 |---|---|
+| `STYLES.DOC` | Paragraph and character references to our own `PLATEN.STY`; keep both files together |
 | `LETTER.DOC` | A business letter: today's date, justified text, a line under the letterhead |
 | `CHARACTR.DOC` | Bold, italic, underline, capitals, raised and lowered text, sizes |
 | `PARAGRAF.DOC` | Alignment, indents, spacing, borders, shading and a page number |
@@ -30,8 +31,10 @@ The documents are written by `make_demos.cpp`. Change it, not the files, then ru
 cmake --build build
 build/make_demos demos
 build/demo_tests
+build/style_tests
 ```
 
-`demo_tests` checks that every demo opens completely, shows what it should, survives
-editing and saves as the same file. A new feature gets a place in one of the demos, or a
-new one, together with a check in `tests/demo_tests.cpp`.
+`demo_tests` checks the general demos; `style_tests` checks `STYLES.DOC` and
+`PLATEN.STY`. They check opening, displayed properties, editing and unchanged
+saving. A new feature gets a place in one of the demos, or a new one, together
+with a check in the corresponding test program.

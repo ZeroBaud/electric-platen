@@ -21,11 +21,11 @@ static bool differs(Part& drawn, const Part& wanted, bool everything) {
 }
 
 int Screen::ribbon_font_width() const {
-    return std::min(ui::width_of(font_label(printer_, editor_.current_format())) + 2, 29);
+    return std::min(ui::width_of(font_label(printer_, editor_.current_display_format())) + 2, 29);
 }
 
 void Screen::draw_ribbon(const ui::ViewGeometry& view, bool everything) {
-    const FormatBytes current_format = editor_.current_format();
+    const FormatBytes current_format = editor_.current_display_format();
     if (differs(drawn_ribbon_, printer_.name + '\n' + current_format, everything)) {
         const auto font = font_label(printer_, current_format);
         ui::fill(view.ribbon_row, 0, 1, COLS, ui::RIBBON);
@@ -84,7 +84,7 @@ void Screen::draw_ruler(const ui::ViewGeometry& view, bool everything) {
     drawn_ruler_left_ = column_left;
     drawn_ruler_preview_ = ruler_preview_.has_value();
     if (differs(drawn_ruler_, shown_for, everything || moved)) {
-        const auto ruler = ruler_text(shown_for.first, ruler_preview_ ? *ruler_preview_ : editor_.document().para_format(paragraph));
+        const auto ruler = ruler_text(shown_for.first, ruler_preview_ ? *ruler_preview_ : editor_.document().shown_para_format(paragraph));
         ui::fill(view.ruler_row, view.text_left, 1, width, ui::RULER);
         attrset(ui::attribute(ui::RULER));
         const int start = column_left - static_cast<int>(first_column_); // Negative when scrolled sideways.

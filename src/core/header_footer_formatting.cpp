@@ -65,15 +65,15 @@ HeaderPatch Editor::header_footer_values() const {
     for (size_t field = 0; field < common.size(); ++field) {
         bool initial = true;
         for (size_t paragraph = first; paragraph <= last; ++paragraph) {
-            const auto& bytes = document_.para_format(paragraph);
+            const auto bytes = document_.shown_para_format(paragraph);
             std::optional<int> value;
             if (field != static_cast<size_t>(HeaderField::Distance)) value = header_value(bytes, static_cast<HeaderField>(field));
             else {
                 const int kind = header_value(bytes, HeaderField::Kind);
                 if (kind) {
                     const auto ending = header_ending(document_, paragraph);
-                    const auto properties = ending ? document_.section_format(document_[ending->paragraph][ending->offset]) :
-                        document_.has_section_table || document_.has_final_section ? document_.final_section : plain_section();
+                    const auto properties = ending ? document_.shown_section_format(document_[ending->paragraph][ending->offset]) :
+                        document_.has_section_table || document_.has_final_section ? document_.shown_final_section() : plain_section();
                     value = kind == 1 ? properties.header_top : properties.page_height - properties.footer_top;
                 }
             }
@@ -88,8 +88,8 @@ HeaderPatch Editor::header_footer_values() const {
 // Where a header or footer of the cursor's section stands, before there is one.
 int Editor::header_distance(bool footer) const {
     const auto ending = header_ending(document_, cursor_.paragraph);
-    const auto properties = ending ? document_.section_format(document_[ending->paragraph][ending->offset]) :
-        document_.has_section_table || document_.has_final_section ? document_.final_section : plain_section();
+    const auto properties = ending ? document_.shown_section_format(document_[ending->paragraph][ending->offset]) :
+        document_.has_section_table || document_.has_final_section ? document_.shown_final_section() : plain_section();
     return footer ? properties.page_height - properties.footer_top : properties.header_top;
 }
 
@@ -105,7 +105,7 @@ void Editor::format_header_footer(const HeaderPatch& patch) {
     std::vector<Ending> endings;
     bool different = false;
     for (size_t paragraph = first; paragraph <= last; ++paragraph) {
-        const auto& before = document_.para_format(paragraph);
+        const auto before = document_.direct_para_format(paragraph);
         const auto source_ending = header_ending(document_, paragraph);
         if (source_ending && source_ending->paragraph < paragraph)
             throw std::invalid_argument("Type text in the final empty paragraph before making it a header or footer.");

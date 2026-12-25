@@ -94,8 +94,9 @@ measurements (Write chapter 8, printed pp. 112–113). Write's default byte 0 of
 format. Existing identity and variant bytes are preserved. Inferring the direct
 Standard base for omitted fields is an interpretation of that documentation
 and the explicit Word records; it has not been checked by opening newly edited
-files in Word. External style resolution is not inferred: styled targets refuse
-the whole edit rather than clearing their style flag or silently ignoring it.
+files in Word. Without a readable attached sheet, styled targets still refuse the whole edit
+rather than clearing their style flag or silently ignoring it. With a sheet,
+the resolved properties supply the direct edit base (see Style display below).
 
 MS 1989 also names fSideBySide (byte 1, mask 10). Its bit is preserved, but
 side-by-side editing and rendering are not implemented. The document establishes
@@ -353,3 +354,36 @@ Partial-column rectangles keep one screen cell clear for the insertion cursor an
 in addition to the rounded stored text distance. A frame that exactly fills a column removes
 its rows without taking an extra cursor cell from an adjoining column. Margin-relative coordinates retain the
 section margin origin even when a running header reserves more body space.
+
+### Style display (2026-12-24)
+
+The existing style-sheet reader/writer is reused. The maintainer's observations in
+`var/work/styles/FACTS.md` establish one-byte odd references (stc*2+1), empty
+character runs inheriting paragraph-style letters, implicit Normal (30), and full
+direct properties with fStyled clear and the style number retained. The Word-made
+`word/sa.DOC`, `sb.DOC` and `sc.DOC` are checked in place by `style_tests FOLDER`;
+they and the ten Word sheets are never included in the repository. The exact
+external inputs are recorded in [STYLE-SAMPLES.sha256](STYLE-SAMPLES.sha256). Heading suffix
+bytes stay stored unchanged. The observed heading level in reference byte 3 also
+survives resolution and direct changes. The remaining paragraph geometry takes
+the sheet's whole formatting; no unobserved delta is inferred from the suffix.
+
+Direct full PAPs retain their paragraph properties while empty CHP runs still
+inherit letters from that PAP's style. Unknown style codes and missing sheets
+retain the previous display. Character styles inside styled paragraphs use the
+whole character style, without combining it with the paragraph's letters: this
+is a cautious policy, not a Word observation. Explicit section fStyled/stc fields
+select the existing documented SEP decoder; this path has synthetic tests only.
+No implicit section default, recursive style inheritance or direct section overlay
+is inferred. Missing-sheet messages and quiet missing NORMAL.STY are editor policy
+requested by the maintainer, not observations of Word. Display resolution never
+changes saved document properties or its sheet name.
+
+The named SAMPLE.STY lacks code 36 referenced by sb.DOC and code 1 referenced
+by sc.DOC. Those documents therefore also exercise unknown-reference fallback;
+the tests do not assume these styles exist in the named sheet. The separately
+saved sb.STY contains the recorded character style.
+
+Only the observed one-byte character reference is substituted. Longer flagged
+CHP prefixes keep their existing interpretation, including fSpecial field marks;
+style substitution for such records has not been established by these observations.
