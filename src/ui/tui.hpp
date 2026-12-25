@@ -49,6 +49,10 @@ bool monochrome_theme();
 // Resolve optional bold and underline colours after the established formatting kind.
 Pair formatting_pair(Pair kind, bool bold, bool underline);
 int attribute(Pair pair);   // the attribute to use for a pair
+// The black around a page in Layout view. Nothing where it would look like the page itself: on a
+// screen without colours or in a scheme with a nearly black page. Lines show the page's edge there.
+std::optional<int> desk_attribute();
+void fill(int row, int column, int height, int width, int attributes); // With attributes of its own.
 
 // Draw helpers. Text is UTF-8.
 // `row` and `column` are where the top left corner goes; both count from 0.

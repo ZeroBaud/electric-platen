@@ -36,12 +36,13 @@ void Screen::handle_mouse(const ui::MouseEvent& event) {
     if (ruler_mouse(event)) return;
     int hit = -1;
     if (settings_.view.window_borders && ui::close_area(view.window_top, COLS).contains(event.row, event.column)) hit = 0;
+    if (event.kind == ui::MouseKind::Press && event.button == 1 &&
+        ui::status_style_area(view.status_row, COLS).contains(event.row, event.column)) {
+        with_styles("Apply Style", [this] { style_dropdown(); });
+        return;
+    }
+    constexpr int first_alignment = 4; // Hits 1 to 3 are bold, italic and underline.
     if (view.ribbon_row >= 0) {
-        const auto style_area = ui::ribbon_style_area(view.ribbon_row, ribbon_font_width(), COLS);
-        if (style_area.width && editor_.document().has_display_styles() &&
-            event.kind == ui::MouseKind::Press && event.button == 1 && style_area.contains(event.row, event.column)) {
-            style_dropdown(); return;
-        }
         const auto fields = ui::ribbon_fields(view.ribbon_row, ribbon_font_width());
         for (int field = 0; field < 2; ++field)
             // Like a menu, a list opens on the press, so dragging into it can choose.
@@ -53,9 +54,22 @@ void Screen::handle_mouse(const ui::MouseEvent& event) {
         const auto buttons = ui::ribbon_buttons(view.ribbon_row, COLS);
         for (int button = 0; button < 3; ++button)
             if (buttons[button].contains(event.row, event.column)) hit = button + 1;
+        const auto alignments = ui::alignment_buttons(view.ribbon_row, COLS);
+        for (int button = 0; button < 4 && ui::alignment_fits(ribbon_font_width(), COLS); ++button)
+            if (alignments[button].contains(event.row, event.column)) hit = first_alignment + button;
     }
     const int activated = mouse_button_.update(event, hit);
     if (activated == 0) { command(NEW); return; }
+    if (activated >= first_alignment) {
+        ParagraphPatch patch;
+        patch[static_cast<size_t>(ParagraphField::Alignment)] = activated - first_alignment;
+        try {
+            editor_.format_paragraph(patch);
+            const char* names[] = {"Left aligned", "Centered", "Right aligned", "Justified"};
+            message(names[activated - first_alignment]);
+        } catch (const std::exception& error) { message(error.what()); }
+        return;
+    }
     if (activated > 0) {
         const CharacterField fields[] = {CharacterField::Bold, CharacterField::Italic, CharacterField::Underline};
         editor_.toggle_character(fields[activated-1]);

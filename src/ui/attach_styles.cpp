@@ -8,16 +8,20 @@
 namespace ep {
 // Creating an empty sheet writes it immediately, so no unsaved sheet can be discarded here.
 void Screen::attach_styles_dialog() {
-    const int action = ui::ask(redraw(), "Style Sheet", {"Current: " + editor_.attached_style_name()}, {"Attach", "Detach", "Cancel"});
-    if (action == 1) { if (!confirm_sheet_discard()) return; editor_.attach_style_sheet("", {}); screen_valid_ = false; return; }
+    const int action = ui::ask(redraw(), "Style Sheet", {"Current: " + editor_.attached_style_name()}, {"Attach", "Normal", "Detach", "Cancel"});
+    if (action == 1) {
+        if (!confirm_sheet_discard()) return;
+        try { editor_.attach_normal_sheet(); screen_valid_ = false; }
+        catch (const std::exception& error) { ui::ask(redraw(), "Style Sheet", message_lines(error.what()), {"OK"}); }
+        return;
+    }
+    if (action == 2) { if (!confirm_sheet_discard()) return; editor_.attach_style_sheet("", {}); screen_valid_ = false; return; }
     if (action != 0) return;
     const auto chosen = ui::file_dialog(redraw(), "Attach Style Sheet", "", nullptr, &last_folder_, starting_folder_);
     if (!chosen) return;
     try {
         std::filesystem::path path(*chosen);
-        // Use a relative name when possible; the Word header has only 65 name bytes.
-        auto folder = editor_.filename().empty() ? std::filesystem::current_path() : containing_folder(full_path(editor_.filename()));
-        const std::string name = name_from_folder(path, folder).string();
+        const std::string name = sheet_name_for(path.string());
         if (name.size() >= 66) throw std::runtime_error("The sheet name must fit in 65 bytes; choose a closer folder.");
         if (!confirm_sheet_discard()) return;
         std::shared_ptr<StyleSheet> sheet;

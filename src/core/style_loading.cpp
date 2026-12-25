@@ -48,7 +48,10 @@ void Editor::load_display_styles() {
     const auto folder = std::filesystem::path(filename_).parent_path();
     const bool relative = !named.is_absolute() && !starts_at_drive(portable_name);
     std::vector<std::filesystem::path> candidates{relative ? folder / without_drive : named, folder / without_drive.filename()};
-    if (relative) candidates.push_back(named);
+    // The Normal sheet has a place of its own; one that happens to be in the current folder is not it.
+    const bool normal = is_normal_sheet_name(stored_name);
+    const bool own_normal = normal && !normal_sheet_path_.empty();
+    if (relative && !own_normal) candidates.push_back(named);
     try {
         for (const auto& candidate : candidates) {
             const auto found = existing_sheet(candidate);
@@ -62,7 +65,13 @@ void Editor::load_display_styles() {
             document_.display_styles(std::move(sheet));
             return;
         }
-        if (folded_name(without_drive.filename().string()) != "normal.sty")
+        if (own_normal) {
+            auto sheet = read_normal_sheet();
+            style_session_ = track_style_sheet(normal_sheet_path_, sheet);
+            document_.display_styles(std::move(sheet));
+            return;
+        }
+        if (!normal)
             style_warning_ = "Missing style sheet: " + stored_name;
     } catch (const std::exception& error) {
         style_warning_ = "Cannot read style sheet " + stored_name + ": " + error.what();

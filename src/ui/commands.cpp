@@ -260,9 +260,9 @@ void Screen::command(int id) {
         case RULER_TABS: ruler_keys(); break;
         case BORDERS: borders_dialog(); break;
         case MARGINS: margins_dialog(); break;
-        case DEFINE_STYLES: define_styles_dialog(); break;
-        case RECORD_STYLE: record_styles_dialog(); break;
-        case APPLY_STYLES: apply_styles_dialog(); break;
+        case DEFINE_STYLES: with_styles("Define Styles", [this] { define_styles_dialog(); }); break;
+        case RECORD_STYLE: with_styles("Record Style", [this] { record_styles_dialog(); }); break;
+        case APPLY_STYLES: with_styles("Apply Style", [this] { apply_styles_dialog(); }); break;
         case ATTACH_STYLES: attach_styles_dialog(); break;
         case POSITION: position_dialog(); break;
         case HEADER_FOOTER: header_footer_dialog(); break;
@@ -323,13 +323,14 @@ void Screen::save_settings() {
     }
 }
 
+// Styles come first: saving them under a new name changes which sheet the document names.
 bool Screen::confirm_discard() {
-    if (editor_.modified()) {
-        const int choice=ui::ask(redraw(),"Electric Platen",{"Save changes to "+base_name(editor_.filename())+"?"},{"Yes","No","Cancel"});
-        if (choice<0 || choice==2) return false;
-        if (choice==0 && !do_save(editor_.filename().empty())) return false;
-    }
-    return confirm_sheet_discard();
+    if (!confirm_sheet_discard()) return false;
+    if (!editor_.modified()) return true;
+    const int choice=ui::ask(redraw(),"Electric Platen",{"Save changes to "+base_name(editor_.filename())+"?"},{"Yes","No","Cancel"});
+    if (choice==1 || (choice==0 && do_save(editor_.filename().empty()))) return true;
+    editor_.reconsider_style_saves(); // Nothing was closed, so nothing was given up.
+    return false;
 }
 
 void Screen::do_open() {

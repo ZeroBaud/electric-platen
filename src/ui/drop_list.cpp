@@ -43,8 +43,10 @@ std::optional<DropChoice> drop_list(const MouseRect& field, const std::vector<st
         return std::nullopt;
     };
 
-    box(place.box.top, place.box.left, place.box.height, place.box.width, MENU);
-    hint_line(typed_check ? "Up/Down  Choose    Enter  Use it    Esc  Cancel    Or type a number" :
+    // A list above its field has no shadow, which would fall over the field and its label.
+    if (place.box.top > field.top) box(place.box.top, place.box.left, place.box.height, place.box.width, MENU);
+    else fill(place.box.top, place.box.left, place.box.height, place.box.width, MENU);
+    hint_line(typed_check ? "Up/Down  Choose    Enter  Use it    Esc  Cancel    Or type it" :
                             "Up/Down  Choose    Enter  Use it    Esc  Cancel");
     while (true) {
         // The field shows what Enter would use.

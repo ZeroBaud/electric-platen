@@ -31,10 +31,18 @@ inline MouseRect vertical_bar_area(int top,int height,int columns) { return {top
 }
 
 namespace ep::ui {
-// The style field uses only the gap after Size and before the attribute buttons.
-inline MouseRect ribbon_style_area(int row, int font_width, int columns) {
-    const int left = font_width + 30;
-    const int space = columns - 14 - left;
-    return {row, left, 1, space >= 14 ? std::min(22, space) : 0};
+// Left, center, right and justified stand together, just before the attribute buttons.
+inline std::array<MouseRect, 4> alignment_buttons(int row, int columns) {
+    const int left = columns - 28;
+    return {{{row, left, 1, 3}, {row, left + 3, 1, 3}, {row, left + 6, 1, 3}, {row, left + 9, 1, 3}}};
 }
+// Whether they fit after the size field.
+inline bool alignment_fits(int font_width, int columns) { return columns - 28 >= font_width + 30; }
+// The paragraph's style, with its label, has a fixed place in the status bar: the numbers before it
+// change with every key. The printer's name follows it.
+inline MouseRect status_style_area(int row, int columns) {
+    return {row, 44, 1, row < 0 || columns < 78 ? 0 : columns < 100 ? 22 : 30};
+}
+// The box itself, from which the list drops.
+inline MouseRect status_style_box(const MouseRect& area) { return {area.top, area.left + 6, 1, area.width - 6}; }
 }

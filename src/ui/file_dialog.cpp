@@ -144,9 +144,9 @@ static bool change_file_type(int status, wint_t key, DialogInput input, int coun
 std::optional<std::string> file_dialog(const Redraw& redraw, const std::string& title,
                                        const std::string& initial, FormatChoice* format,
                                        std::string* last_folder, const std::string& starting_folder) {
-    const bool styles = title == "Attach Style Sheet";
+    const bool styles = title == "Attach Style Sheet" || title == "Save Styles As";
     const bool pictures = title == "Insert Picture";
-    const std::string accept_label = format ? "Save" : styles ? "Attach" : pictures || title == "Insert File" ? "Insert" : "Open"; // The button that finishes.
+    const std::string accept_label = format || title == "Save Styles As" ? "Save" : styles ? "Attach" : pictures || title == "Insert File" ? "Insert" : "Open"; // The button that finishes.
     // Open's filter is session state, while Save As belongs to the current document.
     static int open_filter = 0, picture_filter = 0, style_filter = 0;
     const std::vector<std::string> types = format ? std::vector<std::string>{"Word", "Text"} :

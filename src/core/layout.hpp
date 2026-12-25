@@ -138,6 +138,9 @@ struct SectionGeometry {
     PageNumbering numbers; // Insert > Page Numbers.
 };
 
+// Where a sheet of paper begins and ends across the screen. Its text starts at cell 2.
+struct SheetSpan { int left = 0, end = 0; };
+
 class Layout {
 public:
     // The caller supplies local time so field display is repeatable in tests.
@@ -172,6 +175,15 @@ public:
     size_t keep_requirement(size_t line, size_t height) const;
     // Section geometry is cached only when Layout view asks for it.
     const SectionGeometry& section_for(size_t paragraph) const { return sections_[paragraph]; }
+    // The paper under a paragraph's page, always with two cells to spare beside the text.
+    SheetSpan sheet_span(size_t paragraph) const {
+        constexpr int beside = 2;
+        if (paragraph >= sections_.size()) return {0, widest_columns_ + 2 * beside};
+        const auto& section = sections_[paragraph];
+        const int whole = section.width * section.count + section.gap * (section.count - 1);
+        const int paper = beside - section.left_margin;
+        return {std::min(0, paper), std::max(whole + 2 * beside, paper + section.paper_width)};
+    }
     // Sparse running sources; ordinary documents have an empty list.
     const std::vector<size_t>& running_paragraphs() const { return running_paragraphs_; }
     const std::vector<size_t>& positioned_paragraphs() const { return positioned_paragraphs_; }

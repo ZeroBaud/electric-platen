@@ -10,7 +10,7 @@
 
 namespace ep::ui {
 // All new Unicode furniture has an explicit CP437 substitute for DOS screens.
-enum class Symbol { KnobLeft, KnobRight, RulerTick, CarriageMarker, MiddleDot, Copyright, LeftEdge, RightEdge, Bottom, Top, HalfLower, HalfUpper, RadioOn, RadioOff, Step, Ellipsis, Check, Folder, Place, Up, Home, BorderSingle, BorderDouble, BorderBlock, BorderSide, BorderDoubleSide, BorderTopLeft, BorderTopRight, BorderBottomLeft, BorderBottomRight, BorderDoubleTopLeft, BorderDoubleTopRight, BorderDoubleBottomLeft, BorderDoubleBottomRight, MenuMark, ShadeLight, ShadeMedium, ShadeDark };
+enum class Symbol { KnobLeft, KnobRight, RulerTick, CarriageMarker, MiddleDot, Copyright, LeftEdge, RightEdge, Bottom, Top, HalfLower, HalfUpper, RadioOn, RadioOff, Step, Ellipsis, Check, Folder, Place, Up, Home, BorderSingle, BorderDouble, BorderBlock, BorderSide, BorderDoubleSide, BorderTopLeft, BorderTopRight, BorderBottomLeft, BorderBottomRight, BorderDoubleTopLeft, BorderDoubleTopRight, BorderDoubleBottomLeft, BorderDoubleBottomRight, MenuMark, ShadeLight, ShadeMedium, ShadeDark, AlignLeft, AlignCenter, AlignRight, AlignJustified };
 // Choose a glyph without asking the terminal to render unsupported characters.
 inline std::string symbol(Symbol kind, bool dos =
 #if defined(__DJGPP__) || defined(__MSDOS__)
@@ -19,8 +19,8 @@ true
 false
 #endif
 ) {
-    constexpr std::array<const char*, 38> unicode = {"▐", "▌", "┴", "▲", "·", "©", "▏", "▕", "▁", "▔", "▄", "▀", "◉", "○", "▸", "…", "√", "▪", "◊", "↑", "⌂", "─", "═", "█", "│", "║", "┌", "┐", "└", "┘", "╔", "╗", "╚", "╝", "•", "░", "▒", "▓"};
-    constexpr std::array<const char*, 38> cp437 = {"▐", "▌", "┴", "▲", "·", "C", "│", "│", "─", "─", "▄", "▀", "●", "○", ">", "...", "√", "■", "♦", "↑", "⌂", "─", "═", "█", "│", "║", "┌", "┐", "└", "┘", "╔", "╗", "╚", "╝", "•", "░", "▒", "▓"};
+    constexpr std::array<const char*, 42> unicode = {"▐", "▌", "┴", "▲", "·", "©", "▏", "▕", "▁", "▔", "▄", "▀", "◉", "○", "▸", "…", "√", "▪", "◊", "↑", "⌂", "─", "═", "█", "│", "║", "┌", "┐", "└", "┘", "╔", "╗", "╚", "╝", "•", "░", "▒", "▓", "◄", "↔", "►", "≡"};
+    constexpr std::array<const char*, 42> cp437 = {"▐", "▌", "┴", "▲", "·", "C", "│", "│", "─", "─", "▄", "▀", "●", "○", ">", "...", "√", "■", "♦", "↑", "⌂", "─", "═", "█", "│", "║", "┌", "┐", "└", "┘", "╔", "╗", "╚", "╝", "•", "░", "▒", "▓", "◄", "↔", "►", "≡"};
     return (dos ? cp437 : unicode)[static_cast<size_t>(kind)];
 }
 // Negative scheme identifiers are headings, never choices for keyboard navigation.

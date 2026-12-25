@@ -82,6 +82,10 @@ void hit_areas() {
         }
         require(close_area(2,columns).contains(2,columns-3),"close mark");
         require(ribbon_buttons(1,columns)[2].contains(1,columns-5),"underline ribbon");
+        const auto alignments=alignment_buttons(1,columns);
+        require(alignments[3].left+alignments[3].width<=ribbon_buttons(1,columns)[0].left,"alignment stands before bold");
+        const auto style=status_style_area(1,columns);
+        require(style.left+style.width<columns && status_style_box(style).width>=0,"style box fits the status bar");
     }
     MouseButton capture;
     require(capture.update(pointer(MouseKind::Press),2)==-1,"press does not act");

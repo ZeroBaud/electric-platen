@@ -17,6 +17,7 @@ Screen::Screen(std::string start_file, std::string printer_folder, const std::st
     printer_folder_(std::move(printer_folder)), menu_bar_(menus(settings_.view, editor_)) {
     try {
         settings_path_ = settings_path(program_path);
+        editor_.set_normal_sheet_path((std::filesystem::path(settings_path_).parent_path() / "NORMAL.STY").string());
         if (std::filesystem::exists(settings_path_)) settings_ = parse_settings(read_file(settings_path_));
     } catch (const std::exception& error) {
         message(std::string("Preferences: ") + error.what());
@@ -114,8 +115,11 @@ int Screen::run() {
 // Keep screen dimensions out of the editor and avoid duplicated row arithmetic.
 ui::ViewGeometry Screen::geometry() const {
     if (column_geometry_) return *column_geometry_;
-    return ui::view_geometry(settings_.view, LINES, COLS,
-        settings_.view.layout ? editor_.layout().widest_columns() + 4 : editor_.layout().widest_columns());
+    const auto& layout = editor_.layout();
+    if (!settings_.view.layout) return ui::view_geometry(settings_.view, LINES, COLS, layout.widest_columns());
+    const int columns = layout.widest_columns() + 4;
+    const auto sheet = layout.sheet_span(0); // The first page decides where all of them stand.
+    return ui::view_geometry(settings_.view, LINES, COLS, columns, -sheet.left, std::max(0, sheet.end - columns));
 }
 
 void Screen::draw_behind() {

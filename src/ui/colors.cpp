@@ -167,10 +167,34 @@ static constexpr Color paragraph_inks[]={Color::Black,Color::Red,Color::Green,Co
 // Stable pairs prevent one shaded paragraph from recolouring earlier paragraphs.
 static std::map<std::pair<short,short>,short> paragraph_pairs;
 
+// The pair for the black around a page, after those for border inks. COLOR_PAIR holds eight bits.
+constexpr short kDeskPair = 248;
+static bool desk_ready = false;
+std::optional<int> desk_attribute() { return desk_ready ? std::optional<int>(COLOR_PAIR(kDeskPair)) : std::nullopt; }
+
+// Use black around the page only where the screen shows the two as clearly different.
+static void install_desk(const Palette& palette) {
+    desk_ready = false;
+    if (!usable_colors() || kDeskPair >= COLOR_PAIRS || palette.monochrome) return;
+    const PartColor desk{rgb_color(192, 192, 192), rgb_color(0, 0, 0)};
+    const auto page = effective_color(palette, ColorPart::Text);
+    const auto shown = [](PartColor chosen) {
+        if (colors_matched) return screen_colors[static_cast<size_t>(screen_color_numbers(screen_colors, chosen).second)];
+        const auto surface = display_color(chosen, COLORS >= 256 ? 256 : shown_color_count()).background;
+        return terminal_rgb(shade_index(surface, 256));
+    };
+    const int around = static_cast<int>(shown(desk)), paper = static_cast<int>(shown(page));
+    constexpr int clear_difference = 36; // Of 255, in red, green or blue.
+    for (const int shift : {16, 8, 0})
+        if (std::abs((around >> shift & 255) - (paper >> shift & 255)) >= clear_difference) desk_ready = true;
+    if (desk_ready) install_pair(kDeskPair, desk);
+}
+
 void init_theme(const Palette& original) {
     active_palette = original;
     border_ready.fill(false);
     paragraph_pairs.clear();
+    desk_ready = false;
     if (!has_colors()) return;
     start_color();
     prepare_colors(original);
@@ -198,6 +222,7 @@ void init_theme(const Palette& original) {
     install_pair(EDGE_LIGHT, {scheme_shade(palette,Color::EdgeLight), panel});
     install_pair(EDGE_DARK, {scheme_shade(palette,Color::EdgeDark), panel});
     install_tints(palette);
+    install_desk(palette);
     install_pair(SHADOW, {scheme_shade(palette,Color::ShadowInk), scheme_shade(palette,Color::ShadowBack)});
     install_pair(CLOSE_MARK, {Color::BrightWhite, Color::Red});
     install_pair(BUTTON, {scheme_shade(palette,Color::InkBlack), scheme_shade(palette,Color::ButtonGrey)});

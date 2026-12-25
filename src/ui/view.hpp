@@ -17,11 +17,14 @@ struct ViewGeometry {
     int text_height;
     int text_width;
     int status_row;
+    int window_left, window_width; // Everything between the borders, wider than a centred page.
     int message_row; // Also used for transient messages when the bar is hidden.
 };
 
+// `left_room` and `right_room` are the cells of paper outside the page's columns, so the whole sheet is centred.
 // Borders and scroll bars share cells; transient menus/messages overlay the text.
-inline ViewGeometry view_geometry(const ViewSettings& settings, int rows, int columns, int page_columns = 0) {
+inline ViewGeometry view_geometry(const ViewSettings& settings, int rows, int columns, int page_columns = 0,
+                                  int left_room = 0, int right_room = 0) {
     ViewGeometry geometry{};
     int next_row = settings.menu ? 1 : 0;
     geometry.ribbon_row = settings.ribbon ? next_row++ : -1;
@@ -37,9 +40,14 @@ inline ViewGeometry view_geometry(const ViewSettings& settings, int rows, int co
     const int right_edge = settings.window_borders || settings.vertical_scroll ? 1 : 0;
     geometry.text_height = std::max(1, geometry.window_bottom - next_row + 1 - bottom_edge);
     geometry.text_width = std::max(1, columns - geometry.text_left - right_edge);
+    geometry.window_left = geometry.text_left;
+    geometry.window_width = geometry.text_width;
     // Keep one cell after a full line for its insertion cursor.
     if (page_columns > 0) {
-        const int inset = page_inset(geometry.text_width, page_columns+1);
+        int inset = page_inset(geometry.text_width, page_columns+1);
+        if (left_room || right_room) // Where the sheet doesn't fit, each margin loses about the same.
+            inset = std::clamp((geometry.text_width - page_columns - left_room - right_room) / 2 + left_room,
+                               0, std::max(0, geometry.text_width - page_columns - 1));
         geometry.text_left += inset;
         geometry.text_width = std::min(geometry.text_width, page_columns+1);
     }

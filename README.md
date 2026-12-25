@@ -32,14 +32,18 @@ See [where it stands](#where-it-stands).
   by side. Both views are editable; the choice is remembered.
 - Character formatting, including bold, italic, underline, capitals and
   raised or lowered text. The screen uses fixed-size cells to approximate it.
+- Styles work without setting anything up: a document without a style sheet uses the built-in
+  Normal one. Saving changed styles makes a new sheet; Normal stays as it is unless you save
+  over `NORMAL.STY` yourself.
 - **Format > Attach Style Sheet** selects a `.STY` in the file browser or detaches it.
   A missing file offers to create an empty sheet. Attachment changes undo in one step.
 - **Format > Record Style** captures the cursor's resolved formatting in a new or
   existing style. Sheet changes have undo/redo and are kept in memory until saved;
   Close, Open, attachment changes and Exit ask about unsaved sheets.
 - **Format > Apply Style** lists names, keys, remarks and formatting descriptions.
-  Type a style key to select it, then Enter to apply it. The ribbon also has a style
-  drop-down when the font and size controls leave enough room.
+  Type a style key to select it, then Enter to apply it. The status bar shows
+  the paragraph's style; click it for a list.
+- The ribbon shows the alignment (◄ left, ↔ center, ► right, ≡ justified); click to change it.
 - **Format > Define Styles** lists the sheet's styles and adds, changes, deletes and saves them.
   A style that is in use can't be deleted.
 - Shows attached Word style sheets, including paragraph and character styles, while

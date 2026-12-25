@@ -251,9 +251,21 @@ public:
     // All retained sheets are considered at close, including versions restored by undo.
     std::vector<std::shared_ptr<StyleSession>> dirty_style_sheets() const;
     void save_style_sheet(std::shared_ptr<StyleSession> session = {});
+    // Write the styles to another file. If they are this document's, it uses that sheet from then on,
+    // and the sheet they came from is left as it was. `name` is what the document stores.
+    void save_style_sheet_as(std::shared_ptr<StyleSession> session, const std::string& name, const std::string& path);
+    // Ask about every unsaved sheet again, after closing was called off.
+    void reconsider_style_saves() { for (const auto& session : style_sessions_) session->discarded.reset(); }
+    // Where a changed Normal sheet is kept. The file need not exist: a built-in one stands in for it.
+    void set_normal_sheet_path(const std::string& path);
+    const std::string& normal_sheet_path() const { return normal_sheet_path_; }
+    void attach_normal_sheet();
+    // Take back an attachment that was the last thing done and that nothing has used.
+    void drop_unused_attachment();
     void decline_style_save(const std::shared_ptr<StyleSession>& session);
     // The stored attachment name, preserved verbatim on saving.
     const std::string& attached_style_name() const { return word_info_.style_sheet_name; }
+    std::string attached_sheet_path() const { return style_session_ ? style_session_->path : ""; }
     // Imported limitations remain attached even after exporting plain text.
     bool word_save_blocked() const { return !word_info_.not_understood.empty(); }
     FileFormat file_format() const { return file_format_; }
@@ -398,6 +410,8 @@ private:
     bool modified_ = false;
     std::string filename_;
     FileFormat file_format_ = FileFormat::Word;
+    std::string normal_sheet_path_; // Empty when the program has no folder for it.
+    std::shared_ptr<const StyleSheet> read_normal_sheet() const;
     std::string style_warning_; // Missing or unreadable sheet, separate from save-blocking document issues.
     // Resolve the attached name before the first layout, without modifying document bytes.
     void load_display_styles();

@@ -50,7 +50,6 @@ std::optional<Style> change_definition(const ui::Redraw& redraw, const Style& or
 
 // Word's own style names are fixed; the remark is the label people choose, and Change edits it.
 void Screen::define_styles_dialog() {
-    if (!editor_.document().display_sheet()) { ui::ask(redraw(),"Define Styles",{"Attach a style sheet first."},{"OK"}); return; }
     int selected=editor_.paragraph_style_code();
     bool choose=true;
     while (true) {
@@ -69,8 +68,8 @@ void Screen::define_styles_dialog() {
         } else lines={"This sheet has no styles yet. Choose Add to make one."};
         lines.insert(lines.begin(),"Sheet: "+editor_.attached_style_name());
         if (!editor_.dirty_style_sheets().empty()) lines.push_back("Some style sheets have unsaved changes.");
-        const int action=ui::ask(redraw(),"Define Styles",lines,{"&List","&Add","&Change","&Delete","&Save","Cl&ose"});
-        if (action<0 || action==5) { if (confirm_sheet_discard()) return; continue; }
+        const int action=ui::ask(redraw(),"Define Styles",lines,{"&List","&Add","&Change","&Delete","&Save","Sa&ve As","Cl&ose"});
+        if (action<0 || action==6) { if (confirm_sheet_discard()) return; continue; }
         try {
             if (action==0) { choose=true; continue; }
             if (action==1) {
@@ -80,7 +79,8 @@ void Screen::define_styles_dialog() {
                 if (sheet->styles.size()>count) selected=sheet->styles.back().code;
                 choose=true; continue;
             }
-            if (action==4) { editor_.save_style_sheet(); message("Style sheet saved."); continue; }
+            if (action==4) { save_styles({}); continue; }
+            if (action==5) { save_styles_as({}); continue; }
             if (!style) throw std::invalid_argument("Choose a style from the list first.");
             if (action==2) {
                 // A refused key or remark reopens the box with everything else still changed.

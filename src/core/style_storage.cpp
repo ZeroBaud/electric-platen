@@ -30,24 +30,46 @@ void Editor::decline_style_save(const std::shared_ptr<StyleSession>& session) {
     if (session) session->discarded=session->working;
 }
 
-// Format first, back up the old file, write atomically, and mark saved only on success.
-void Editor::save_style_sheet(std::shared_ptr<StyleSession> session) {
-    if (!session) session=style_session_;
-    if (!session || !session->working || session->path.empty()) throw std::runtime_error("Attach a sheet before saving styles.");
-    const auto bytes=format_style_sheet(*session->working);
-    const auto path=std::filesystem::path(session->path);
+// Format first, back up the old file and write atomically.
+static void write_style_sheet(const StyleSheet& sheet, const std::filesystem::path& path) {
+    const auto bytes=format_style_sheet(sheet);
+    if (path.has_parent_path() && !std::filesystem::exists(path.parent_path())) std::filesystem::create_directories(path.parent_path());
     if (std::filesystem::exists(path)) {
         auto backup=path; backup.replace_extension(".BAK");
         if (folded_name(backup.string())==folded_name(path.string())) backup.replace_extension(".BK1");
         write_file(backup.string(),read_file(path.string()));
     }
     write_file(path.string(),bytes);
+}
+
+// Mark saved only on success.
+void Editor::save_style_sheet(std::shared_ptr<StyleSession> session) {
+    if (!session) session=style_session_;
+    if (!session || !session->working || session->path.empty()) throw std::runtime_error("Attach a sheet before saving styles.");
+    write_style_sheet(*session->working,session->path);
     session->saved=session->working; session->discarded.reset();
+}
+
+void Editor::save_style_sheet_as(std::shared_ptr<StyleSession> session, const std::string& name, const std::string& path) {
+    if (!session) session=style_session_;
+    if (!session || !session->working) throw std::runtime_error("Attach a sheet before saving styles.");
+    if (full_path(path).lexically_normal().string()==session->path) { save_style_sheet(session); return; }
+    const auto styles=session->working;
+    if (session!=style_session_) { // Kept only for Undo; the document uses another sheet by now.
+        write_style_sheet(*styles,path);
+        session->discarded=styles;
+        return;
+    }
+    if (name.empty() || name.size()>=66) throw std::invalid_argument("The style sheet name must fit in 65 bytes.");
+    write_style_sheet(*styles,path);
+    attach_style_sheet(name,styles,path);
+    if (style_session_==session) style_session_=track_style_sheet(path,styles); // The same name in another folder.
+    session->working=session->saved; session->discarded.reset();
 }
 
 // A relative name counts from the document's folder, so saving in another folder needs a new one.
 std::string Editor::moved_sheet_name(const std::string& name, const std::shared_ptr<StyleSession>& session, const std::string& path) const {
-    if (name.empty() || !session) return name;
+    if (name.empty() || !session || session->path==normal_sheet_path_) return name;
     std::string portable=name;
     std::replace(portable.begin(),portable.end(),'\\','/');
     if (std::filesystem::path(portable).is_absolute() || starts_at_drive(portable)) return name;

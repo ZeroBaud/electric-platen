@@ -129,8 +129,10 @@ void text(int row, int column, const std::string& utf8_text, int max_width) {
     mvaddnwstr(row, column, wide_text.c_str(), static_cast<int>(wide_text.size()));
 }
 
-void fill(int row, int column, int height, int width, Pair pair) {
-    attrset(attribute(pair));
+void fill(int row, int column, int height, int width, Pair pair) { fill(row, column, height, width, attribute(pair)); }
+
+void fill(int row, int column, int height, int width, int attributes) {
+    attrset(attributes);
     for (int row_offset = 0; row_offset < height; ++row_offset) mvhline(row + row_offset, column, ' ', width);
     attrset(A_NORMAL);
 }

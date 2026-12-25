@@ -10,6 +10,45 @@ namespace {
 // Keep this independently callable from the style test runner.
 void require(bool condition) { if (!condition) throw std::runtime_error("Style attachment regression"); }
 }
+// Normal is there without a file, survives reopening, and changes only when someone saves over it.
+static void normal_sheet_tests() {
+    namespace fs = std::filesystem;
+    const auto folder = fs::temp_directory_path() / "epnormal";
+    fs::remove_all(folder);
+    fs::create_directories(folder / "docs"); fs::create_directories(folder / "other");
+    const auto normal = folder / "NORMAL.STY", document = folder / "docs" / "A.DOC";
+    require(!ep::format_style_sheet(ep::normal_style_sheet()).empty());
+    require(ep::is_normal_sheet_name("C:\\WORD\\normal.sty") && !ep::is_normal_sheet_name("ABNORMAL.STY"));
+    ep::Editor editor;
+    editor.set_normal_sheet_path(normal.string());
+    editor.type(U"body");
+    // Looking at the styles leaves no trace.
+    editor.attach_normal_sheet();
+    require(!ep::character_value(editor.current_display_format(), ep::CharacterField::Bold));
+    editor.drop_unused_attachment();
+    require(editor.attached_style_name().empty() && !editor.document().has_display_styles() && !editor.can_redo());
+    editor.attach_normal_sheet(); editor.apply_style(88); editor.drop_unused_attachment();
+    require(editor.attached_style_name() == "NORMAL.STY");
+    require(ep::character_value(editor.current_display_format(), ep::CharacterField::Bold));
+    editor.save(document.string(), ep::Editor::FileFormat::Word);
+    editor.save((folder / "other" / "A.DOC").string(), ep::Editor::FileFormat::Word);
+    require(editor.attached_style_name() == "NORMAL.STY"); // Its place doesn't depend on the document's.
+    editor.load(document.string());
+    require(editor.document().has_display_styles() && !editor.modified() && !fs::exists(normal));
+    // Changes go to a new sheet; Normal stays, and only this document uses them.
+    editor.put_style(ep::plain_style(34, "X", U"Extra"));
+    require(editor.dirty_style_sheets().size() == 1);
+    editor.save_style_sheet_as({}, "OWN.STY", (folder / "docs" / "OWN.STY").string());
+    require(editor.attached_style_name() == "OWN.STY" && editor.modified() && editor.dirty_style_sheets().empty());
+    require(!fs::exists(normal) && ep::parse_style_sheet(ep::read_file((folder / "docs" / "OWN.STY").string())).find(34));
+    // Saving over Normal on purpose changes it for every document.
+    editor.save_style_sheet_as({}, "NORMAL.STY", normal.string());
+    ep::Editor next;
+    next.set_normal_sheet_path(normal.string());
+    next.attach_normal_sheet();
+    require(next.document().display_sheet()->find(34));
+    fs::remove_all(folder);
+}
 // No disk fixtures are needed: loading and creating sheet bytes use the tested sheet codec.
 void style_attachment_tests() {
     ep::Editor editor;
@@ -82,4 +121,5 @@ void style_attachment_tests() {
     require(ep::matches_file_filter("OURS.StY", ep::FileFilter::Styles));
     require(!ep::matches_file_filter("OURS.DOC", ep::FileFilter::Styles));
     require(ep::parse_style_sheet(ep::format_style_sheet(ep::StyleSheet{})).styles.empty());
+    normal_sheet_tests();
 }

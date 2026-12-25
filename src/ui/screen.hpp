@@ -3,6 +3,7 @@
 // window with title and scroll bars, status bar and help line.
 #include <cwchar>
 #include <array>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -39,13 +40,21 @@ private:
     void position_dialog();
     // Choose an existing sheet, create a new empty one, or detach.
     void attach_styles_dialog();
-    // Pick a style in a described list, or drop the ribbon's compact list.
+    // Pick a style in a described list, or drop the status bar's compact list.
     void apply_styles_dialog();
     // Sheet editing is exposed only alongside complete close/save/discard handling.
     void record_styles_dialog(bool blank = false);
     // Manage definitions through the program's ordinary modal dialogs.
     void define_styles_dialog();
     bool confirm_sheet_discard();
+    // Run something that needs styles. A document without a sheet gets the Normal one, but keeps it
+    // only if a style was used or changed.
+    void with_styles(const std::string& title, const std::function<void()>& action);
+    // Save a sheet: a named one after a question, the Normal one only under another name.
+    bool save_styles(const std::shared_ptr<StyleSession>& session);
+    bool save_styles_as(const std::shared_ptr<StyleSession>& session);
+    // What a document stores to find this sheet again.
+    std::string sheet_name_for(const std::string& path) const;
     void style_dropdown();
     // Apply the Preferences draft only on OK and save accepted changes.
     void preferences_dialog();
@@ -62,7 +71,7 @@ private:
     void draw_base();
     // Its parts, each drawn when switched on. `everything` means the screen was cleared,
     // so that nothing may be skipped as unchanged.
-    int drawn_style_code_ = -2; // Last paragraph identity drawn on the ribbon.
+    std::pair<int, const void*> drawn_style_{-1, nullptr}; // The paragraph style and sheet the status bar shows.
     void draw_ribbon(const ui::ViewGeometry& view, bool everything);
     void draw_title(const ui::ViewGeometry& view, bool everything);
     void draw_ruler(const ui::ViewGeometry& view, bool everything);
@@ -71,6 +80,8 @@ private:
     // Reuse the horizontal track in both views with their actual document widths.
     void draw_horizontal_bar(const ui::ViewGeometry& view, int total, bool everything = false);
     void draw_status_bar(const ui::ViewGeometry& view, bool everything);
+    // The style box in the status bar, the same in both views.
+    void draw_status_style(const ui::ViewGeometry& view, bool everything);
     // One row of the document window as last drawn; equal pictures need no redrawing.
     struct RowPicture {
         enum Kind { Unknown, Empty, PageRule, Text } kind = Unknown;
@@ -140,6 +151,7 @@ private:
     bool screen_valid_ = false;            // false after a menu, box or splash covered the page
     int drawn_lines_ = 0, drawn_columns_ = 0;   // screen size drawn for
     size_t drawn_first_column_ = 0;
+    int drawn_layout_left_ = 0; // Where Layout's text began on the screen; new margins move it.
     int drawn_page_width_ = 0;             // widest section; it decides where the page sits
     ViewSettings drawn_settings_;
     std::string drawn_help_, drawn_title_, drawn_ribbon_;

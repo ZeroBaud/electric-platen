@@ -86,7 +86,7 @@ void Screen::draw_layout() {
         first_column_ = cursor_column - static_cast<size_t>(view.text_width) + 1;
     }
     const bool same_window = screen_valid_ && drawn_lines_ == LINES && drawn_columns_ == COLS &&
-        drawn_settings_ == settings_.view && previous_column == first_column_;
+        drawn_settings_ == settings_.view && previous_column == first_column_ && drawn_layout_left_ == view.text_left;
     // Window rows, first to end, that hold nothing yet: those that scrolling a few lines uncovered.
     const auto uncovered = same_window ? scroll_layout(view, previous_row) : std::pair<int, int>{0, 0};
     const bool scrolled = uncovered.first < uncovered.second;
@@ -97,6 +97,9 @@ void Screen::draw_layout() {
         drawn_columns_ = COLS;
         drawn_settings_ = settings_.view;
         layout_pictures_.clear();
+        // The row under the text shows the scroll bar only when there is something to scroll.
+        if (const auto desk = ui::desk_attribute(); desk && view.window_bottom >= view.text_top + view.text_height)
+            ui::fill(view.window_bottom, 0, 1, COLS, *desk);
         if (settings_.view.menu || menu_active_) menu_bar_.draw();
     }
     if (!everything && !scrolled && drawn_layout_revision_ == layout.revision() &&
@@ -122,8 +125,8 @@ void Screen::draw_layout() {
         for (const auto& place : visible) {
             if (place.row < first_row_ || place.row >= last_row) continue;
             const int left = view.text_left + place.left - 1 - static_cast<int>(first_column_);
-            const int clipped_left = std::max(left, view.text_left);
-            const int clipped_right = std::min(left + place.width + 2, view.text_left + view.text_width);
+            const int clipped_left = std::max(left, view.window_left);
+            const int clipped_right = std::min(left + place.width + 2, view.window_left + view.window_width);
             if (clipped_left >= clipped_right) continue;
             const int row = view.text_top + static_cast<int>(place.row - first_row_);
             const bool drawn = next_drawn < layout_pictures_.size() && layout_pictures_[next_drawn].row == row &&
@@ -176,6 +179,7 @@ void Screen::draw_layout() {
     layout_pictures_ = std::move(wanted);
     drawn_layout_first_row_ = first_row_;
     drawn_layout_first_column_ = first_column_;
+    drawn_layout_left_ = view.text_left;
     drawn_layout_revision_ = layout.revision();
     drawn_layout_selected_ = editor_.has_selection();
     draw_layout_bars(view, everything);
@@ -201,46 +205,54 @@ std::pair<int, int> Screen::scroll_layout(const ui::ViewGeometry& view, size_t p
     return uncovered;
 }
 
-// Explicit edges and a quiet gap keep successive pages distinct on monochrome screens too.
+// Paint the sheets of paper, with their margins, on a black surface. Where black can't be told from
+// the page, lines around it and a gray gap between pages do that work.
 void Screen::draw_layout_background(const ui::ViewGeometry& view, int screen_top, int screen_end) {
     const auto& layout = editor_.layout();
     const auto& document = editor_.document();
     auto& pages = editor_.page_view();
     const size_t first_row = first_row_ + static_cast<size_t>(screen_top - view.text_top);
     const size_t last_row = first_row_ + static_cast<size_t>(screen_end - view.text_top);
-    ui::fill(screen_top, view.text_left, screen_end - screen_top, view.text_width, ui::TEXT);
+    const auto desk = ui::desk_attribute();
+    const int window_end = settings_.view.vertical_scroll ? view.window_left + view.window_width : COLS;
+    const int origin = view.text_left - static_cast<int>(first_column_); // Where a sheet's cell 0 stands.
+    const auto screen_row = [&](size_t row) { return view.text_top + static_cast<int>(row - first_row_); };
+    // The part of rows `top` to `end` in view, or an empty range.
+    const auto in_view = [&](size_t top, size_t end) {
+        const size_t from = std::clamp(top, first_row, last_row);
+        return std::pair{screen_row(from), static_cast<int>(std::clamp(end, from, last_row) - from)};
+    };
+    if (desk) ui::fill(screen_top, 0, screen_end - screen_top, window_end, *desk);
+    else ui::fill(screen_top, 0, screen_end - screen_top, window_end, ui::TEXT);
     size_t row = first_row;
     while (row < last_row) {
         const auto& page = pages.at_row(row, document, layout);
-        attrset(ui::attribute(ui::BREAK));
-        for (size_t edge : {page.top, page.top + static_cast<size_t>(page.height + 1)})
-            if (edge >= first_row && edge < last_row)
-                ui::put(view.text_top + static_cast<int>(edge - first_row_), view.text_left,
-                    std::u32string(static_cast<size_t>(std::min(view.text_width, layout.widest_columns() + 4)),
-                                   from_utf8(ui::symbol(ui::Symbol::BorderSingle)).front()));
+        const size_t bottom = page.top + static_cast<size_t>(page.height + 1); // The sheet's last row.
+        const size_t next = page.top + static_cast<size_t>(page.height + 4);
+        const auto sheet = layout.sheet_span(layout.line(std::min(page.first, layout.line_count() - 1)).paragraph);
+        const int left = std::clamp(origin + sheet.left, 0, window_end), end = std::clamp(origin + sheet.end, left, window_end);
+        const auto [paper_top, paper_rows] = in_view(page.top, bottom + 1);
+        if (desk) ui::fill(paper_top, left, paper_rows, end - left, ui::TEXT);
+        else {
+            attrset(ui::attribute(ui::BREAK));
+            for (const size_t edge : {page.top, bottom})
+                if (edge >= first_row && edge < last_row)
+                    ui::put(screen_row(edge), left, std::u32string(static_cast<size_t>(end - left),
+                                                                   from_utf8(ui::symbol(ui::Symbol::BorderSingle)).front()));
+            const auto [side_top, side_rows] = in_view(page.top + 1, bottom);
+            for (const int side : {origin + sheet.left, origin + sheet.end - 1})
+                for (int line = 0; side >= 0 && side < window_end && line < side_rows; ++line)
+                    ui::text(side_top + line, side, ui::symbol(ui::Symbol::BorderSide));
+            const auto [gap_top, gap_rows] = in_view(bottom + 1, next);
+            ui::fill(gap_top, 0, gap_rows, window_end, ui::BUTTON);
+        }
         const auto number = page_number_mark(page, layout.widest_columns());
         if (!number.text.empty() && number.row >= first_row && number.row < last_row) {
-            const int column = number.column - 1 - static_cast<int>(first_column_); // A space on both sides.
-            const std::string label = " " + number.text + " ";
+            const std::string label = " " + number.text + " "; // A space on both sides.
             attrset(ui::attribute(ui::TEXT));
             for (int cell = 0; cell < static_cast<int>(label.size()); ++cell)
-                if (column + cell >= 0 && column + cell < view.text_width)
-                    ui::text(view.text_top + static_cast<int>(number.row - first_row_), view.text_left + column + cell,
-                             label.substr(static_cast<size_t>(cell), 1));
-        }
-        const size_t next = page.top + static_cast<size_t>(page.height + 4);
-        for (size_t gap = page.top + static_cast<size_t>(page.height + 2); gap < std::min(next, last_row); ++gap)
-            if (gap >= first_row) ui::fill(view.text_top + static_cast<int>(gap - first_row_), view.text_left,
-                                          1, view.text_width, ui::BUTTON);
-        attrset(ui::attribute(ui::BREAK));
-        for (size_t body = std::max(page.top + 1, first_row);
-             body < std::min(page.top + static_cast<size_t>(page.height + 1), last_row); ++body) {
-            for (int side : {0, layout.widest_columns() + 3}) {
-                const int column = side - static_cast<int>(first_column_);
-                if (column >= 0 && column < view.text_width)
-                    ui::text(view.text_top + static_cast<int>(body - first_row_), view.text_left + column,
-                             ui::symbol(ui::Symbol::BorderSide));
-            }
+                if (const int column = origin + number.column - 1 + cell; column >= left && column < end)
+                    ui::text(screen_row(number.row), column, label.substr(static_cast<size_t>(cell), 1));
         }
         if (next <= row || (pages.settled(layout) && page.next >= layout.line_count())) break;
         row = next;
@@ -260,11 +272,14 @@ void Screen::draw_layout_bars(const ui::ViewGeometry& view, bool everything) {
             "   Line " + std::to_string(editor_.line_on_page()) + "   Col " +
             std::to_string(editor_.column()) + "   Layout";
         if (everything || drawn_layout_status_ != label) {
-            ui::fill(view.status_row, 0, 1, COLS, ui::STATUS);
+            const auto style = ui::status_style_area(view.status_row, COLS);
+            const int room = style.width ? style.left : COLS;
+            ui::fill(view.status_row, 0, 1, everything ? COLS : room, ui::STATUS);
             attrset(ui::attribute(ui::STATUS));
-            ui::text(view.status_row, 1, label, COLS - 2);
+            ui::text(view.status_row, 1, label, room - 2);
             drawn_layout_status_ = label;
         }
+        draw_status_style(view, everything);
     }
     if (settings_.view.vertical_scroll) {
         const int total = static_cast<int>(ui::layout_scroll_rows(editor_,first_row_));

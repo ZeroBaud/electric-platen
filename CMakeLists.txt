@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 # The one place the version is set (the maintainer chooses it).
-project(electric_platen VERSION 0.4.0 LANGUAGES CXX)
+project(electric_platen VERSION 0.4.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -48,6 +48,7 @@ add_library(ep_core STATIC
   src/core/editor.cpp
   src/core/textio.cpp
   src/core/codepage.cpp
+  src/core/normal_styles.cpp
   src/core/style_defining.cpp
   src/core/style_recording.cpp
   src/core/style_storage.cpp

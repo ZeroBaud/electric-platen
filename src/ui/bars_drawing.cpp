@@ -22,15 +22,14 @@ static bool differs(Part& drawn, const Part& wanted, bool everything) {
 }
 
 int Screen::ribbon_font_width() const {
-    return std::min(ui::width_of(font_label(printer_, editor_.current_display_format())) + 2, 29);
+    return std::min(ui::width_of(font_label(printer_, editor_.current_display_format())) + 2,
+                    std::clamp(COLS - 58, 15, 29)); // Leaves the alignment buttons their place.
 }
 
 void Screen::draw_ribbon(const ui::ViewGeometry& view, bool everything) {
     const FormatBytes current_format = editor_.current_display_format();
-    const int style_code = editor_.document().has_display_styles() ? editor_.paragraph_style_code() : -1;
-    const bool style_changed = style_code != drawn_style_code_;
-    drawn_style_code_ = style_code;
-    if (differs(drawn_ribbon_, printer_.name + '\n' + current_format, everything || style_changed)) {
+    const int alignment = paragraph_value(editor_.document().shown_para_format(editor_.cursor().paragraph), ParagraphField::Alignment);
+    if (differs(drawn_ribbon_, printer_.name + '\n' + static_cast<char>('0' + alignment) + current_format, everything)) {
         const auto font = font_label(printer_, current_format);
         ui::fill(view.ribbon_row, 0, 1, COLS, ui::RIBBON);
         attrset(ui::attribute(ui::RIBBON));
@@ -48,13 +47,14 @@ void Screen::draw_ribbon(const ui::ViewGeometry& view, bool everything) {
         attrset(ui::attribute(ui::FIELD));
         ui::text(size_box.top, size_box.left + 1, size_label(current_format), size_box.width - 3);
         ui::text(size_box.top, size_box.left + size_box.width - 1, "▼");
-        const auto style_area = ui::ribbon_style_area(view.ribbon_row, font_width, COLS);
-        if (style_area.width && style_code >= 0) {
-            attrset(ui::attribute(ui::RIBBON)); ui::text(style_area.top, style_area.left, "Style");
-            ui::fill(style_area.top, style_area.left+6, 1, style_area.width-6, ui::FIELD);
-            attrset(ui::attribute(ui::FIELD));
-            ui::text(style_area.top, style_area.left+7, style_name(style_code), style_area.width-9);
-            ui::text(style_area.top, style_area.left+style_area.width-1, "▼");
+        if (ui::alignment_fits(font_width, COLS)) {
+            const auto areas = ui::alignment_buttons(view.ribbon_row, COLS);
+            for (int button = 0; button < 4; ++button) {
+                const bool is_on = button == alignment;
+                attrset(ui::attribute(is_on ? ui::BUTTON_SEL : ui::BUTTON) | (is_on ? A_BOLD : A_NORMAL));
+                ui::text(view.ribbon_row, areas[button].left,
+                         " " + ui::symbol(static_cast<ui::Symbol>(static_cast<int>(ui::Symbol::AlignLeft) + button)) + " ");
+            }
         }
         if (COLS >= 36) {
             // Bold, italic and underline indicators at the right, lit when on.
@@ -152,6 +152,32 @@ void Screen::draw_horizontal_bar(const ui::ViewGeometry& view, int total, bool e
     }
 }
 
+// Word's own name for a style, or the remark where that name is only a number and the remark fits.
+static std::string shown_style_name(int code, const StyleSheet* sheet, int width) {
+    Style numbered;
+    numbered.code = code;
+    if (numbered.kind() != StyleKind::Paragraph) code = kNormalParagraphStyle; // The paragraph names no style.
+    const auto name = style_name(code);
+    const auto* style = sheet ? sheet->find(code) : nullptr;
+    if (style && name.starts_with("Paragraph ") && !style->remark.empty() && static_cast<int>(style->remark.size()) <= width)
+        return to_utf8(style->remark);
+    return name.empty() ? "Style " + std::to_string(code) : name;
+}
+
+void Screen::draw_status_style(const ui::ViewGeometry& view, bool everything) {
+    const auto area = ui::status_style_area(view.status_row, COLS);
+    if (!area.width) return;
+    const auto sheet = editor_.document().display_sheet();
+    if (!differs(drawn_style_, std::pair<int, const void*>{editor_.paragraph_style_code(), sheet.get()}, everything)) return;
+    const auto field = ui::status_style_box(area);
+    attrset(ui::attribute(ui::STATUS));
+    ui::text(area.top, area.left, "Style");
+    ui::fill(field.top, field.left, 1, field.width, ui::FIELD);
+    attrset(ui::attribute(ui::FIELD));
+    ui::text(field.top, field.left + 1, shown_style_name(drawn_style_.first, sheet.get(), field.width - 3), field.width - 3);
+    ui::text(field.top, field.left + field.width - 1, "▼");
+}
+
 void Screen::draw_status_bar(const ui::ViewGeometry& view, bool everything) {
     const auto& settings = settings_.view;
     const Layout& layout = editor_.layout();
@@ -169,8 +195,10 @@ void Screen::draw_status_bar(const ui::ViewGeometry& view, bool everything) {
         add(U" of ", numbers[1]);
         if (settings.line_numbers) add(U"   │ Line ", numbers[2]);
         add(U"   Col ", numbers[3]);
-        const int printer_column = std::max(COLS - 2 - ui::width_of(printer_.name), static_cast<int>(position_text.size()) + 2);
-        const auto room = static_cast<size_t>(std::max(COLS - 24, 0));
+        const auto style = ui::status_style_area(view.status_row, COLS);
+        const int taken = style.width ? style.left + style.width : static_cast<int>(position_text.size()) + 1;
+        const int printer_column = std::max(COLS - 2 - ui::width_of(printer_.name), taken + 1);
+        const auto room = static_cast<size_t>(style.width ? style.left - 2 : std::max(COLS - 24, 0));
         position_text.resize(std::min(position_text.size(), room));
         // Moving the cursor changes only the numbers: replace those, with blanks for any that got shorter.
         const bool numbers_only = !everything && !other_printer && printer_column == drawn_printer_column_ &&
@@ -180,10 +208,14 @@ void Screen::draw_status_bar(const ui::ViewGeometry& view, bool everything) {
         if (numbers_only) position_text.resize(std::max(shown_size, drawn_position_size_), U' ');
         attrset(ui::attribute(ui::STATUS));
         ui::put(view.status_row, 1, position_text);
-        if (!numbers_only) ui::text(view.status_row, printer_column, printer_.name, 21);
+        if (!numbers_only) {
+            ui::text(view.status_row, printer_column, printer_.name, std::min(21, COLS - 1 - printer_column));
+            draw_status_style(view, true);
+        }
         drawn_position_size_ = shown_size;
         drawn_printer_column_ = printer_column;
     }
+    draw_status_style(view, false);
 }
 
 }  // namespace ep

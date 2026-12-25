@@ -3401,6 +3401,14 @@ TEST(platen_display_measurements) {
         CHECK(left_gap+centred.text_width+right_gap == plain.text_width);
         CHECK(std::abs(left_gap-right_gap) <= 1);
     }
+    // Layout centres the whole sheet: 69 cells of columns with 11 of paper on the left and 5 on the right.
+    const auto sheet = ui::view_geometry(ViewSettings{}, 25, 145, 69, 11, 5);
+    const int paper_left = sheet.text_left - 11, paper_right = sheet.text_left + 69 + 5;
+    CHECK(std::abs((paper_left - sheet.window_left) - (sheet.window_left + sheet.window_width - paper_right)) <= 1);
+    // On 80 columns the sheet doesn't fit; the text still does, and keeps clear of both borders.
+    const auto narrow = ui::view_geometry(ViewSettings{}, 25, 80, 69, 11, 5);
+    CHECK(narrow.text_width == 70 && narrow.text_left >= narrow.window_left);
+    CHECK(narrow.text_left + narrow.text_width <= narrow.window_left + narrow.window_width);
     CHECK(ui::symbol(ui::Symbol::Step, true) == ">");
 }
 

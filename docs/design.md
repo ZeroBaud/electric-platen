@@ -45,7 +45,7 @@ Modelled on Word for DOS 5.5:
 
 ```
  File  Edit  View  Insert  Format  Utilities  Help          menu bar
- Style:[Normal]   Font:[Pica 10 cpi]          Bld Ital Ul   ribbon
+ Font:[Pica 10 cpi]  Size:[12 pt]   ◄ ↔ ► ≡   B  I  U          ribbon
 ┌──────────────────────── LETTER.DOC ───────────────────────┐
 │Dear neighbor,                                             ↑  document
 │                                                           ▒  window with
@@ -211,9 +211,11 @@ gap, and text height; columns stay equal, and the few twips left over go to the 
 Both views and the ruler rewrap immediately, including text typed afterwards;
 Layout keeps the page's printed width at every window size, so lines break as on paper;
 a wider window only leaves more room around the page. Ordinary
-typing adds no section scan. The existing Layout canvas represents the text area,
-with a fixed decorative edge, rather than physically sized paper margins; mirror
-margins are stored but that canvas does not show their alternating paper edges.
+typing adds no section scan. Layout paints each page at its paper's width, side margins
+included, on black, and centers it; 80 columns cut a Letter page's margins short. Without
+colors, or where the scheme's page is nearly black, lines mark the page's edges instead.
+Top and bottom margins stay one row each unless running text needs them. Mirror
+margins are stored but not shown alternating.
 No demo was changed; NEWSLET would suit a margin/page-size example.
 
 Format Section edits the documented SEP start, column count/gap, page start/style,
@@ -658,13 +660,30 @@ a sheet. Page reuse tests still perform no placement or fragment wrapping after
 a stable local edit. Style tests use the existing measured core target; normal
 editor paths have no new work counters.
 
+### The Normal style sheet
+
+A document without a sheet gets our own Normal sheet when someone applies, records or defines
+a style; opening one of those boxes and leaving again changes nothing. It is built in: Normal,
+Heading 1 to 3, Title, Quote, List and Emphasis. Normal itself changes nothing, so ordinary
+text stays as it was. Word's names are fixed, so the last four are "Paragraph 1" and so on
+with a remark; the status bar shows the remark where it fits.
+
+The document stores only the name NORMAL.STY. When opening, a NORMAL.STY beside the document
+comes first, then one beside the settings file, then the built-in one. Word documents that name
+NORMAL.STY are shown the same way, so they can look different from Word's own Normal.
+
+Save never changes a NORMAL.STY: it offers to save the styles as a new sheet. Only Save As with
+that name does, after a warning. Other sheets ask before they are updated. Leaving a document
+asks about the styles before the document, because a new sheet changes the name it stores.
+A document whose own sheet can't be read keeps that name unless Use Normal is chosen.
+
 ### Attaching style sheets
 
-Format > Attach Style Sheet offers Attach and Detach, then uses the usual two-column
+Format > Attach Style Sheet offers Attach, Normal and Detach. Attach then uses the usual two-column
 file browser with Style sheets and All files filters. A name without an ending gets
 .STY. The chosen sheet is parsed and validated before the document changes. Missing
 files offer OK/Cancel to create an empty sheet, saved immediately through the existing
-writer. This is an editor policy; no initial Normal style is invented. Creation leaves no unsaved sheet state.
+writer. This is an editor policy; the new sheet has no Normal style. Creation leaves no unsaved sheet state.
 
 Attachment history retains immutable parsed data and the exact header name, including
 missing-sheet warnings. Undo and Redo use no file I/O and do not expand stored formats.
@@ -677,11 +696,9 @@ Creation persists independently of document undo, and undo does not delete the f
 Apply Style lists every style's fixed Word name, key and remark, and describes the
 selected formatting. Arrow keys, page keys, Home/End, Tab, Shift+Tab, Enter, Esc,
 Alt+O/Alt+C and the mouse follow the shared dialog rules. Typing a key selects
-its row; Enter confirms. The ribbon offers a compact drop-down in the gap after
-Size when at least fourteen columns remain before the attribute buttons. This fits
-80 columns with the usual font label; longer font labels can hide it. The Format
-command remains available. Ribbon labels cache the paragraph identity and do not
-look up a style name on each typed letter.
+its row; Enter confirms. The status bar shows the paragraph's style at a fixed place, and
+a click drops the same list. It needs 78 columns. The box is drawn again only when the
+style or sheet changes, not on each typed letter.
 
 Paragraph application replaces the PAP with a reference, preserving explicit
 character formatting. Heading references retain their outline level. Character
@@ -710,7 +727,7 @@ Each sheet edit holds immutable before/after definitions in the normal undo stac
 Sheet-only changes do not dirty document bytes. Saved, working and explicitly
 declined versions are kept per attachment session. Close/New, Open, Attach/Detach
 and Exit check all retained dirty sessions, including ones made inactive through
-history. Yes writes the sheet, No acknowledges that exact version, and Cancel or
+history. Update writes the sheet, Save as new writes another, Don't save acknowledges that exact version, and Cancel or
 any failed save leaves the editor open. Another edit or restoration of a different
 unsaved version asks again. Recording itself never writes the sheet.
 
@@ -730,7 +747,7 @@ screen repaint, even when stored text and reference IDs have not changed.
 ### Defining styles
 
 Define Styles shows the sheet's styles over a description of the chosen one, then
-offers List, Add, Change, Delete, Save and Close. Word's own style names are fixed,
+offers List, Add, Change, Delete, Save, Save As and Close. Word's own style names are fixed,
 so the remark is the label people choose; Change edits it with the key. Change opens
 the letters, paragraph, tabs, borders, position, running text or section boxes on a
 copy, and Cancel drops everything staged. Cursor takes the formatting where the

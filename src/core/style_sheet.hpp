@@ -43,6 +43,13 @@ std::string style_name(int code);
 // Describe effective formatting in plain words using integer measurements.
 std::string style_description(const Style& style);
 
+// A style that changes nothing yet: the start of a new definition.
+Style plain_style(int code, const std::string& key, const std::u32string& remark);
+// The styles every document can use without a sheet of its own.
+StyleSheet normal_style_sheet();
+// Whether a file name, with or without its folder, is the Normal sheet's.
+bool is_normal_sheet_name(const std::string& path);
+
 bool is_style_sheet(std::string_view bytes);
 // Throws std::runtime_error for a damaged file. What isn't understood is listed in info.not_understood.
 StyleSheet parse_style_sheet(std::string_view bytes);

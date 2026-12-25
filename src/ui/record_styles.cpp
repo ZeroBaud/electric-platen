@@ -19,18 +19,6 @@ std::vector<std::string> names_for(StyleKind kind) {
     }
     return names;
 }
-// Define's Add starts from documented defaults, even if the cursor has an unresolved reference.
-Style blank_definition(int code, const std::string& key, const std::u32string& remark) {
-    Style style{code,key,remark,FormatBytes(1,'\0'),{}};
-    if (style.kind()==StyleKind::Paragraph) {
-        style.paragraph=paragraph_prefix({},108);
-        style.paragraph[0]=static_cast<char>(code*2); style.paragraph[2]=static_cast<char>(code);
-    } else if (style.kind()==StyleKind::Section) {
-        SectionProperties properties; properties.style=static_cast<unsigned>(code);
-        style.paragraph=encode_section(properties);
-    }
-    return style;
-}
 // Choices are deliberately independent of the enum's underlying numeric values.
 StyleKind kind_named(const std::string& name) {
     return name=="Character" ? StyleKind::Character : name=="Section" ? StyleKind::Section : StyleKind::Paragraph;
@@ -40,7 +28,6 @@ StyleKind kind_named(const std::string& name) {
 // Kind changes offer its next free name; replacing an existing style requires confirmation.
 void Screen::record_styles_dialog(bool blank) {
     const std::string title=blank ? "Add Style" : "Record Style";
-    if (!editor_.document().display_sheet()) { ui::ask(redraw(),title,{"Attach a style sheet first."},{"OK"}); return; }
     try {
         const auto initial=StyleKind::Paragraph;
         int initial_code=30;
@@ -61,13 +48,13 @@ void Screen::record_styles_dialog(bool blank) {
             catch (const std::exception&) { draft[1].value=draft[1].choices.front(); }
         };
         std::string note="The formatting here can't be recorded. Move the cursor and try again.";
-        try { note=style_description(blank ? blank_definition(initial_code,"",{}) : editor_.style_at_cursor(initial_code,"",{})); }
+        try { note=style_description(blank ? plain_style(initial_code,"",{}) : editor_.style_at_cursor(initial_code,"",{})); }
         catch (const std::invalid_argument&) {}
         if (!ui::form_dialog(redraw(),title,fields,note,extras)) return;
         const int code=named_code(fields[1].value);
         if (editor_.document().display_sheet()->find(code) &&
             ui::ask(redraw(),"Replace Style",{"Replace "+style_name(code)+(blank ? " with a plain style?" : " with the cursor's formatting?")},{"OK","Cancel"})!=0) return;
-        const auto recorded=blank ? blank_definition(code,fields[2].value,from_utf8(fields[3].value)) :
+        const auto recorded=blank ? plain_style(code,fields[2].value,from_utf8(fields[3].value)) :
             editor_.style_at_cursor(code,fields[2].value,from_utf8(fields[3].value));
         if (ui::ask(redraw(),(blank ? "Add " : "Record ")+style_name(code),message_lines(style_description(recorded)),{blank ? "Add" : "Record","Cancel"})!=0) return;
         editor_.put_style(recorded);
