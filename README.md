@@ -7,8 +7,7 @@ saves Word for DOS (`.DOC`) documents and plain text.
 
 **[User's manual](docs/manual.md)** · **[Example documents](demos/README.md)** · **[Changes](CHANGELOG.md)** · **[What is planned](https://github.com/users/ZeroBaud/projects/5)**
 
-> Version 0.6.1. It doesn't print on paper yet, but it saves the pages as PDF. Since 0.6.0 it fits an ordinary DOS PC;
-> the C++ program it was converted from ended with [0.5.0](https://github.com/ZeroBaud/electric-platen/tree/v0.5.0).
+> Version 0.6.1. It doesn't print on paper yet, but it saves the pages as PDF.
 
 ## What it does
 
