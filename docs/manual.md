@@ -224,6 +224,29 @@ View > Preferences > Preview Screen sets how it looks. Quality is Quick, with gr
 takes longer. On DOS you can also choose the screen: larger ones show more and take longer. A new screen shows a test picture first;
 press Enter if you can read it, or wait and the old one comes back.
 
+### Real pages in a Linux terminal
+
+To show the printed pages as pictures, the terminal must have a feature called Sixel. It is part of the terminal program and can't be added to
+one that lacks it. Electric Platen finds out by itself; there is nothing to set. If you see only text, use another terminal:
+
+| Terminal | Shows real pages |
+|---|---|
+| foot, on a Wayland desktop | Yes; tried on a Raspberry Pi 400 |
+| Konsole, WezTerm, mlterm | Current versions should |
+| xterm | Usually, if started as `xterm -ti vt340` |
+| Windows Terminal, over SSH | From version 1.22 |
+| The Raspberry Pi's usual terminal, GNOME Terminal, Alacritty, kitty | No |
+
+On a Raspberry Pi, Debian or Ubuntu, this installs and starts foot. Then start Electric Platen in its window:
+
+```
+sudo apt install foot
+foot
+```
+
+Over SSH, the terminal on the computer in front of you is the one that counts. Without such a terminal you can still save the pages as PDF
+and look at them in a PDF reader.
+
 ### Saving as PDF
 
 File > Save as PDF writes the pages to a PDF file. It proposes the document's name with `.PDF` and asks before replacing a file.
