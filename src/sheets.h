@@ -54,6 +54,13 @@ typedef struct {
     unsigned is_unsure : 1; /* Text on the sheet before was edited since: it may start elsewhere now. */
 } SheetPoint;
 
+/* A line that was tried in some width while a sheet with frames was laid out: the layout depends on all of them. */
+enum { MOST_TRIED = 80 };
+typedef struct {
+    uint32_t start, reach; /* The text it depends on. */
+    int16_t wanted;        /* The width, or 0 for its own. */
+} TriedLine;
+
 typedef struct {
     int is_known;
     unsigned index, number; /* Counted from 0, and the number that is printed. */
@@ -65,6 +72,8 @@ typedef struct {
     size_t count, room;
     unsigned used;         /* When it was last asked for. */
     uint32_t narrow_from, narrow_until; /* The text of the lines that were tried in other widths than their own; the first is larger if there are none. */
+    TriedLine tried[MOST_TRIED]; /* All lines tried from there on, */
+    int tried_count;       /* or MOST_TRIED + 1 if there were too many. */
 } Sheet;
 
 typedef struct Sheets Sheets;
@@ -77,7 +86,9 @@ const Sheet *sheet_at_row(Sheets *sheets, uint32_t row); /* Or the last sheet. *
 const Sheet *sheet_with(Sheets *sheets, uint32_t place, const SheetPiece **piece);
 /* The number printed on the sheet of each place, and in which NUMBER_STYLE. */
 void sheets_find_numbers(Sheets *sheets, const uint32_t *places, uint16_t *numbers, uint8_t *styles, int count);
-int sheets_settle(Sheets *sheets);            /* Lays out one more sheet. Returns 1 when all are known. */
+/* Lays out one more sheet, unless `must_stop` (may be NULL) says that something else is to be done: then that sheet is begun
+   anew the next time. Returns 1 when all are known. */
+int sheets_settle(Sheets *sheets, int (*must_stop)(void));
 unsigned sheets_known(const Sheets *sheets);  /* How many there are, as far as is known. */
 int sheets_failed(const Sheets *sheets);      /* 1 if there was too little memory for a sheet. */
 /* Keeps what is known of the lines around a place on a sheet, where the next edit will probably be: that makes it quick. */

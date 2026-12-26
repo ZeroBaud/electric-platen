@@ -38,7 +38,7 @@ static void begin_lines(Window *window, int is_typing) {
 
 static void forget_rows(Window *window) {
     int number;
-    for (number = 0; number <= window->row_count; ++number) window->rows[number].is_known = 0;
+    for (number = 0; number <= window->row_count; ++number) window->rows[number].is_known = window->rows[number].is_typed_in = 0;
 }
 
 /* Finds the lines again if page numbers got more or fewer digits. */
@@ -72,17 +72,25 @@ static void line_up_rows(Window *window, int number, uint32_t start, int part) {
     row->is_known = 0;
 }
 
+/* 1 if a row above or below the text of a line looks the same with the new line: such a row shows no letters. */
+static int is_same_space(const Row *row, const TextLine *line, int part) {
+    const TextLine *old = &row->line;
+    return row->is_typed_in && part && row->part == part && !line->picture_rows && !old->picture_rows && row_kind(old, part) == row_kind(line, part) &&
+        old->format == line->format && old->page_width == line->page_width && old->break_kind == line->break_kind;
+}
+
 /* Gives a row its line and which of that line's rows it is. */
 static void set_row(Row *row, const TextLine *line, int part, int is_page_rule, const PagePoint *point) {
     row->page_line = point->page ? (int)point->used < line->page_height ? point->used + 1u : (unsigned)line->page_height : 0;
     if (row->is_known && row->part == part && row->is_page_rule == is_page_rule && row->page == point->page &&
         !memcmp(&row->line, line, sizeof *line)) return;
+    if (row->is_page_rule || is_page_rule || row->is_empty || !is_same_space(row, line, part)) row->painted_at = -1;
+    row->is_typed_in = 0;
     row->line = *line;
     row->part = part;
     row->is_page_rule = is_page_rule;
     row->page = point->page;
     row->is_known = 1;
-    row->painted_at = -1;
 }
 
 /* Notes that a row is below the end of the text. */
@@ -90,6 +98,19 @@ static void empty_row(Row *row) {
     if (!row->is_empty) row->painted_at = -1;
     row->is_empty = 1;
     row->is_known = 0;
+}
+
+/* The first row from which on all are known, or empty. */
+static int first_settled_row(const Window *window) {
+    int number = window->row_count;
+    while (number && (window->rows[number - 1].is_known || window->rows[number - 1].is_empty)) --number;
+    return number;
+}
+
+/* 1 if a row that begins a line, and so all below it, are what they were: the same text on the same line of the same page. */
+static int is_settled_row(const Row *row, uint32_t start, const PagePoint *point) {
+    return row->is_known && !row->is_empty && !row->is_page_rule && row->line.start == start && row->part == -rows_above(&row->line) &&
+        point->page && row->page == point->page && row->page_line == point->used + 1u && (int)point->used < row->line.page_height;
 }
 
 /* Finds the lines of all rows from the top one, keeping those that are known, and their pages. */
@@ -103,6 +124,9 @@ static void lay_out(Window *window) {
         Row *row = &window->rows[number];
         int is_rule = 0;
         if (is_behind_end) { empty_row(row); continue; }
+        /* A letter seldom changes anything below its own line. */
+        if (window->is_typing && number && is_new_line && window->pages_known && is_settled_row(row, start, &point) &&
+            first_settled_row(window) <= number) return;
         line_up_rows(window, number, start, is_new_line ? -32767 : part);
         if (is_new_line) {
             memset(&line, 0, sizeof line);
@@ -444,6 +468,7 @@ static void find_rows(Window *window) {
 static void draw_window(Window *window) {
     int column, place, row;
     if (window->layout) layout_find_cursor(window); else find_rows(window);
+    window->is_typing = 0;
     if (printer_breaks_active()) follow_long_lines(window);
     column = column_of(window, &window->rows[window->cursor_row].line, window->cursor);
     place = window->line_left + column;
@@ -700,6 +725,7 @@ static void shift_rows(Window *window, uint32_t place, int added, int is_mark) {
         if (is_touched) {
             /* A word may also go back to the line before. */
             row->is_known = 0;
+            row->is_typed_in = !is_mark;
             if (!touched) forget_line_before(window, number);
             touched = 1;
         } else if (touched && is_mark) row->is_known = 0;
@@ -726,6 +752,7 @@ static void follow_edit(Window *window, uint32_t old_length, int is_simple, uint
     if (!is_simple || (!is_mark && added != 1 && added != -1)) forget_rows(window);
     else {
         shift_rows(window, place, added, is_mark);
+        window->is_typing = !is_mark;
         if (!is_mark && second && place > second) return; /* The first line can't start elsewhere now. */
         if (window->top > place) window->top += (uint32_t)(int32_t)added;
     }
@@ -1007,7 +1034,7 @@ static int use_key(Window *window, uint32_t key) {
 
 /* Goes on counting pages until a key is pressed, and shows the numbers once they are known. */
 static void count_while_idle(Window *window) {
-    enum { LINES_AT_ONCE = 8 }; /* On a slow PC these take a few hundredths of a second. */
+    enum { LINES_AT_ONCE = 1 }; /* On a slow PC it takes a hundredth of a second, and a key must not wait longer. */
     const unsigned total = window->pages.total;
     if (window->layout) {
         while (!screen_key_waiting()) if (layout_count(window)) { draw_window(window); return; }

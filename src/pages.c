@@ -4,7 +4,8 @@
 #include <string.h>
 
 enum { MOST_POINTS = 512, FIRST_SPACING = 16 }; /* The list takes 4 KB. */
-enum { MOST_AHEAD = 400 };     /* Lines to count at once when a place is asked for. */
+/* The most lines to count at once when a place is asked for, and the most letters up to it: a key must not wait for more. */
+enum { MOST_AHEAD = 60, NEAR_AHEAD = 4000 };
 enum { FAR_BACK = 8000 };      /* A paragraph that starts further back is longer than a page. */
 enum { READ_AHEAD = 400 };     /* Where a line ends depends on no more letters than this behind its start. */
 enum { MOST_KEPT = 600 };      /* Paragraphs in a row that stay together. */
@@ -279,7 +280,7 @@ static PagePoint point_before(const Pages *pages, uint32_t place) {
 
 int pages_find(Pages *pages, const TextLine *line, int part, PagePoint *point) {
     const uint32_t place = line->start;
-    int row, lines = MOST_AHEAD;
+    int row, lines = pages->reached.place < place && place - pages->reached.place > NEAR_AHEAD ? 0 : MOST_AHEAD;
     if (pages->asked.place > place || pages->asked.place < pages->reached.place)
         while (!pages->is_settled && pages->reached.place < place && lines--) count_line(pages);
     *point = point_before(pages, place);

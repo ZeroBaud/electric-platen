@@ -3,6 +3,7 @@
  * beginning would mean reading it all, so there the lines are counted from a place not far before. Lines that start at
  * different words soon come to break at the same ones, so this hardly shows. */
 #include "lines.h"
+#include "scan.h"
 #include "properties.h"
 #include "styles.h"
 #include "printer.h"
@@ -468,7 +469,13 @@ static void find_end(LineBreaker *breaker, TextLine *line) {
         int letter, width;
         if (!count) bytes = text_run(text, place, &count);
         /* Most letters are inside a word that still fits. */
-        for (; bytes && count && *bytes > ' ' && column < right_edge; ++place, ++bytes, --count) ++column;
+        if (bytes && column < right_edge) {
+            const unsigned room = (unsigned)(right_edge - column), letters = scan_word(bytes, count < room ? count : room);
+            column += (int)letters;
+            place += letters;
+            bytes += letters;
+            count -= letters;
+        }
         if (bytes && !count) bytes = text_run(text, place, &count);
         letter = bytes ? *bytes : -1;
         if (letter < 0) { /* The end of the text, or of what can be read. */
@@ -631,13 +638,25 @@ static void align_line(LineBreaker *breaker, TextLine *line, int alignment) {
     if (alignment == ALIGN_LEFT || line->break_kind) return;
     if (alignment == ALIGN_JUSTIFIED && (line->last || text_byte(&breaker->text, line->end) == LETTER_NEW_LINE)) return;
     walk_begin(&walk, line);
-    for (place = line->start; place < line->end; ++place) {
-        const int letter = text_byte(&breaker->text, place), column = walk_letter(breaker, &walk, place, letter);
-        if (letter == ' ') { if (text_end > line->start) ++spaces; continue; }
-        if (text_end == line->start) first_word = place;
+    for (place = line->start; place < line->end; ) {
+        unsigned count, letters;
+        const uint8_t *bytes = text_run(&breaker->text, place, &count);
+        const uint32_t from = place;
+        if (!bytes) break;
+        if (count > line->end - place) count = (unsigned)(line->end - place);
+        letters = scan_word(bytes, count);
+        if (letters) { /* Most letters are inside words, and one column wide. */
+            walk.plain += (int)letters;
+            place += letters;
+        } else {
+            const int letter = *bytes;
+            walk_letter(breaker, &walk, place++, letter);
+            if (letter == ' ') { if (text_end > line->start) ++spaces; continue; }
+        }
+        if (text_end == line->start) first_word = from;
         spaces_before_word = spaces;
-        text_end = place + 1;
-        text_column = column;
+        text_end = place;
+        text_column = WALK_COLUMN(&walk);
     }
     extra = line->right_edge - text_column;
     if (extra <= 0) return;
