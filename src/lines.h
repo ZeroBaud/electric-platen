@@ -38,6 +38,7 @@ typedef struct {
     uint8_t keeps;       /* KEEP_LINES if its paragraph starts here and must stay together, KEEP_NEXT if it ends here. */
     /* Rows above and below the text that belong to this line. */
     uint8_t has_notes_rule, has_border_above, has_border_below;
+    uint8_t has_column_break;          /* In Layout view the text goes on in the next column. */
     int blank_above, blank_below, outside_below; /* The last are outside the paragraph's frame. */
     int picture_rows, picture_width;   /* The box that stands for a picture, or 0. */
 } TextLine;
@@ -62,6 +63,7 @@ typedef struct {
     const uint32_t *long_pages;
     int has_page_field;      /* 1 once a line with a page's number was found. */
     char field[20];          /* The value of the field asked for last. */
+    int layout_width;        /* In Layout view the columns that the next lines may take, and then `page` is their page. 0 in Draft. */
 } LineBreaker;
 
 void lines_begin(LineBreaker *breaker, const Document *document);
@@ -71,6 +73,9 @@ void section_behind(const Document *document, uint32_t place, unsigned *number, 
 /* How the section around a place starts, as Word stores it: 0 on the same page, else on a new one. */
 unsigned section_start(const Document *document, uint32_t place);
 unsigned section_number(const Document *document, uint32_t place); /* Of the section around a place, from 1. */
+/* The stored settings of the section around a place. Returns where it ends, or 0xFFFFFFFF for the last one. */
+uint32_t section_around(const Document *document, uint32_t place, const uint8_t **bytes, size_t *length);
+int has_plain_page(const Document *document); /* 1 for a plain text, which stores no sections. */
 
 TextLine line_from(LineBreaker *breaker, uint32_t start); /* `start` must be where a line starts. */
 uint32_t line_containing(LineBreaker *breaker, uint32_t place); /* Where the line around a place starts. */

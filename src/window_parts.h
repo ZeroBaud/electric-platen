@@ -60,6 +60,9 @@ typedef struct {
     int page_width;       /* The widest section's columns. */
     int text_left, text_width; /* The part of the screen that shows the page. */
     int first_column;     /* The page's first visible column. */
+    struct LayoutView *layout; /* NULL in Draft view. Then `first_row` is the first visible row of the sheets, */
+    uint32_t first_row;
+    int line_left;        /* and this is how far the cursor's column of text is from their left edge, or 0. */
 
     /* What the bars show now, so that only what changes is drawn. A negative number is nothing. */
     long shown_letters;
@@ -68,7 +71,7 @@ typedef struct {
     unsigned shown_style_sheet; /* `shown_style` is a style of this version of a sheet. */
     unsigned shown_page, shown_total, shown_page_line;
     int ruler_preview;    /* 1 + the format the ruler shows instead of the cursor's paragraph's, or 0. */
-    int shown_ruler_format, shown_ruler_width, shown_thumb, shown_thumb_length;
+    int shown_ruler_left, shown_ruler_format, shown_ruler_width, shown_thumb, shown_thumb_length;
     char shown_message[MESSAGE_ROOM];
     size_t shown_message_length;
 } Window;
@@ -104,6 +107,7 @@ void scroll_columns(Window *window, int first); /* Makes this the first column, 
 void scroll_to_thumb(Window *window, int thumb); /* Of the vertical bar. */
 uint32_t place_at_column(Window *window, const TextLine *line, int wanted); /* The nearest place on a line. */
 void toggle_letters(Window *window, int property);
+void select_in_row(Row *row, uint32_t from, uint32_t to); /* Notes which part of a row is selected. */
 
 /* window_mouse.c */
 int window_mouse(Window *window); /* Returns a command to carry out, or COMMANDS to open the menu there. */
@@ -122,6 +126,9 @@ void styles_command(Window *window, int command); /* Apply, Record or Define Sty
 
 /* page_paint.c */
 void paint_row(Window *window, const Row *row, int screen_row);
+/* Draws a row of a column on a sheet, whose text begins at a column of the screen. `kind` is a row_kind(). */
+void paint_column_row(Window *window, const Row *row, int kind, int screen_row, int left);
+void add_digits(char *text, unsigned number);
 
 /* ruler_tabs.c */
 int ruler_mouse(Window *window, int *command); /* 0 if the mouse is busy elsewhere. */
@@ -140,6 +147,7 @@ int bar_part_under_mouse(const Window *window);
 int find_thumb(uint32_t total, uint32_t visible, uint32_t first, int track, int *length);
 void paint_ruler(Window *window);
 void paint_scroll_bars(Window *window);
+void paint_thumb(Window *window, int offset, int length); /* Draws the vertical bar if that has changed. */
 void paint_status(Window *window, int column); /* The cursor's column, from 0. */
 void paint_message(Window *window, const char *text); /* In the bottom row. */
 #endif

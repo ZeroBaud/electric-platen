@@ -95,10 +95,15 @@ Steps:
    asks. A list can be longer than memory: its text and the entries are in the scratch file, and an index is sorted there. As a list can
    move the pages it names, it is made again until the numbers stay the same, at most five times. **Differences from the C++ version:** if an
    old list has lost its last line, a new one is made, where the C++ version could replace the text up to the next list's end. The very last
-   paragraph keeps its own look when a list is added at the end. Until Layout view is built, the numbers are those of Draft view's pages,
-   also where text stands in columns.
-   Next, before several open documents: Layout view.
-4. Pages, sections, columns, headers and footnotes. **Built:** page numbers, page rules in Draft view, and paragraphs that stay together.
+   paragraph keeps its own look when a list is added at the end. The numbers are those of Layout view's
+   sheets, whichever view is on. Beside a frame at a page's end the C++ version's index could name the next page; this one doesn't.
+4. **Built:** pages, sections, columns, headers and footnotes. Draft view has page numbers, page rules and paragraphs that stay together
+   (`pages.c`). View > Layout (Ctrl+L) shows the printed sheets: columns side by side, frames with text around them, headers, footers and
+   page numbers in their places. The choice is remembered. `sheets.c` lays out sheets by the C++ version's rules, and `layout_view.c`
+   draws them and moves the cursor. Only the last two sheets are kept, and of all others where they start; most letters typed move no
+   line, and then nothing is laid out again. **Differences from the C++ version:** from page 10 on, a page number in a header keeps its
+   place beside the word before it; Page Down and Page Up move by a screen, as in Draft view, and
+   pass over screens without text.
 5. **Built:** style sheets, with Attach, Apply, Record and Define Styles. `style_sheet.c` reads and writes them, `styles.c` keeps the
    versions that undo may need, `style_files.c` knows the files, and the boxes are in `style_commands.c`, `style_boxes.c` and `style_forms.c`.
    **Better than the C++ version:** a section whose looks come from a style can be changed directly, as paragraphs can; the C++ version

@@ -1,4 +1,5 @@
-/* Draws the rows of the page in Draft view: text, frames, shading, breaks and pictures. */
+/* Draws rows of the page: text, frames, shading, breaks and pictures. In Draft view a row is as wide as the page, in Layout
+   view it is one column on a sheet. */
 #include "window_parts.h"
 #include "view_settings.h"
 #include "codepage.h"
@@ -15,19 +16,22 @@ typedef struct {
     Window *window;
     const Row *row;
     int screen_row;
+    int left, width;       /* The columns of the screen for the text, */
+    int first;             /* and which column of the text is the first of them. */
+    int page_width;        /* How wide rules are, and what must be cleared. */
+    int is_column;         /* 1 in Layout view. */
 } Painter;
 
 /* ---- Drawing at the page's columns ---- */
 
 /* Draws a letter some number of times, as far as that part of the page is visible. */
 static void fill_page(const Painter *painter, int column, int count, uint32_t letter, Colors colors) {
-    const Window *window = painter->window;
-    int hidden = window->first_column - column;
+    int hidden = painter->first - column;
     if (hidden > 0) { column += hidden; count -= hidden; }
-    column -= window->first_column;
-    if (count > window->text_width - column) count = window->text_width - column;
-    if (count == 1) screen_letter(painter->screen_row, window->text_left + column, letter, colors);
-    else if (count > 0) screen_fill(painter->screen_row, window->text_left + column, count, letter, colors);
+    column -= painter->first;
+    if (count > painter->width - column) count = painter->width - column;
+    if (count == 1) screen_letter(painter->screen_row, painter->left + column, letter, colors);
+    else if (count > 0) screen_fill(painter->screen_row, painter->left + column, count, letter, colors);
 }
 
 /* Draws a text of plain letters. */
@@ -37,18 +41,16 @@ static void write_page(const Painter *painter, int column, const char *text, Col
 
 /* Shades what is drawn between two columns. */
 static void shade_page(const Painter *painter, int from, int to, int percent) {
-    const Window *window = painter->window;
-    from -= window->first_column;
-    to -= window->first_column;
+    from -= painter->first;
+    to -= painter->first;
     if (from < 0) from = 0;
-    if (to > window->text_width) to = window->text_width;
-    if (from < to) screen_shade(painter->screen_row, window->text_left + from, to - from, percent);
+    if (to > painter->width) to = painter->width;
+    if (from < to) screen_shade(painter->screen_row, painter->left + from, to - from, percent);
 }
 
 /* Draws bytes of the document, which are all ordinary letters. */
 static void put_bytes(const Painter *painter, int column, const uint8_t *bytes, unsigned count, Colors colors) {
-    const Window *window = painter->window;
-    const int hidden = window->first_column - column;
+    const int hidden = painter->first - column;
     int room;
     if (hidden > 0) {
         if ((unsigned)hidden >= count) return;
@@ -56,19 +58,18 @@ static void put_bytes(const Painter *painter, int column, const uint8_t *bytes, 
         bytes += hidden;
         count -= (unsigned)hidden;
     }
-    column -= window->first_column;
-    room = window->text_width - column;
+    column -= painter->first;
+    room = painter->width - column;
     if (room <= 0) return;
     if (count > (unsigned)room) count = (unsigned)room;
-    screen_bytes(painter->screen_row, window->text_left + column, bytes, count, window->editor->document.code_page, colors);
+    screen_bytes(painter->screen_row, painter->left + column, bytes, count, painter->window->editor->document.code_page, colors);
 }
 
 /* Draws the side of a frame. It may stand one column outside the page's text. */
 static void put_stroke(const Painter *painter, int column, uint32_t letter, Colors colors) {
-    const Window *window = painter->window;
-    column -= window->first_column;
-    if (column >= -1 && column < window->text_width)
-        screen_letter(painter->screen_row, window->text_left + column, letter, colors);
+    column -= painter->first;
+    if (column >= -1 && column < painter->width && (!painter->is_column || painter->left + column > 0))
+        screen_letter(painter->screen_row, painter->left + column, letter, colors);
 }
 
 /* ---- Letters ---- */
@@ -199,7 +200,7 @@ static int paint_letters(const Painter *painter) {
 /* ---- Rules ---- */
 
 /* Adds a number to the end of a text. */
-static void add_number(char *text, unsigned number) {
+void add_digits(char *text, unsigned number) {
     char digits[6];
     int count = 0;
     text += strlen(text);
@@ -211,20 +212,19 @@ static void add_number(char *text, unsigned number) {
 /* Draws a rule across the page with a label, near its right end or in the middle of the visible part. */
 static void paint_rule(const Painter *painter, uint32_t stroke, const char *label, int in_middle, Colors colors) {
     enum { RULE_BEHIND_LABEL = 3 };
-    const Window *window = painter->window;
     const int length = (int)strlen(label);
-    int width = window->page_width, column;
+    int width = painter->page_width, column;
     if (width < length + RULE_BEHIND_LABEL) width = length + RULE_BEHIND_LABEL;
     column = width - length - RULE_BEHIND_LABEL;
     if (in_middle) {
-        int visible = width - window->first_column;
-        if (visible > window->text_width) visible = window->text_width;
-        column = window->first_column + (visible > length ? (visible - length) / 2 : 0);
+        int visible = width - painter->first;
+        if (visible > painter->width) visible = painter->width;
+        column = painter->first + (visible > length ? (visible - length) / 2 : 0);
     }
     fill_page(painter, 0, column, stroke, colors);
     write_page(painter, column, label, colors);
     fill_page(painter, column + length, width - column - length, stroke, colors);
-    fill_page(painter, width, window->page_width + 1 - width, ' ', color_for(COLOR_PAGE));
+    fill_page(painter, width, painter->page_width + 1 - width, ' ', color_for(COLOR_PAGE));
 }
 
 /* Draws a page or section break. */
@@ -240,15 +240,16 @@ static void paint_break(const Painter *painter) {
     section_behind(document, row->line.end, &number, &columns);
     if (row->line.end >= document->length) {
         strcpy(label, " End of section ");
-        add_number(label, number - 1);
+        add_digits(label, number - 1);
     } else {
         strcpy(label, " Section ");
-        add_number(label, number);
+        add_digits(label, number);
         strcat(label, ": ");
-        add_number(label, columns);
+        add_digits(label, columns);
         strcat(label, columns == 1 ? " column" : " columns");
     }
     strcat(label, " ");
+    if (painter->is_column && (int)strlen(label) + 2 > painter->page_width && strchr(label, ':')) strcpy(strchr(label, ':'), " ");
     paint_rule(painter, 0x2550, label, 1, colors);
 }
 
@@ -272,7 +273,7 @@ static void paint_frame(const Painter *painter, const ParagraphShape *shape, int
     if (is_rule) {
         fill_page(painter, 0, left, ' ', color_for(COLOR_PAGE));
         fill_page(painter, left, right - left, is_solid ? (is_top ? 0x2584 : 0x2580) : strokes[ACROSS], colors);
-        fill_page(painter, right, painter->window->page_width + 1 - right, ' ', color_for(COLOR_PAGE));
+        fill_page(painter, right, painter->page_width + 1 - right, ' ', color_for(COLOR_PAGE));
         for (number = 0; number < shape->tab_count && !is_solid; ++number) {
             const ScreenTab *tab = &shape->tabs[number];
             if (tab->kind == TAB_BAR && tab->column >= left && tab->column < right)
@@ -390,7 +391,7 @@ static void paint_picture(const Painter *painter) {
     const uint16_t *strokes = frame_strokes[0];
     Colors colors = color_for(COLOR_PAGE);
     fill_page(painter, 0, left, ' ', colors);
-    fill_page(painter, right + 1, painter->window->page_width - right, ' ', colors);
+    fill_page(painter, right + 1, painter->page_width - right, ' ', colors);
     if (row->selected_from < row->selected_to) colors = color_reversed(colors);
     fill_page(painter, left, width, is_top || is_bottom ? strokes[ACROSS] : ' ', colors);
     fill_page(painter, left, 1, strokes[is_top ? TOP_LEFT : is_bottom ? BOTTOM_LEFT : SIDE], colors);
@@ -424,7 +425,7 @@ static void paint_text(const Painter *painter, int kind) {
             fill_page(painter, column++, 1, 0x00B6, row->selected_mark ? color_reversed(empty) : empty);
         else if (row->selected_mark) fill_page(painter, column++, 1, ' ', color_reversed(empty));
     }
-    fill_page(painter, column, painter->window->first_column + painter->window->text_width - column, ' ', empty);
+    fill_page(painter, column, painter->first + painter->width - column, ' ', empty);
 }
 
 /* Draws the window's left edge, and clears what is outside the page. */
@@ -436,6 +437,17 @@ static void paint_margins(const Window *window, const Row *row, int screen_row, 
     screen_fill(screen_row, right, window->width - (view_settings.window_borders || view_settings.vertical_scroll) - right, ' ', empty);
 }
 
+/* Draws the parts of a row that belong to its text. */
+static void paint_parts(const Painter *painter, const ParagraphShape *shape, int kind) {
+    if (kind == ROW_NOTES_RULE) { paint_rule(painter, 0x2500, " Footnotes ", 1, color_for(COLOR_RULE)); return; }
+    if (kind == ROW_TEXT && painter->row->line.break_kind) { paint_break(painter); return; }
+    if (kind == ROW_PICTURE) paint_picture(painter);
+    else if (kind != ROW_BORDER_ABOVE && kind != ROW_BORDER_BELOW) paint_text(painter, kind);
+    if (kind != ROW_OUTSIDE && shape->border_sides) paint_frame(painter, shape, kind);
+    if (kind == ROW_TEXT) paint_bar_tabs(painter, shape);
+    if (kind != ROW_OUTSIDE && shape->shading) paint_shading(painter, shape);
+}
+
 void paint_row(Window *window, const Row *row, int screen_row) {
     const int kind = row->is_empty ? ROW_OUTSIDE : row_kind(&row->line, row->part);
     ParagraphShape shape;
@@ -444,6 +456,10 @@ void paint_row(Window *window, const Row *row, int screen_row) {
     painter.window = window;
     painter.row = row;
     painter.screen_row = screen_row;
+    painter.left = window->text_left;
+    painter.width = window->text_width;
+    painter.first = window->first_column;
+    painter.page_width = window->page_width;
     if (row->is_empty) {
         paint_margins(window, row, screen_row, 0);
         screen_fill(screen_row, window->text_left, window->text_width, ' ', color_for(COLOR_PAGE));
@@ -453,7 +469,7 @@ void paint_row(Window *window, const Row *row, int screen_row) {
     if (row->is_page_rule) {
         char label[16];
         strcpy(label, " page ");
-        add_number(label, row->page);
+        add_digits(label, row->page);
         strcat(label, " ");
         paint_margins(window, row, screen_row, 0);
         paint_rule(&painter, 0x2500, label, 0, color_for(COLOR_RULE));
@@ -461,11 +477,27 @@ void paint_row(Window *window, const Row *row, int screen_row) {
     }
     shape = *paragraph_shape(&window->breaker, row->line.format);
     paint_margins(window, row, screen_row, shape.running);
-    if (kind == ROW_NOTES_RULE) { paint_rule(&painter, 0x2500, " Footnotes ", 1, color_for(COLOR_RULE)); return; }
-    if (kind == ROW_TEXT && row->line.break_kind) { paint_break(&painter); return; }
-    if (kind == ROW_PICTURE) paint_picture(&painter);
-    else if (kind != ROW_BORDER_ABOVE && kind != ROW_BORDER_BELOW) paint_text(&painter, kind);
-    if (kind != ROW_OUTSIDE && shape.border_sides) paint_frame(&painter, &shape, kind);
-    if (kind == ROW_TEXT) paint_bar_tabs(&painter, &shape);
-    if (kind != ROW_OUTSIDE && shape.shading) paint_shading(&painter, &shape);
+    paint_parts(&painter, &shape, kind);
+}
+
+void paint_column_row(Window *window, const Row *row, int kind, int screen_row, int left) {
+    const int window_end = window->width - 1; /* The scroll bar's column. */
+    ParagraphShape shape;
+    Painter painter;
+    int right = left + row->line.page_width + 1;
+    memset(&painter, 0, sizeof painter);
+    painter.window = window;
+    painter.row = row;
+    painter.screen_row = screen_row;
+    painter.page_width = row->line.page_width;
+    painter.is_column = 1;
+    if (right > window_end) right = window_end;
+    painter.first = left < 1 ? 1 - left : 0;
+    painter.left = left + painter.first;
+    painter.width = right - painter.left;
+    if (painter.width <= 0) return;
+    window->breaker.page = row->page;
+    shape = *paragraph_shape(&window->breaker, row->line.format);
+    if (painter.left > 1) screen_fill(screen_row, painter.left - 1, 1, ' ', color_for(COLOR_PAGE)); /* For the side of a frame. */
+    paint_parts(&painter, &shape, kind);
 }

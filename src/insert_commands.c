@@ -163,7 +163,9 @@ static void list_command(Window *window, int kind) {
     ListLook look;
     if (!list_box(&backdrop, window->editor, kind, &look)) return;
     redraw_all(window);
-    show_insertion(window, make_list(window->editor, &window->cursor, kind, &look, &window->pages), old_length);
+    paint_message(window, "Working out the pages..."); /* A long document takes a while. */
+    screen_show();
+    show_insertion(window, make_list(window->editor, &window->cursor, kind, &look), old_length);
 }
 
 void insert_command(Window *window, int command) {

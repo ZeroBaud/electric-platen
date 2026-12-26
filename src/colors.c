@@ -45,3 +45,13 @@ Colors color_for(int use) { return pairs[chosen][use]; }
 Colors color_reversed(Colors colors) {
     return (Colors)((colors & ~0xFF) | (colors >> 4 & 15) | (colors & 15) << 4);
 }
+
+int color_has_desk(void) {
+    enum { CLEAR_DIFFERENCE = 36 }; /* Of 255, in red, green or blue. */
+    const int page = color_for(COLOR_PAGE) >> 4 & 15;
+    int part;
+    if (color_attributes || !page) return 0;
+    if (!chosen) return 1;
+    for (part = 0; part < 3; ++part) if (wanted_colors[page][part] - wanted_colors[0][part] >= CLEAR_DIFFERENCE) return 1;
+    return 0;
+}

@@ -10,10 +10,12 @@ enum { WORD_PAGE = 128, RUN_SIZE = 6, RUNS_START = 4, RUN_COUNT_PLACE = 127, POS
 
 /* ---- The formats in a Word file ---- */
 
-/* The run found last in each of a file's two tables. Text is mostly asked for in order. */
+/* The run found last in each of a file's two tables, and the page it is on. Text is mostly asked for in order. */
 typedef struct {
     uint32_t from, until, page;
+    uint32_t page_from, page_until; /* The places which that page covers. Both are 0 if that isn't known. */
     uint16_t format;
+    uint8_t next_run;               /* The number of the run behind it on that page, or 0 if that isn't known. */
 } FoundRun;
 static FormatPlaces places_of[MOST_FILES];
 static FoundRun found_runs[MOST_FILES][2];
@@ -42,7 +44,7 @@ static uint32_t page_start(int file, uint32_t page) {
 }
 
 /* The page of a table that covers a place: the last one that begins at or before it. */
-static uint32_t find_page(int file, int table, uint32_t place) {
+static uint32_t search_page(int file, int table, uint32_t place) {
     const FormatPlaces *places = &places_of[file];
     uint32_t low = places->first_page[table], high = places->after_pages[table];
     const uint32_t guess = found_runs[file][table].page;
@@ -57,6 +59,17 @@ static uint32_t find_page(int file, int table, uint32_t place) {
         if (page_start(file, middle) <= place) low = middle; else high = middle;
     }
     return low;
+}
+
+/* Makes the page that covers a place the one found last. Mostly it is already. */
+static void find_page(int file, int table, uint32_t place) {
+    FoundRun *found = &found_runs[file][table];
+    if (place >= found->page_from && place < found->page_until) return;
+    found->page = search_page(file, table, place);
+    found->page_from = page_start(file, found->page);
+    found->page_until = found->page + 1 < places_of[file].after_pages[table] ? page_start(file, found->page + 1) : 0xFFFFFFFFul;
+    if (!found->page_from) found->page_until = 0; /* It couldn't be read: text never begins at 0. */
+    found->next_run = 0;
 }
 
 /* The length of the format at a place on a page. Word stores a positioned paragraph's format as 108 bytes but gives 102
@@ -87,10 +100,15 @@ static int format_on_page(const uint8_t *page, unsigned run, int table) {
 /* Finds the run that covers a place on a page. Returns 0 if the page is damaged, or no run goes that far. */
 static int find_run(const uint8_t *page, int table, uint32_t place, FoundRun *found) {
     const unsigned count = page[RUN_COUNT_PLACE];
-    unsigned run;
+    unsigned run = 0;
     uint32_t start = number32(page);
     if (RUNS_START + count * RUN_SIZE > RUN_COUNT_PLACE) return 0;
-    for (run = 0; run < count; ++run) {
+    if (found->next_run && place >= found->until) {
+        run = found->next_run; /* The runs up to there were looked at before. */
+        start = found->until;
+    }
+    found->next_run = 0;
+    for (; run < count; ++run) {
         const uint32_t end = number32(page + RUNS_START + RUN_SIZE * run);
         if (end <= start) return 0;
         if (place < end) {
@@ -98,6 +116,7 @@ static int find_run(const uint8_t *page, int table, uint32_t place, FoundRun *fo
             found->from = start;
             found->until = end;
             found->format = (uint16_t)(number < 0 ? 0 : number);
+            if (number >= 0) found->next_run = (uint8_t)(run + 1);
             return number >= 0;
         }
         start = end;
@@ -114,19 +133,22 @@ unsigned stored_format(int file, int table, uint32_t place, uint32_t *from, uint
         *until = found->until;
         return found->format;
     }
-    found->from = place;
-    found->until = place + 1;
     found->format = 0;
     if (places->first_page[table] < places->after_pages[table]) {
-        found->page = find_page(file, table, place);
+        find_page(file, table, place);
         if (!store_read(file, found->page * WORD_PAGE, page, sizeof page) || !find_run(page, table, place, found)) {
             /* Behind the text nothing needs to be stored. */
             if (place < places->text_end) has_damage = 1;
             if (found->until <= place || found->from > place) { found->from = place; found->until = place + 1; }
             found->format = 0;
+            found->next_run = 0;
         }
-    } else if (place < places->text_end) has_damage = 1;
-    else if (!places->text_end) { found->from = 0; found->until = 0xFFFFFFFFul; } /* Plain text has no formats. */
+    } else {
+        found->from = place;
+        found->until = place + 1;
+        if (place < places->text_end) has_damage = 1;
+        else if (!places->text_end) { found->from = 0; found->until = 0xFFFFFFFFul; } /* Plain text has no formats. */
+    }
     *from = found->from;
     *until = found->until;
     return found->format;

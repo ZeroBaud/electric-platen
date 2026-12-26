@@ -13,7 +13,7 @@ import tempfile
 import time
 
 CORE = 'utf8 memory store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files settings view_settings view_file colors color_math color_file folder_linux edit search insert picture_file entries'.split()
-WINDOW = 'mouse dialog drop_list file_commands lines pages lists menu box form_fields printer font_lists format_box paragraph_boxes section_boxes ruler_tabs insert_boxes list_boxes insert_commands style_commands style_boxes style_forms color_box preferences start_screen bars page_paint window window_mouse search_commands'.split()
+WINDOW = 'mouse dialog drop_list file_commands lines sheets layout_view pages lists menu box form_fields printer font_lists format_box paragraph_boxes section_boxes ruler_tabs insert_boxes list_boxes insert_commands style_commands style_boxes style_forms color_box preferences start_screen bars page_paint window window_mouse search_commands'.split()
 FLAGS = '-std=c99 -D_XOPEN_SOURCE=700 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-pie -no-pie'.split()
 
 
@@ -171,8 +171,10 @@ def main():
             tasks = [(link_program, (compiler, 'tests/%s.c' % name, work / name, core)) for name in names]
             tasks.append((link_program, (compiler, 'tests/pages_check.c', work / 'pages_check',
                           core + [objects['src', part] for part in ('lines', 'pages')])))
+            tasks.append((link_program, (compiler, 'tests/sheets_check.c', work / 'sheets_check',
+                          core + [objects['src', part] for part in ('lines', 'sheets')])))
             tasks.append((link_program, (compiler, 'tests/edit_check.c', work / 'edit_check',
-                          core + [objects['src', part] for part in ('lines', 'pages', 'lists')])))
+                          core + [objects['src', part] for part in ('lines', 'sheets', 'lists')])))
             tasks.append((link_program, (compiler, 'tests/window_check.c', work / 'window_check',
                           core + [objects['src', part] for part in WINDOW])))
             tasks.append((link_program, (compiler, 'tests/preferences_check.c', work / 'preferences_check',
@@ -222,6 +224,8 @@ def main():
                 if Path(path).exists():
                     for seed in ('1', '2'):
                         tasks.append((expect_same, (work / 'pages_check', [path, seed])))
+                    for seed in ('1', '2', '3'):
+                        tasks.append((expect_same, (work / 'sheets_check', [path, seed])))
             # The long document has page numbers of one to three digits.
             for seed in ('1', '2', '3'):
                 tasks.append((expect_same, (work / 'pages_check', ['demos/SHOPBOOK.DOC', seed, '300'])))

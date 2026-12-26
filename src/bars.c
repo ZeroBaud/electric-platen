@@ -1,5 +1,6 @@
 /* Draws what stands around the page: ribbon, title, ruler, scroll bars, status line and help line. */
 #include "window_parts.h"
+#include "layout_view.h"
 #include "menu.h"
 #include "properties.h"
 #include "screen.h"
@@ -19,16 +20,6 @@ static void write_text(int row, int column, const char *text, int room, Colors c
     if (length > 0) screen_write(row, column, text, (size_t)length, colors);
 }
 
-/* Adds a number to the end of a text. */
-static void add_number(char *text, unsigned number) {
-    char digits[6];
-    int count = 0;
-    text += strlen(text);
-    do { digits[count++] = (char)('0' + number % 10); number /= 10; } while (number);
-    while (count) *text++ = digits[--count];
-    *text = 0;
-}
-
 /* ---- The window ---- */
 
 void place_bars(Window *window) {
@@ -44,6 +35,7 @@ void place_bars(Window *window) {
     window->text_top = row;
     window->status_row = window->has_status_bar ? bottom-- : -1;
     window->row_count = bottom - row + 1 - (edge || view_settings.horizontal_scroll);
+    if (window->layout) { layout_place(window); return; }
     window->page_width = widest_section(&window->editor->document);
     /* The page stands in the middle, with a column more for the cursor behind a full line. */
     window->text_width = window->page_width + 1 < room ? window->page_width + 1 : room;
@@ -82,7 +74,8 @@ void paint_empty_window(Window *window) {
     for (row = 0; row < window->height; ++row) screen_fill(row,0,window->width,' ',color_for(COLOR_PAGE));
     if (view_settings.menu) menu_bar_draw();
     if (view_settings.window_borders || view_settings.horizontal_scroll) screen_fill(bottom, 0, window->width, ' ', color_for(COLOR_PAGE));
-    if (view_settings.window_borders) screen_letter(bottom, 0, 0x258F, color_for(COLOR_PAGE));
+    if (window->layout) layout_forget_screen(window);
+    else if (view_settings.window_borders) screen_letter(bottom, 0, 0x258F, color_for(COLOR_PAGE));
     paint_horizontal_bar(window);
     if (view_settings.message_bar) screen_fill(window->height - 1, 0, window->width, ' ', color_for(COLOR_MESSAGE));
     window->shown_unsaved = window->shown_alignment = window->shown_style = window->shown_column = NOTHING_SHOWN;
@@ -90,13 +83,9 @@ void paint_empty_window(Window *window) {
     window->shown_message_length = 0;
 }
 
-/* The row's bytes are what a thumb is worked out from: counting rows would mean reading the whole document. */
-void paint_scroll_bars(Window *window) {
+void paint_thumb(Window *window, int offset, int length) {
     const int track = window->row_count - 2, column = window->width - 1;
-    int number = window->row_count - 1, length, offset, cell;
-    if (!view_settings.vertical_scroll) return;
-    while (number && window->rows[number].is_empty) --number;
-    offset = find_thumb(window->editor->document.length, window->rows[number].line.next - window->top, window->top, track, &length);
+    int cell;
     if (offset == window->shown_thumb && length == window->shown_thumb_length) return;
     window->shown_thumb = offset;
     window->shown_thumb_length = length;
@@ -105,6 +94,16 @@ void paint_scroll_bars(Window *window) {
         screen_letter(window->text_top + 1 + cell, column, ' ', cell >= offset && cell < offset + length ?
                       color_reversed(color_for(COLOR_FRAME)) : color_for(COLOR_BUTTON));
     screen_letter(window->text_top + window->row_count - 1, column, 0x2193, color_for(COLOR_FRAME));
+}
+
+/* The row's bytes are what a thumb is worked out from: counting rows would mean reading the whole document. */
+void paint_scroll_bars(Window *window) {
+    int number = window->row_count - 1, length, offset;
+    if (!view_settings.vertical_scroll) return;
+    if (window->layout) { layout_paint_scroll_bar(window); return; }
+    while (number && window->rows[number].is_empty) --number;
+    offset = find_thumb(window->editor->document.length, window->rows[number].line.next - window->top, window->top, window->row_count - 2, &length);
+    paint_thumb(window, offset, length);
 }
 
 /* Shows the document's name, with a star if it has unsaved changes. */
@@ -160,7 +159,7 @@ static void paint_font(Window *window, const int *values) {
     paint_field(row, FONT_BOX, width + 1, text);
     screen_write(row, FONT_BOX + width + 4, "Size", 4, color_for(COLOR_RIBBON));
     *text = 0;
-    add_number(text, (unsigned)values[SIZE_HALF_POINTS] / 2);
+    add_digits(text, (unsigned)values[SIZE_HALF_POINTS] / 2);
     strcat(text, values[SIZE_HALF_POINTS] % 2 ? ".5 pt" : " pt");
     paint_field(row, FONT_BOX + width + 10, 11, text);
 }
@@ -221,20 +220,23 @@ void paint_ruler(Window *window) {
     const TextLine *line = &window->rows[window->cursor_row].line;
     const int format = window->ruler_preview ? window->ruler_preview - 1 : (int)line->format;
     const ParagraphShape *shape;
+    /* In Layout view the ruler stands over the cursor's column of text. */
+    const int first = window->first_column - window->line_left;
     int column, number;
-    if (!window->has_ruler || (window->shown_ruler_format == format && window->shown_ruler_width == line->page_width)) return;
+    if (!window->has_ruler || (window->shown_ruler_format == format && window->shown_ruler_width == line->page_width && window->shown_ruler_left == window->line_left)) return;
+    window->shown_ruler_left = window->line_left;
     window->shown_ruler_format = format;
     window->shown_ruler_width = line->page_width;
     screen_fill(window->ruler_row, 0, window->width, ' ', color_for(COLOR_PAGE));
-    if (view_settings.window_borders) screen_letter(window->ruler_row, 0, 0x258F, color_for(COLOR_PAGE));
+    if (view_settings.window_borders && !window->layout) screen_letter(window->ruler_row, 0, 0x258F, color_for(COLOR_PAGE));
     screen_fill(window->ruler_row, window->text_left, window->text_width, ' ', color_for(COLOR_RULER));
-    for (column = window->first_column; column <= line->page_width && column < window->first_column + window->text_width; ++column)
-        screen_letter(window->ruler_row, window->text_left + column - window->first_column, ruler_mark(column, line->page_width), color_for(COLOR_RULER));
+    for (column = first > 0 ? first : 0; column <= line->page_width && column < first + window->text_width; ++column)
+        screen_letter(window->ruler_row, window->text_left + column - first, ruler_mark(column, line->page_width), color_for(COLOR_RULER));
     shape = paragraph_shape(&window->breaker, (unsigned)format);
     for (number = 0; number < shape->tab_count; ++number) {
         column = shape->tabs[number].column;
         if (column <= 0 || column >= line->page_width || shape->tabs[number].kind > TAB_BAR) continue;
-        column -= window->first_column;
+        column -= first;
         if (column >= 0 && column < window->text_width)
             screen_letter(window->ruler_row, window->text_left + column, stops[shape->tabs[number].kind], color_for(COLOR_RULER));
     }
@@ -252,7 +254,7 @@ static void name_style(char *text, size_t room, const StyleSheet *sheet, int cod
         return;
     }
     strcpy(text, *name ? name : "Style ");
-    if (!*name) add_number(text, (unsigned)code);
+    if (!*name) add_digits(text, (unsigned)code);
 }
 
 /* Draws the field with the style of the cursor's paragraph. */
@@ -274,7 +276,7 @@ static void paint_style(Window *window) {
 
 /* Adds a number, or a question mark while it isn't known. */
 static void add_known(char *text, unsigned number) {
-    if (number) add_number(text, number); else strcat(text, "?");
+    if (number) add_digits(text, number); else strcat(text, "?");
 }
 
 /* Writes the printer's name at the right, or as much of it as fits behind the style. */
@@ -299,7 +301,8 @@ void paint_status(Window *window, int column) {
         screen_fill(window->status_row, 0, window->width, ' ', color_for(COLOR_STATUS));
         paint_printer(window);
     }
-    if (column != window->shown_column || row->page != window->shown_page || total != window->shown_total || row->page_line != window->shown_page_line) {
+    if (window->layout) layout_paint_status(window, column);
+    else if (column != window->shown_column || row->page != window->shown_page || total != window->shown_total || row->page_line != window->shown_page_line) {
         strcpy(text, "Page ");
         add_known(text, row->page);
         strcat(text, " of ");
@@ -307,7 +310,7 @@ void paint_status(Window *window, int column) {
         rule = strlen(text) + 3;
         if (view_settings.line_numbers) { strcat(text, "     Line "); add_known(text, row->page_line); }
         strcat(text, "   Col ");
-        add_number(text, (unsigned)column + 1);
+        add_digits(text, (unsigned)column + 1);
         while (strlen(text) < PLACE_WIDTH) strcat(text, " ");
         screen_write(window->status_row, PLACE_LEFT, text, PLACE_WIDTH, color_for(COLOR_STATUS));
         if (view_settings.line_numbers) screen_letter(window->status_row, PLACE_LEFT + (int)rule, 0x2502, color_for(COLOR_STATUS));
