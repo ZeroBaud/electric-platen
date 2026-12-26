@@ -20,6 +20,7 @@
 enum { EDGE = 6 };         /* Dots around a page. */
 enum { MOST_SHOWN = 8 };   /* Pages. */
 enum { LEAVE, GO_ON, BEGIN_ANEW, FAILED };
+static const char no_memory[] = "there isn't enough memory for pictures";
 
 /* A page in view. */
 typedef struct {
@@ -35,6 +36,7 @@ typedef struct {
     int32_t scale;         /* The dots for the widest page. */
     int32_t place;         /* Twips from the first page's top to the window's. */
     unsigned page;         /* The one that takes up the middle. */
+    unsigned strip_bytes;  /* For the dots of a strip. */
     char path[PATH_ROOM];  /* Of a picture. */
     const char *problem;
 } GraphicView;
@@ -106,7 +108,7 @@ static int list_pages(GraphicView *view, ShownPage *shown) {
         memset(next, 0, sizeof *next);
         if (!print_paper(preview->pages, page, &next->paper_width, &next->paper_height)) break;
         page_list_record(&next->list, preview->pages, page, from > 0 ? from : 0, until);
-        if (next->list.has_failed) view->problem = "there isn't enough memory for pictures";
+        if (next->list.has_failed) view->problem = no_memory;
         next->width = dots_of(view, next->paper_width);
         next->left = (view->width - next->width) / 2;
         next->top = view->bar + EDGE + dots_of(view, top_of(view, page) - view->place);
@@ -123,7 +125,7 @@ static const char *keys_of(const GraphicView *view) {
 static void draw_bars(const GraphicView *view) {
     enum { GRAY = 13, SIZE = 12, FOOT = 5, MARGIN = 8 };
     const int32_t bottom = view->bar + view->height;
-    char text[96] = "Print Preview: ", place[32];
+    char text[96] = "Print Preview: ", place[PLACE_ROOM];
     page_image_bar(view->image, 0, view->bar, GRAY);
     page_image_bar(view->image, bottom, bottom + view->bar, GRAY);
     append_text(text, sizeof text, file_name(view->preview->window->path));
@@ -147,7 +149,7 @@ static void draw_strips(GraphicView *view, const ShownPage *shown, int count, in
         }
         if (view->bar) draw_bars(view);
         if (page_image_has_colors(view->image)) graphic_use_colors();
-        if (page_image_failed(view->image)) view->problem = "there isn't enough memory for pictures";
+        if (page_image_failed(view->image)) view->problem = no_memory;
         else if (!graphic_show(row, rows, page_image_dots(view->image))) view->problem = "the screen didn't take the picture";
     }
 }
@@ -156,7 +158,7 @@ static void draw_strips(GraphicView *view, const ShownPage *shown, int count, in
 static void draw_view(GraphicView *view) {
     ShownPage *shown = memory_resize(NULL, MOST_SHOWN * sizeof *shown);
     int count, number;
-    if (!shown) { view->problem = "there isn't enough memory for pictures"; return; }
+    if (!shown) { view->problem = no_memory; return; }
     count = list_pages(view, shown);
     draw_strips(view, shown, count, 0, view->height + 2 * view->bar);
     for (number = 0; number < count; ++number) page_list_free(&shown[number].list);
@@ -168,6 +170,54 @@ static void show_place(GraphicView *view) {
     if (view->bar) { draw_strips(view, NULL, 0, 0, view->bar); return; }
     preview_bars(view->preview, view->page, keys_of(view));
     screen_show();
+}
+
+/* Draws and shows the box that says how many pages are counted, over the middle of a picture without rows of text. */
+static void show_counting(GraphicView *view) {
+    enum { WIDTH = 304, HEIGHT = 88, TITLE = 24, SIZE = 14, INSIDE = 16, EDGES = 2 };
+    const int left = (view->width - WIDTH) / 16 * 8, top = view->bar + (view->height - HEIGHT) / 2, until = top + HEIGHT;
+    const int step = page_image_rows(view->image);
+    char text[PLACE_ROOM];
+    int row;
+    preview_counted_text(view->preview, text);
+    for (row = top; row < until && !view->problem; row += step) {
+        const int rows = until - row < step ? until - row : step;
+        const PrintOutput *output;
+        PrintShade shade;
+        page_image_strip(view->image, row, rows);
+        /* A page as large as the screen, so that its twips are dots. */
+        output = page_image_page(view->image, 0, 0, view->width, view->width, view->height + 2 * view->bar);
+        shade.left = left; shade.width = WIDTH; shade.top = top; shade.height = HEIGHT; shade.percent = 100;
+        output->shade(output->context, &shade);
+        shade.left += EDGES; shade.width -= 2 * EDGES; shade.top += EDGES; shade.height = TITLE - 2 * EDGES; shade.percent = 25;
+        output->shade(output->context, &shade);
+        shade.top = top + TITLE; shade.height = HEIGHT - TITLE - EDGES; shade.percent = 0;
+        output->shade(output->context, &shade);
+        page_image_write(view->image, "Counting the pages", left + INSIDE, top + TITLE - 8, SIZE, 1);
+        page_image_write(view->image, text, left + INSIDE, top + TITLE + 24, SIZE, 0);
+        page_image_write(view->image, "Esc  Cancel", left + INSIDE, top + TITLE + 50, SIZE, 0);
+        if (page_image_failed(view->image)) view->problem = no_memory;
+        else if (!graphic_show_part(row, rows, left, WIDTH, page_image_dots(view->image))) view->problem = "the screen didn't take the picture";
+    }
+}
+
+/* Counts all pages, with a box that says how far it is. Returns what preview_count_step() does. */
+static uint32_t count_all(GraphicView *view) {
+    uint32_t result = view->preview->is_counted;
+    int height, width, row;
+    if (result) return result;
+    if (view->bar) {
+        while (!result && !view->problem) {
+            show_counting(view); /* If that fails, the pages are drawn again, or shown as text. */
+            result = preview_count_step(view->preview);
+        }
+        return result;
+    }
+    result = preview_count_all(view->preview);
+    screen_size(&height, &width);
+    for (row = 1; row < height - 1; ++row) screen_fill(row, 0, width, ' ', color_for(COLOR_PAGE));
+    graphic_forget(); /* The box took away a part of the picture. */
+    return result;
 }
 
 /* ---- Keys ---- */
@@ -194,9 +244,9 @@ static int use_key(GraphicView *view, uint32_t key) {
     if (key == KEY_PAGE_DOWN || key == ' ') turn(view, 1);
     if (key == KEY_HOME) view->place = 0;
     if (key == KEY_END) {
-        if (view->bar) preview_count(view->preview, (unsigned)-1, 1);
-        else preview_count_all(view->preview);
-        view->place = top_of(view, view->preview->count - 1);
+        const uint32_t counted = count_all(view);
+        if (counted == KEY_RESIZED) return BEGIN_ANEW;
+        if (counted == 1) view->place = top_of(view, view->preview->count - 1);
     }
     if (key == 'w' || key == 'W') {
         view->is_whole = !view->is_whole;
@@ -204,6 +254,30 @@ static int use_key(GraphicView *view, uint32_t key) {
         view->place = top_of(view, view->page); /* The page looked at, from its top. */
     }
     return GO_ON;
+}
+
+/* Prepares the letters and the room for a strip. Returns 0 if there isn't enough memory, or no letters. */
+static int open_image(GraphicView *view) {
+    PageImageSources sources;
+    char fonts[PATH_ROOM];
+    sources.context = view;
+    sources.shape = shape_of;
+    sources.letter_width = width_of;
+    sources.picture_path = path_of;
+    printer_font_folder(fonts, sizeof fonts);
+    page_image_close(view->image);
+    view->image = page_image_open(view->width, view->strip_bytes, LETTER_BYTES, fonts, &sources);
+    if (view->image && preview_is_quick()) page_image_quick(view->image);
+    return view->image && page_image_rows(view->image) >= graphic_step();
+}
+
+/* When memory ran out: goes on with half as much for a strip, which is only slower. Returns 0 if that can't be done. */
+static int save_memory(GraphicView *view) {
+    if (view->problem != no_memory || view->strip_bytes / 2 < (unsigned)view->width * (unsigned)graphic_step()) return 0;
+    view->strip_bytes /= 2;
+    if (!open_image(view)) return 0;
+    view->problem = NULL;
+    return 1;
 }
 
 /* Shows pages until the user leaves or the screen changes. */
@@ -215,10 +289,12 @@ static int show_pages(GraphicView *view) {
         place_view(view);
         if (!view->bar) show_place(view);
         if (!screen_key_waiting()) draw_view(view);
+        if (view->problem && save_memory(view)) continue;
         if (view->problem) return FAILED;
-        if (!view->preview->is_counted) {
-            preview_count(view->preview, (unsigned)-1, 1);
-            if (view->preview->is_counted) show_place(view);
+        while (!view->preview->is_counted && !screen_key_waiting()) {
+            preview_count(view->preview, view->preview->count + COUNT_STEP - 1, 1);
+            show_place(view);
+            if (view->problem && !save_memory(view)) return FAILED;
         }
         result = use_key(view, screen_key());
     }
@@ -228,9 +304,6 @@ static int show_pages(GraphicView *view) {
 
 /* Prepares the screen and the letters. Returns 0 if that can't be done. */
 static int open_view(GraphicView *view, const char *mode) {
-    PageImageSources sources;
-    char fonts[PATH_ROOM];
-    unsigned bytes;
     int height, width, row;
     if (!graphic_open(mode, &view->problem)) return 0;
     screen_use_mouse(graphic_covers_text() ? 0 : view_settings.mouse);
@@ -242,16 +315,9 @@ static int open_view(GraphicView *view, const char *mode) {
         for (row = 1; row < height - 1; ++row) screen_fill(row, 0, width, ' ', color_for(COLOR_PAGE));
         screen_refresh_colors(); /* All of it is sent again. */
     }
-    sources.context = view;
-    sources.shape = shape_of;
-    sources.letter_width = width_of;
-    sources.picture_path = path_of;
-    bytes = (unsigned)view->width * (unsigned)graphic_step();
-    if (bytes < STRIP_BYTES) bytes = STRIP_BYTES;
-    printer_font_folder(fonts, sizeof fonts);
-    view->image = page_image_open(view->width, bytes, LETTER_BYTES, fonts, &sources);
-    if (view->image && preview_is_quick()) page_image_quick(view->image);
-    if (view->image && page_image_rows(view->image) >= graphic_step()) return 1;
+    view->strip_bytes = (unsigned)view->width * (unsigned)graphic_step();
+    if (view->strip_bytes < STRIP_BYTES) view->strip_bytes = STRIP_BYTES;
+    if (open_image(view)) return 1;
     view->problem = "no fonts folder, or not enough memory";
     return 0;
 }
@@ -260,7 +326,7 @@ int graphic_preview(Preview *preview, const char **reason) {
     char mode[24] = "";
     int result;
     GraphicView *view = memory_resize(NULL, sizeof *view);
-    if (!view) { *reason = "there isn't enough memory for pictures"; return 0; }
+    if (!view) { *reason = no_memory; return 0; }
     settings_read("preview_screen", mode, sizeof mode);
     memset(view, 0, sizeof *view);
     view->preview = preview;

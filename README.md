@@ -7,7 +7,7 @@ saves Word for DOS (`.DOC`) documents and plain text.
 
 **[User's manual](docs/manual.md)** · **[Example documents](demos/README.md)** · **[Changes](CHANGELOG.md)** · **[What is planned](https://github.com/users/ZeroBaud/projects/5)**
 
-> Version 0.6.0. It doesn't print on paper yet, but it saves the pages as PDF. Since this version it fits an ordinary DOS PC;
+> Version 0.6.1. It doesn't print on paper yet, but it saves the pages as PDF. Since 0.6.0 it fits an ordinary DOS PC;
 > the C++ program it was converted from ended with [0.5.0](https://github.com/ZeroBaud/electric-platen/tree/v0.5.0).
 
 ## What it does
@@ -44,14 +44,14 @@ If you try it on one, please [tell us how it went](https://github.com/ZeroBaud/e
 
 Download it from the [releases page](https://github.com/ZeroBaud/electric-platen/releases/latest):
 
-- **DOS:** `ep-0.6.0-dos.zip`. Unpack it into a folder such as `C:\EP` and type `EP`.
+- **DOS:** `ep-0.6.1-dos.zip`. Unpack it into a folder such as `C:\EP` and type `EP`.
 - **Linux:** unpack the file for your computer anywhere and type `./ep` in its folder.
 
   | Computer | File |
   |---|---|
-  | PC (Intel or AMD, 64-bit) | `ep-0.6.0-linux-x86_64.tar.gz` |
-  | Raspberry Pi 3 or later with a 64-bit system, other 64-bit ARM | `ep-0.6.0-linux-aarch64.tar.gz` |
-  | Raspberry Pi 2 or later with a 32-bit system | `ep-0.6.0-linux-armhf.tar.gz` |
+  | PC (Intel or AMD, 64-bit) | `ep-0.6.1-linux-x86_64.tar.gz` |
+  | Raspberry Pi 3 or later with a 64-bit system, other 64-bit ARM | `ep-0.6.1-linux-aarch64.tar.gz` |
+  | Raspberry Pi 2 or later with a 32-bit system | `ep-0.6.1-linux-armhf.tar.gz` |
 
   On a Raspberry Pi, `getconf LONG_BIT` says whether the system has 64 or 32 bits. For a Pi 1 or the first Zero, build it yourself.
 

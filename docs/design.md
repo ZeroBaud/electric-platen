@@ -1,6 +1,6 @@
 # Electric Platen design
 
-How Electric Platen works inside, the choices behind it, and what is planned. It describes version 0.6.0.
+How Electric Platen works inside, the choices behind it, and what is planned. It describes version 0.6.1.
 To build it, see the [README](../README.md); to use it, the [manual](manual.md).
 
 - [Aims](#aims)
@@ -199,6 +199,9 @@ It knows nothing of screens or printers. Whatever shows or writes the page only 
   A newly chosen screen shows a test first and goes back by itself, because the card can't tell what the monitor can do.
 - **Linux:** Sixel pictures, if the terminal has them. In tmux it may need `allow-passthrough`; the bottom line says so.
 - Other screens show the pages as text, with every line where it will fall.
+- Pages are counted in the background, with the number so far in the top row. End waits for the count and shows it in a box.
+- Only the pages in view are kept, and where each page starts. When memory runs short, the letters and the picture kept for speed
+  are given back (`memory_short`), and then the strips get smaller.
 - Quick puts letters at whole dots and draws pictures grainy; Fine takes longer.
 
 ### Save as PDF

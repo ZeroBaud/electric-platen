@@ -201,6 +201,11 @@ int graphic_show(int row, int rows, const uint8_t *dots) {
     return !output_failed;
 }
 
+int graphic_show_part(int row, int rows, int left, int width, const uint8_t *dots) {
+    (void)row; (void)rows; (void)left; (void)width; (void)dots;
+    return 0; /* Boxes are text here. */
+}
+
 /* The caller draws its text screen anew, which also removes the pictures. */
 void graphic_close(void) { graphic_forget(); passes = 0; }
 

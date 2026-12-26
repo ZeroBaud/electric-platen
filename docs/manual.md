@@ -3,7 +3,7 @@
 ## 1. What you need
 
 Electric Platen edits one document at a time. It reads and writes Word for DOS documents and plain text.
-This manual describes version 0.6.0.
+This manual describes version 0.6.1.
 
 On DOS, use EP.EXE on a PC with at least 384 KB of memory. A mouse driver is optional.
 On Linux, use ep in a terminal with at least 80 columns and 25 rows. The terminal must support the
@@ -216,6 +216,10 @@ is an offered escape, but loses document features. Use a different name and reta
 
 File > Print Preview shows the pages as they will print. PgUp/PgDn and the arrows move, Home and End go to the first and
 last page, and W changes between the whole page and its full width. Esc closes it.
+
+In a long document the pages are counted while you look at them: the top row says how many so far, and the total when all are
+counted. End has to wait for that. A box then shows the count and goes away by itself when the last page appears; Esc stops waiting and leaves
+you on the page you were on.
 
 It needs a VGA card on DOS, or a terminal that can show Sixel pictures, and the `fonts` folder beside the program. Without them
 you see the pages as text, and the bottom line says why.

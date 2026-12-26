@@ -19,6 +19,7 @@ uint8_t nearest_page_color(uint32_t color);
    go to letters that were drawn before. NULL without memory or fonts. */
 PageImage *page_image_open(int width, unsigned budget, unsigned long kept_bytes, const char *font_folder, const PageImageSources *sources);
 void page_image_close(PageImage *image);
+int page_image_give_back(void); /* For memory_short: drops the letters kept for speed, and the open picture. Not private, because DOS may have to load it first. */
 int page_image_rows(const PageImage *image); /* The most a strip can have. */
 /* Begins a strip of the picture. Then every page in it is placed, and what is printed there handed to the output returned. */
 void page_image_strip(PageImage *image, int32_t row, int rows);
