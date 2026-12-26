@@ -17,7 +17,7 @@ enum { TERMINAL_UP = KEY_UP, TERMINAL_DOWN = KEY_DOWN,
        TERMINAL_HOME = KEY_HOME, TERMINAL_END = KEY_END,
        TERMINAL_PAGE_UP = KEY_PPAGE, TERMINAL_PAGE_DOWN = KEY_NPAGE,
        TERMINAL_RESIZED = KEY_RESIZE, TERMINAL_DELETE = KEY_DC,
-       TERMINAL_F10 = KEY_F(10), TERMINAL_F2 = KEY_F(2), TERMINAL_F3 = KEY_F(3), TERMINAL_F4 = KEY_F(4), TERMINAL_BACK_TAB = KEY_BTAB, TERMINAL_MOUSE = KEY_MOUSE,
+       TERMINAL_F10 = KEY_F(10), TERMINAL_F1 = KEY_F(1), TERMINAL_F2 = KEY_F(2), TERMINAL_F3 = KEY_F(3), TERMINAL_F4 = KEY_F(4), TERMINAL_BACK_TAB = KEY_BTAB, TERMINAL_MOUSE = KEY_MOUSE,
        TERMINAL_SHIFT_LEFT = KEY_SLEFT, TERMINAL_SHIFT_RIGHT = KEY_SRIGHT,
        TERMINAL_SHIFT_HOME = KEY_SHOME, TERMINAL_SHIFT_END = KEY_SEND,
        TERMINAL_CONTROL_HOME = 0x600, TERMINAL_CONTROL_END,
@@ -42,6 +42,7 @@ static SCREEN *terminal;
 static struct termios first_modes; /* The terminal's, before curses changed them. */
 static int has_first_modes, mouse_is_used;
 static int opened, saved_cursor = ERR, color_count, show_wanted;
+static uint8_t made_shades[SHADES][16];
 /* PC color order differs from the terminal's ANSI order. */
 static const short terminal_colors[16] = {
     0, 4, 2, 6, 1, 5, 3, 7, 8, 12, 10, 14, 9, 13, 11, 15
@@ -64,6 +65,17 @@ static short cube_color(const uint8_t *wanted) {
 
 /* The terminal's number for one of our sixteen colors. */
 static short terminal_color(int number) { return show_wanted ? cube_color(wanted_colors[number]) : terminal_colors[number]; }
+
+/* Reinstall pairs after a live colour change, including cached paragraph shades. */
+void screen_refresh_colors(void) {
+    int background, foreground;
+    if (!opened) return;
+    memset(made_shades,0,sizeof made_shades);
+    for (background = 0; background < color_count; ++background)
+        for (foreground = 0; foreground < color_count; ++foreground)
+            init_pair((short)(1+background*color_count+foreground),terminal_color(foreground),terminal_color(background));
+    clearok(stdscr,TRUE);
+}
 
 /* Ends the program for a signal. A terminal that goes on reporting the mouse would be of no use to the user. */
 static void leave_for_signal(int number) {
@@ -219,9 +231,15 @@ static attr_t real_look(Colors *colors) {
 #ifdef A_ITALIC
     if (look & LOOK_ITALIC) attributes |= A_ITALIC;
 #endif
-    if (plain == color_for(COLOR_BOLD) || plain == color_for(COLOR_UNDERLINE)) { if (look & (LOOK_BOLD | LOOK_UNDERLINE)) *colors = page; }
-    else if (look && (plain == color_reversed(color_for(COLOR_BOLD)) || plain == color_reversed(color_for(COLOR_UNDERLINE))))
+    if ((plain == color_for(COLOR_BOLD) && (color_inherited & 1)) ||
+        (plain == color_for(COLOR_UNDERLINE) && (color_inherited & 2))) { if (look & (LOOK_BOLD | LOOK_UNDERLINE)) *colors = page; }
+    else if (look && ((plain == color_reversed(color_for(COLOR_BOLD)) && (color_inherited & 1)) ||
+                     (plain == color_reversed(color_for(COLOR_UNDERLINE)) && (color_inherited & 2))))
         *colors = color_reversed(page);
+    if (color_attributes) {
+        if (look & (LOOK_HIDDEN | LOOK_RAISED_OR_SMALL)) attributes |= A_DIM;
+        if (look & (LOOK_STRIKE | LOOK_DOUBLE_UNDERLINE)) attributes |= A_UNDERLINE;
+    }
     return attributes;
 }
 
@@ -255,12 +273,11 @@ void screen_letter(int row, int column, uint32_t letter, Colors colors)
    more: it goes from a little lighter than the page to the color of the text. */
 static short shaded_pair(int foreground, int percent)
 {
-    static uint8_t made[SHADES][16];
     const Colors page = color_for(COLOR_PAGE);
     const uint8_t *ink = wanted_colors[page & 15];
     const int step = percent > 100 ? SHADES - 1 : (percent + 5) / 10;
     const short pair = (short)(1 + 16 * 16 + step * 16 + foreground);
-    if (!made[step][foreground]) {
+    if (!made_shades[step][foreground]) {
         uint8_t surface[3], start[3];
         int part, light = 0;
         for (part = 0; part < 3; ++part) {
@@ -269,7 +286,7 @@ static short shaded_pair(int foreground, int percent)
             light += surface[part] * (part == 1 ? 6 : part ? 1 : 3);
         }
         init_pair(pair, light > 1100 && foreground != (page >> 4 & 15) ? 16 : terminal_color(foreground), cube_color(surface));
-        made[step][foreground] = 1;
+        made_shades[step][foreground] = 1;
     }
     return pair;
 }
@@ -404,6 +421,7 @@ uint32_t screen_key(void)
         switch (key) {
         case TERMINAL_MOUSE: if (take_mouse()) return KEY_MOUSE; break;
         case TERMINAL_F10: return KEY_F10;
+        case TERMINAL_F1: return KEY_F1;
         case TERMINAL_F2: return KEY_F2;
         case TERMINAL_F3: return KEY_F3;
         case TERMINAL_F4: return KEY_F4;

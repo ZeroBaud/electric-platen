@@ -51,12 +51,12 @@ static void draw_frame_row(int row, int column, uint32_t left, uint32_t middle, 
 }
 
 /* Draws the box in the middle of an empty screen. */
-static void draw_box(void) {
+static void draw_box(int clears_screen) {
     int height, width, row, top, left, number;
     screen_size(&height, &width);
     top = (height - BOX_HEIGHT) / 2;
     left = (width - BOX_WIDTH) / 2;
-    for (row = 0; row < height; ++row) screen_fill(row, 0, width, ' ', color_for(COLOR_SHADOW));
+    if (clears_screen) for (row = 0; row < height; ++row) screen_fill(row, 0, width, ' ', color_for(COLOR_SHADOW));
     draw_frame_row(top, left, 0x2554, 0x2550, 0x2557);
     for (number = 0; number < LINES; ++number) {
         draw_frame_row(top + 1 + number, left, 0x2551, ' ', 0x2551);
@@ -74,6 +74,12 @@ static void draw_box(void) {
 
 void start_screen_show(void) {
     enum { TENTHS = 30 };
-    do draw_box();
+    do draw_box(1);
     while (screen_key_within(TENTHS) && screen_key() == KEY_RESIZED);
+}
+
+/* Reuse the start-up artwork without its timeout or the empty-screen backdrop. */
+void about_show(void) {
+    uint32_t key;
+    do { draw_box(0); key = screen_key(); } while (key == KEY_RESIZED);
 }

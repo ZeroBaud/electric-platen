@@ -8,6 +8,8 @@
 #include "text_file.h"
 #include "printer.h"
 #include "settings.h"
+#include "view_settings.h"
+#include "color_model.h"
 #include "start_screen.h"
 #include "style_files.h"
 #ifdef __WATCOMC__
@@ -35,12 +37,6 @@ static const char *open_document(Document *document, const char *path) {
     return document_new(document, path) ? NULL : "There isn't enough memory for Electric Platen.";
 }
 
-/* 1 if a setting that is on by default was switched off. */
-static int is_switched_off(const char *name) {
-    char value[8];
-    return settings_read(name, value, sizeof value) && (!strcmp(value, "off") || !strcmp(value, "false") || !strcmp(value, "0"));
-}
-
 /* Edits one document. Returns what went wrong before that, or NULL. */
 static const char *run(const char *program, const char *path) {
     Document document;
@@ -51,13 +47,17 @@ static const char *run(const char *program, const char *path) {
     if (problem) return problem;
     editor_begin(&editor, &document);
     settings_begin(program);
+    settings_hold();
+    view_load();
+    color_load();
     message = printer_begin(program);
+    settings_release();
     problem = styles_load(&editor, path);
     if (problem) message = problem;
     problem = NULL;
     if (screen_open()) {
-        const int shows_start = !*path && !is_switched_off("splash_screen");
-        screen_use_mouse(!is_switched_off("mouse"));
+        const int shows_start = !*path && view_settings.splash_screen;
+        screen_use_mouse(view_settings.mouse);
         if (shows_start) start_screen_show();
         window_run(&editor, path, message);
         screen_close();

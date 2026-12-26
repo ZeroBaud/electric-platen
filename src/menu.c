@@ -44,7 +44,7 @@ static const Item items_2[] = {
     {"&Ruler", COMMAND_RULER, "Shows a fixed-pitch ruler above the text", ""},
     {"Ri&bbon", COMMAND_RIBBON, "Shows the current character format", ""},
     {"&Status Bar", COMMAND_STATUS_BAR, "Shows the document position", ""},
-    {"Pr&eferences...", COMMAND_NONE, "Chooses screen details and non-printing symbols", ""},
+    {"Pr&eferences...", COMMAND_PREFERENCES, "Chooses screen details and non-printing symbols", ""},
 };
 static const Item items_3[] = {
     {"&Break...", COMMAND_BREAK, "Ends a page, column or section at the cursor", ""},
@@ -87,7 +87,7 @@ static const Item items_5[] = {
     {"&Word Count", COMMAND_NONE, "Counts words, lines and paragraphs", ""},
 };
 static const Item items_6[] = {
-    {"&About Electric Platen...", COMMAND_NONE, "Shows the version and what Electric Platen is", "F1"},
+    {"&About Electric Platen...", COMMAND_ABOUT, "Shows the version and what Electric Platen is", "F1"},
 };
 static const Menu menus[] = {
     {"&File", items_0, 10},

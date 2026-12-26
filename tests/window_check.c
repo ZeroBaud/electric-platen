@@ -34,6 +34,8 @@ int screen_open(void) { return 1; }
 void screen_close(void) {}
 /* Keeps writes immediately visible to the checker. */
 void screen_show(void) {}
+/* Accept palette and mouse changes on the simulated screen. */
+void screen_refresh_colors(void) {}
 /* Reports the current simulated dimensions. */
 void screen_size(int *rows, int *columns) { *rows = height; *columns = WIDTH; }
 /* Records the cursor, including a hidden one. */

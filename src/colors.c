@@ -1,10 +1,12 @@
 /* The color scheme Platen. Both tables were worked out by the C++ version: the sixteen colors it loads on a VGA
  * screen with the numbers it uses for each part, and its stand-ins for screens with fixed colors. */
 #include "colors.h"
+#include "color_model.h"
+#include <string.h>
 
 #define PAIR(letter, background) ((letter) | (background) << 4)
 
-const uint8_t wanted_colors[16][3] = {
+uint8_t wanted_colors[16][3] = {
     {0x00, 0x00, 0x00}, {0xFF, 0xFF, 0xFF}, {0x00, 0x87, 0x87}, {0x5F, 0x5F, 0xAF},
     {0x5F, 0xAF, 0xD7}, {0x00, 0x00, 0x87}, {0xD0, 0xD0, 0xD0}, {0x00, 0x5F, 0xAF},
     {0xD7, 0x00, 0x00}, {0xFF, 0xFF, 0x00}, {0x80, 0x80, 0x00}, {0x00, 0xFF, 0x00},
@@ -12,7 +14,7 @@ const uint8_t wanted_colors[16][3] = {
 };
 
 /* In the order of the COLOR_ names: with the wanted colors, and with a PC's own. */
-static const uint8_t pairs[2][COLOR_USES] = {
+static uint8_t pairs[2][COLOR_USES] = {
     {PAIR(7, 1), PAIR(15, 3), PAIR(7, 5), PAIR(3, 1), PAIR(0, 7), PAIR(15, 1), PAIR(8, 7), PAIR(4, 7),
      PAIR(14, 1), PAIR(0, 7), PAIR(15, 3), PAIR(0, 7), PAIR(15, 1), PAIR(4, 7), PAIR(14, 1),
      PAIR(0, 15), PAIR(0, 7), PAIR(7, 4), PAIR(7, 0), PAIR(0, 7), PAIR(0, 7),
@@ -27,6 +29,14 @@ static const uint8_t pairs[2][COLOR_USES] = {
      PAIR(13, 5), PAIR(2, 5), PAIR(13, 5), PAIR(14, 5)}
 };
 static int chosen;
+Palette active_palette;
+uint8_t color_attributes, color_inherited = 3;
+
+/* Only the chosen screen tables remain in memory between boxes. */
+void colors_install(const uint8_t rgb[16][3], const uint8_t choices[2][COLOR_USES]) {
+    memcpy(wanted_colors, rgb, sizeof wanted_colors);
+    memcpy(pairs, choices, sizeof pairs);
+}
 
 void colors_choose(int has_wanted) { chosen = has_wanted != 0; }
 

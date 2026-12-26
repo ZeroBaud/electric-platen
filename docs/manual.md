@@ -77,7 +77,9 @@ The right scroll bar moves through the document. A horizontal bar appears when t
 The status bar shows page, line, column, paragraph style and printer font description.
 The bottom line explains a command or reports what happened. Read it when a command seems to do nothing.
 View > Ruler adds a ruler above the text. View > Ribbon and Status Bar hide or show those bars.
-These display choices start afresh next time: ribbon and status on, ruler off.
+These choices are remembered. Their defaults are ribbon and status on, ruler off.
+View > Preferences controls the other screen details. Help > About Electric Platen, or F1,
+shows the start-up screen's typewriter and credits until a key or click.
 
 ## 4. Menus, boxes and lists
 
@@ -452,14 +454,36 @@ mouse = off
 printer = TTY
 ```
 
-Mouse and splash screen start on. The exact lower-case values `off`, `false` and `0` turn them off;
-other values leave them on. Setting names are case-sensitive. Spaces around names and values are allowed.
+View > Preferences edits screen choices without editing your document. Tab, Shift+Tab or Up/Down choose
+a control; Space or Left/Right changes a checkbox. Its marked letter changes it directly, or with Alt.
+Enter accepts, except when Colors or Cancel is selected. Esc cancels the checkbox changes.
+
+Show All controls Tabs, Paragraph Marks and Spaces together. Tabs show arrows, paragraph ends show ¶,
+and stored spaces show middle dots. These marks do not print or take extra room. The other choices show
+or hide the menu, window borders, message bar, scroll bars and line numbers in the status bar. Hidden bars
+give their room to the text; Esc or F10 still opens menus. A temporary message may cover the last text row.
+The splash screen and mouse can be switched off here too.
+
+Colors opens a second box with 23 schemes. It previews changes throughout the screen. It opens on Part;
+Tab and Shift+Tab visit Scheme, Part, OK, Cancel and Reset this part. On Scheme, arrows or Space change
+the scheme, and an initial jumps through names. On Part, arrows, PgUp/PgDn and Home/End choose a part.
+Letters a to p choose foreground; Shift plus a letter chooses background where that part has its own.
+Bold and Underline also accept s for Same as document text. Formatting and breaks use the document background.
+Reset this part restores only that part from the last scheme. A warning names identical colours and blocks OK;
+Hard to read is advisory. Click controls and colour names, Shift-click for background, or use the list's wheel
+and scroll marker. Colors OK saves independently: cancelling Preferences afterwards keeps the accepted colours.
+Colors Cancel restores the palette in use when Colors opened. Customize remains unavailable.
+
+Mouse, splash screen, tabs and the usual window furniture start on; paragraph marks and spaces start off.
+The exact lower-case values `on`, `true`, `1`, `off`, `false` and `0` set a boolean choice;
+an invalid value restores that choice's default. Setting names are case-sensitive. Spaces around names and values are allowed.
 A `#` starts a comment. If a setting appears more than once, the last value is read.
 
 The printer value is the description's displayed name, not its file name. Choosing Printer Setup
 writes that value for you. If it cannot find a saved choice, the bottom line names the missing printer
-and the fallback. These three settings are the ones this program reads. View bar switches are not saved.
-`Cannot save preferences.` means the choice worked for now but the settings file could not be written.
+and the fallback. The other settings are what Preferences and Colors
+write. EP leaves lines it doesn't know alone.
+`Cannot save preferences` means the choice worked for now but the settings file could not be written.
 Check that its folder is writable.
 
 ## 12. When something goes wrong
@@ -498,8 +522,8 @@ Saving also uses `EPSAVnnn.TMP` beside the destination. Preserve your document a
 ## 13. Not built yet
 
 The permanently grey commands are File > Print and Print Preview;
-View > Layout, Printed Line Breaks and Preferences; Utilities > Spelling and Word Count;
-and Help > About Electric Platen. Their displayed shortcuts do not enable them.
+View > Layout and Printed Line Breaks; and Utilities > Spelling and Word Count.
+Their displayed shortcuts do not enable them. Customize in Preferences is grey too.
 Pictures remain named placeholders, and Draft does not compose repeated running text, positioned frames,
 side-by-side columns or notes at the foot of each page. There is one document window.
 

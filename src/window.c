@@ -10,6 +10,11 @@
 #include "store.h"
 #include "window_parts.h"
 #include "word_file.h"
+#include "preferences.h"
+#include "view_settings.h"
+#include "color_model.h"
+#include "start_screen.h"
+#include "settings.h"
 #include <string.h>
 
 enum { SMALLEST_HEIGHT = 25, SMALLEST_WIDTH = 80 };
@@ -827,7 +832,21 @@ static uint32_t use_command(Window *window, int command) {
     if (command == COMMAND_RULER) window->has_ruler = !window->has_ruler;
     if (command == COMMAND_RIBBON) window->has_ribbon = !window->has_ribbon;
     if (command == COMMAND_STATUS_BAR) window->has_status_bar = !window->has_status_bar;
+    if (command == COMMAND_RULER || command == COMMAND_RIBBON || command == COMMAND_STATUS_BAR) {
+        view_settings.ruler = (uint8_t)window->has_ruler;
+        view_settings.ribbon = (uint8_t)window->has_ribbon;
+        view_settings.status_bar = (uint8_t)window->has_status_bar;
+        if (!view_save()) window->message = settings_failure();
+    }
     redraw_all(window);
+    if (command == COMMAND_ABOUT) { about_show(); redraw_all(window); }
+    if (command == COMMAND_PREFERENCES) {
+        Backdrop backdrop;
+        backdrop.draw = redraw_all;
+        backdrop.context = window;
+        window->message = preferences_box(&backdrop);
+        redraw_all(window);
+    }
     if (command == COMMAND_SAVE_AS) save_command(window, 1);
     if (command == COMMAND_FONT || command == COMMAND_FONT_SIZE) use_font_list(window, command == COMMAND_FONT ? FONT_NUMBER : SIZE_HALF_POINTS);
     if (command >= COMMAND_SEARCH && command <= COMMAND_REPLACE) {
@@ -898,6 +917,7 @@ static int use_key(Window *window, uint32_t key) {
     else if (key == STRIKE_KEY) toggle_letters(window, STRIKE);
     else if (key == SEARCH_KEY) use_command(window, COMMAND_SEARCH);
     else if (key == KEY_F3) use_command(window, COMMAND_FIND_NEXT);
+    else if (key == KEY_F1) use_command(window, COMMAND_ABOUT);
     else if (key == KEY_CONTROL_BACKSPACE) use_command(window, COMMAND_REPLACE);
     else if (key == 3 || key == 24 || key == 22) clipping_key(window, key);
     else if (is_cursor_key(key)) {
@@ -939,7 +959,9 @@ void window_run(Editor *editor, const char *path, const char *message) {
     strcpy(window->path, path);
     window->message = message;
     window->wanted_column = -1;
-    window->has_ribbon = window->has_status_bar = 1; /* The ruler is off at first. */
+    window->has_ribbon = view_settings.ribbon;
+    window->has_ruler = view_settings.ruler;
+    window->has_status_bar = view_settings.status_bar;
     asking_window = window;
     store_ask = ask_for_disk;
     if (!resize_window(window)) refuse_screen();

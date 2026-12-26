@@ -1,5 +1,5 @@
 # Electric Platen in C: Linux by default, real-mode 16-bit MS-DOS with Open Watcom.
-PARTS = mouse dialog file_box drop_list file_commands utf8 memory store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files style_commands style_forms style_boxes edit lines pages colors menu box form_fields printer settings font_lists format_box paragraph_boxes section_boxes ruler_tabs insert insert_boxes insert_commands picture_file entries lists list_boxes bars page_paint window window_mouse search search_commands start_screen main
+PARTS = mouse dialog file_box drop_list file_commands utf8 memory store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files style_commands style_forms style_boxes edit lines pages colors view_settings view_file color_math color_file color_box preferences menu box form_fields printer settings font_lists format_box paragraph_boxes section_boxes ruler_tabs insert insert_boxes insert_commands picture_file entries lists list_boxes bars page_paint window window_mouse search search_commands start_screen main
 HEADERS = $(wildcard src/*.h)
 PRINTERS = $(wildcard printers/*.epf)
 LINUX_OBJECTS = $(PARTS:%=build/linux/%.o) build/linux/screen_linux.o build/linux/folder_linux.o
@@ -18,7 +18,7 @@ LOADED_1 = file_box
 LOADED_2 = word_open text_open
 LOADED_3 = word_save
 LOADED_4 = style_sheet
-LOADED_5 = style_files settings
+LOADED_5 = style_files
 LOADED_6 = style_commands style_boxes
 LOADED_7 = style_forms
 LOADED_8 = format_box paragraph_boxes section_boxes
@@ -27,7 +27,10 @@ LOADED_10 = entries lists list_boxes
 LOADED_11 = start_screen
 LOADED_12 = window_mouse ruler_tabs
 LOADED_13 = search search_commands
-LOADED_GROUPS = LOADED_1 LOADED_2 LOADED_3 LOADED_4 LOADED_5 LOADED_6 LOADED_7 LOADED_8 LOADED_9 LOADED_10 LOADED_11 LOADED_12 LOADED_13
+LOADED_14 = settings view_file color_math color_file color_box preferences
+LOADED_GROUPS = LOADED_1 LOADED_2 LOADED_3 LOADED_4 LOADED_5 LOADED_6 LOADED_7 LOADED_8 LOADED_9 LOADED_10 LOADED_11 LOADED_12 LOADED_13 LOADED_14
+# Scheme constants belong to the loaded code segment, never DGROUP.
+$(LOADED_14:%=build/dos-parts/%.obj): DOS_FLAGS += -zc
 LOADED = $(foreach group,$(LOADED_GROUPS),$($(group):%=build/dos-parts/%.obj))
 # The linker's list of object files: first those that stay, then the groups.
 DOS_FILES = $(foreach object,$(filter-out $(LOADED),$(1)),file $(object)) begin $(foreach group,$(LOADED_GROUPS),section $(foreach part,$($(group)),file build/dos-parts/$(part).obj)) end
@@ -41,7 +44,7 @@ all: build/ep $(PRINTERS:%=build/%)
 build/ep: $(LINUX_OBJECTS)
 	$(CC) $(LDFLAGS) $^ -lncursesw $(LDLIBS) -o $@
 
-build/linux/%.o: src/%.c $(HEADERS)
+build/linux/%.o: src/%.c $(HEADERS) src/color_schemes.inc
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(LINUX_FLAGS) $(CFLAGS) -c $< -o $@
 
@@ -56,7 +59,7 @@ build/dos/printers/%: printers/%
 	@mkdir -p $(@D)
 	cp $< $@
 
-build/dos-parts/%.obj: src/%.c $(HEADERS)
+build/dos-parts/%.obj: src/%.c $(HEADERS) src/color_schemes.inc
 	@mkdir -p $(@D)
 	INCLUDE=$(WATCOM)/h $(WCC) $(DOS_FLAGS) -fo=$@ $<
 

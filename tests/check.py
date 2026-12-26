@@ -12,8 +12,8 @@ import subprocess
 import tempfile
 import time
 
-CORE = 'utf8 memory store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files settings folder_linux edit search insert picture_file entries'.split()
-WINDOW = 'mouse dialog drop_list file_commands lines pages lists menu box form_fields printer font_lists format_box paragraph_boxes section_boxes ruler_tabs insert_boxes list_boxes insert_commands style_commands style_boxes style_forms colors bars page_paint window window_mouse search_commands'.split()
+CORE = 'utf8 memory store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files settings view_settings view_file colors color_math color_file folder_linux edit search insert picture_file entries'.split()
+WINDOW = 'mouse dialog drop_list file_commands lines pages lists menu box form_fields printer font_lists format_box paragraph_boxes section_boxes ruler_tabs insert_boxes list_boxes insert_commands style_commands style_boxes style_forms color_box preferences start_screen bars page_paint window window_mouse search_commands'.split()
 FLAGS = '-std=c99 -D_XOPEN_SOURCE=700 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-pie -no-pie'.split()
 
 
@@ -175,6 +175,17 @@ def main():
                           core + [objects['src', part] for part in ('lines', 'pages', 'lists')])))
             tasks.append((link_program, (compiler, 'tests/window_check.c', work / 'window_check',
                           core + [objects['src', part] for part in WINDOW])))
+            tasks.append((link_program, (compiler, 'tests/preferences_check.c', work / 'preferences_check',
+                          core + [objects['src', part] for part in ('color_box', 'preferences', 'dialog', 'mouse', 'start_screen')])) )
+            reference_library = Path('var/build-cpp-050/libep_core.a')
+            has_color_reference = reference_library.exists() and shutil.which('g++')
+            if has_color_reference:
+                tasks.append((run, (['g++', '-std=c++20', *FLAGS[1:], 'tests/colors_reference.cpp',
+                                     *[objects['src', part] for part in ('color_math', 'colors', 'memory', 'color_file',
+                                                                       'settings', 'view_file', 'view_settings')],
+                                     reference_library, '-o', work / 'colors_reference'],)))
+            else:
+                print('Skipping C++ colour comparison: local library or g++ is absent.')
             _, failed = pool_run(pool, tasks)
             if failed:
                 return 1
@@ -216,6 +227,9 @@ def main():
                 tasks.append((expect_same, (work / 'pages_check', ['demos/SHOPBOOK.DOC', seed, '300'])))
                 tasks.append((window_check, (work, 'demos/SHOPBOOK.DOC', seed, '700')))
             tasks.append((expect_same, (work / 'style_key_check', [])))
+            tasks.append((expect_same, (work / 'preferences_check', [work / 'preferences-home'])))
+            if has_color_reference:
+                tasks.append((expect_same, (work / 'colors_reference', [work / 'color-reference-home'])))
             second = 'var/samples/word55/NEWS.DOC' if Path('var/samples/word55/NEWS.DOC').exists() else 'demos/NEWSLET.DOC'
             for room in (0, 5, 20, 40, 60):
                 tasks.append((expect_same, (work / 'edit_check', ['demos/REPORT.DOC', second, str(room), '6', 'full'], room)))

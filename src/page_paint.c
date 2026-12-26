@@ -1,5 +1,6 @@
 /* Draws the rows of the page in Draft view: text, frames, shading, breaks and pictures. */
 #include "window_parts.h"
+#include "view_settings.h"
 #include "codepage.h"
 #include "properties.h"
 #include "screen.h"
@@ -85,7 +86,7 @@ static Colors look_colors(unsigned look) {
     if (use == COLOR_PAGE && (look & LOOK_BOLD)) use = COLOR_BOLD;
     else if (use == COLOR_PAGE && (look & LOOK_UNDERLINE)) use = COLOR_UNDERLINE;
     if (look & LOOK_DOUBLE_UNDERLINE) look |= LOOK_UNDERLINE;
-    return (Colors)(color_for(use) | (look & (LOOK_BOLD | LOOK_ITALIC | LOOK_UNDERLINE)) << LOOK_SHIFT);
+    return (Colors)(color_for(use) | (look & 255) << LOOK_SHIFT);
 }
 
 /* How far from a place the text looks the same: in one format, and all or nothing selected. */
@@ -131,10 +132,14 @@ static void put_special(const Painter *painter, uint32_t place, int letter, int 
     LineBreaker *breaker = &painter->window->breaker;
     const char *value;
     uint32_t shown = 0x00B7; /* A dot in the middle. */
-    if (letter == ' ') { fill_page(painter, column, next - column, ' ', colors); return; }
+    if (letter == ' ') {
+        fill_page(painter, column, next-column, ' ', colors);
+        if (view_settings.spaces) fill_page(painter, column, 1, 0x00B7, colors);
+        return;
+    }
     if (letter == LETTER_TAB) {
         const uint32_t leader = tab_leader(breaker, painter->row->line.format, column, next);
-        fill_page(painter, column, 1, 0x2192, colors); /* An arrow to the right. */
+        fill_page(painter, column, 1, view_settings.tabs ? 0x2192 : leader, colors); /* An arrow to the right. */
         fill_page(painter, column + 1, next - column - 1, leader, colors);
         return;
     }
@@ -154,7 +159,7 @@ static int paint_letters(const Painter *painter) {
     const Row *row = painter->row;
     LineBreaker *breaker = &painter->window->breaker;
     const unsigned sheet = breaker->text.document->shown_sheet;
-    const int with_spaces = row->line.stretch_from == row->line.stretch_to;
+    const int with_spaces = !view_settings.spaces && row->line.stretch_from == row->line.stretch_to;
     uint32_t place = row->line.start;
     LineWalk walk;
     walk_begin(&walk, &row->line);
@@ -415,7 +420,9 @@ static void paint_text(const Painter *painter, int kind) {
     if (kind == ROW_TEXT) {
         fill_page(painter, 0, first, ' ', empty);
         column = paint_letters(painter);
-        if (row->selected_mark) fill_page(painter, column++, 1, ' ', color_reversed(empty));
+        if (row->line.last && view_settings.paragraph_marks)
+            fill_page(painter, column++, 1, 0x00B6, row->selected_mark ? color_reversed(empty) : empty);
+        else if (row->selected_mark) fill_page(painter, column++, 1, ' ', color_reversed(empty));
     }
     fill_page(painter, column, painter->window->first_column + painter->window->text_width - column, ' ', empty);
 }
@@ -424,9 +431,9 @@ static void paint_text(const Painter *painter, int kind) {
 static void paint_margins(const Window *window, const Row *row, int screen_row, int running) {
     const Colors empty = color_for(COLOR_PAGE);
     const int right = window->text_left + window->text_width;
-    screen_letter(screen_row, 0, row->is_empty || !running ? 0x258F : running & 1 ? 'F' : 'H', empty);
-    screen_fill(screen_row, 1, window->text_left - 1, ' ', empty);
-    screen_fill(screen_row, right, window->width - 1 - right, ' ', empty);
+    if (view_settings.window_borders) screen_letter(screen_row, 0, row->is_empty || !running ? 0x258F : running & 1 ? 'F' : 'H', empty);
+    screen_fill(screen_row, view_settings.window_borders != 0, window->text_left - (view_settings.window_borders != 0), ' ', empty);
+    screen_fill(screen_row, right, window->width - (view_settings.window_borders || view_settings.vertical_scroll) - right, ' ', empty);
 }
 
 void paint_row(Window *window, const Row *row, int screen_row) {

@@ -113,12 +113,19 @@ Steps:
    Replace All is one step for Undo. Each replacement is an edit of its own: 7,553 in that document take over a minute there, where Word 5.5
    stopped for lack of memory. Finding a place in a long text now begins where the last edit was. **Better than the C++ version:** replacing says if
    the new text has a letter that the document can't hold.
-   Next: help, About, settings and colours. **Asked for by the maintainer, 2026-12-25:**
-   - Preferences gets a switch to show or hide hidden text, such as the `.c.` and `.i.` marks, as Word 5.5 had. The C++ version
-     always showed it.
-   - **Built:** the start-up screen, simpler than the C++ version's picture: a box with a small typewriter, as `start_screen.c`. It shows
-     for three seconds if no file is named; any key ends it and does nothing else. It says "Development version" until the C version can do
-     all that the C++ version could.
+   **Built:** Preferences with its Colors box, and About (F1). All choices of View are remembered in `ep.ini`, under the C++ version's
+   names, so both versions can share the file. It is read once at the start, and a changed choice writes it once, however many settings
+   that touches: DOS may have it on a floppy disk. Lines that EP doesn't know stay as they are. The boxes, the file, the 23 color schemes
+   and their arithmetic are one group that DOS loads when needed (`LOADED_14`; `-zc` puts its tables there too). Only the view's choices,
+   the chosen colors and the two tables for the screen stay in memory. `color_schemes.inc` was made from the C++ version by
+   `tests/cpp_colors.cpp`, and `tests/colors_reference.cpp` compares every scheme with it. On a VGA screen each scheme loads its own
+   sixteen colors; a terminal shows the nearest of its 256, where the C++ version used more than sixteen at once.
+   **Built:** the start-up screen, simpler than the C++ version's picture: a box with a small typewriter, as `start_screen.c`. It shows
+   for three seconds if no file is named; any key ends it and does nothing else. About shows the same box. It says "Development version"
+   until the C version can do all that the C++ version could.
+   Next: Printed Line Breaks. "Customize..." is gray in Preferences, as in the C++ version. "Preview Screen..." comes with Print Preview.
+   **Asked for by the maintainer, 2026-12-25:** Preferences gets a switch to show or hide hidden text, such as the `.c.` and `.i.` marks,
+   as Word 5.5 had. The C++ version always showed it. It must take the letters out of the lines, so it changes line breaks and pages.
 7. Fonts and Print Preview, as a piece that is loaded only when needed.
 
 PDF, printers and Print Merge come after these, also as loaded pieces.

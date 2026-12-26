@@ -230,6 +230,11 @@ int screen_open(void)
     return 1;
 }
 
+/* VGA permits each scheme to replace its own sixteen RGB colours. */
+void screen_refresh_colors(void) {
+    if (saved_picture && vga_video && !monochrome) load_colors(wanted_colors,2);
+}
+
 /* Restore image, blinking and cursor; video mode and page never change. */
 void screen_close(void)
 {
@@ -464,6 +469,7 @@ uint32_t screen_key(void)
             if (scan == 0x81) return KEY_ALT + '0';
             if (scan == 0x0f) return KEY_SHIFT + 9;
             if (scan == 0x44) return KEY_F10;
+            if (scan == 0x3b) return KEY_F1;
             if (scan == 0x3c) return KEY_F2;
             if (scan == 0x3d) return KEY_F3;
             if (scan == 0x3e) return KEY_F4;

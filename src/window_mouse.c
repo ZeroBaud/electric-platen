@@ -1,5 +1,6 @@
 /* What the mouse does in the main window: the bars around the page, and the text. The rest of the program does the work. */
 #include "window_parts.h"
+#include "view_settings.h"
 #include "insert.h"
 #include "properties.h"
 #include "screen.h"
@@ -26,15 +27,15 @@ static void use_button(Window *window, int part) {
 static void use_scroll_bars(Window *window) {
     const int track = window->width - 4, bottom = window->text_top + window->row_count;
     int wanted, length, thumb;
-    switch (mouse_bar(&window->vertical_grab, window->text_top, window->width - 1, window->row_count, 1,
-                      window->shown_thumb, window->shown_thumb_length, &wanted)) {
+    switch (view_settings.vertical_scroll ? mouse_bar(&window->vertical_grab, window->text_top, window->width - 1, window->row_count, 1,
+                      window->shown_thumb, window->shown_thumb_length, &wanted) : BAR_NOTHING) {
     case BAR_BACK: scroll_rows(window, -1); break;
     case BAR_ON: scroll_rows(window, 1); break;
     case BAR_PAGE_BACK: scroll_rows(window, -window->row_count); break;
     case BAR_PAGE_ON: scroll_rows(window, window->row_count); break;
     case BAR_DRAG: scroll_to_thumb(window, wanted); break;
     }
-    if (window->page_width + 1 <= window->text_width) return;
+    if (!view_settings.horizontal_scroll || window->page_width + 1 <= window->text_width) return;
     thumb = find_thumb((uint32_t)window->page_width, (uint32_t)window->text_width, (uint32_t)window->first_column, track, &length);
     switch (mouse_bar(&window->horizontal_grab, bottom, 1, window->width - 2, 0, thumb, length, &wanted)) {
     case BAR_BACK: scroll_columns(window, window->first_column - 1); break;
@@ -49,7 +50,8 @@ static void use_scroll_bars(Window *window) {
 
 /* 1 if the mouse is in the window: on the text, or beside it, which counts as the nearest end of the line. */
 static int is_on_text(const Window *window) {
-    return mouse_inside(window->text_top, 1, window->row_count, window->width - 2);
+    return mouse_inside(window->text_top, view_settings.window_borders != 0, window->row_count,
+                        window->width - (view_settings.window_borders != 0) - (view_settings.window_borders || view_settings.vertical_scroll));
 }
 
 /* The place in the text under the mouse, or nearest to it. */
@@ -149,7 +151,7 @@ int window_mouse(Window *window) {
     part = bar_part_under_mouse(window);
     if (mouse_pressed()) { /* Like a menu, a list opens on the press, so that dragging into it can choose. */
         if (part == ON_FONT || part == ON_SIZE) return part == ON_FONT ? COMMAND_FONT : COMMAND_FONT_SIZE;
-        if (menu_under_mouse() >= 0) return COMMANDS;
+        if (view_settings.menu && menu_under_mouse() >= 0) return COMMANDS;
         if (part == ON_STYLE) {
             styles_command(window, COMMAND_NONE);
             refresh_styles(window);
