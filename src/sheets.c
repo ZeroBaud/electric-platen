@@ -22,7 +22,8 @@ typedef struct {
     int16_t wanted, width;         /* The width asked for, or 0 for its own; and the real one. */
     int16_t below, left;           /* Rows below the text, and the column of its first letter. */
     uint16_t format, flags;
-    uint8_t above, outside;        /* Rows above the text, and those of `below` that are outside the frame. */
+    uint8_t above, outside;        /* Rows above the text, and those of `below` that are outside the frame, */
+    uint8_t outside_above;         /* and those of `above`. */
 } FlowLine;
 
 /* A paragraph, or several with the same position, that text runs around. */
@@ -217,6 +218,7 @@ static void note_line(Sheets *sheets, FlowLine *line, const TextLine *text, int 
     line->format = text->format;
     line->above = (uint8_t)rows_above(text);
     line->outside = (uint8_t)text->outside_below;
+    line->outside_above = (uint8_t)text->outside_above;
     line->flags = (uint16_t)((text->last ? IS_LAST : 0) | (text->final ? IS_FINAL : 0) |
         (text->break_kind == PAGE_BREAK ? ENDS_PAGE : text->break_kind == SECTION_BREAK ? ENDS_SECTION : 0) |
         (text->has_column_break ? ENDS_COLUMN : 0) | (text->keeps & KEEP_LINES ? KEEPS_LINES : 0) |
@@ -290,9 +292,11 @@ static int kind_of_row(const FlowLine *line, int part) {
     if (part < 0) {
         part += line->above;
         if ((line->flags & HAS_NOTES_RULE) && !part--) return ROW_NOTES_RULE;
+        if (part < line->outside_above) return ROW_OUTSIDE;
+        part -= line->outside_above;
         if ((line->flags & HAS_ABOVE) && !part--) return ROW_BORDER_ABOVE;
         return (line->flags & IS_BREAK) && (line->flags & HAS_BELOW) &&
-            part == line->above - ((line->flags & HAS_NOTES_RULE) != 0) - ((line->flags & HAS_ABOVE) != 0) - 1 ? ROW_BORDER_BELOW : ROW_BLANK;
+            part == line->above - line->outside_above - ((line->flags & HAS_NOTES_RULE) != 0) - ((line->flags & HAS_ABOVE) != 0) - 1 ? ROW_BORDER_BELOW : ROW_BLANK;
     }
     part = line->below - part; /* Rows that follow. */
     if (part < line->outside) return ROW_OUTSIDE;
@@ -352,6 +356,8 @@ typedef struct {
     int column, row, last_column;  /* The next free row; the flow stops before the last column. */
     FlowPlace at, limit;           /* The next row of the text, and the row to stop at. */
     int free_left, free_width;     /* What frames leave of the row found last. */
+    uint32_t box_until;            /* The end of the paragraph with borders that was measured last, */
+    int box_column, box_left, box_width; /* and where it stands: beside a frame all its rows are as narrow as the narrowest. */
     int frame, frame_row;          /* The frame the text is in, or -1, and how many of its rows are placed. */
     uint32_t band_start;
     int is_trial, ignores_keeps;   /* A trial only finds out how far the text gets. */
@@ -561,6 +567,54 @@ static void place_break(Flow *flow, const FlowLine *line) {
     if (flow->at.start != NOWHERE) flow->next_start = sheets_section(flow->sheets, flow->at.start)->start;
 }
 
+/* Counts the rows of a paragraph with borders from one of them on, for some width, as far as the band goes. Paragraphs that
+   share the frame count with it. Finds where the text behind them starts. */
+static int box_rows(Flow *flow, FlowLine line, int part, int width, uint32_t *until) {
+    const int most = flow->top + flow->height - flow->row, wanted = width == flow->section.width ? 0 : width;
+    int rows = 0;
+    for (;;) {
+        if (part <= 0 && !(line.flags & IS_PICTURE)) line = line_at(flow->sheets, line.start, wanted);
+        rows += line.below - part + 1;
+        *until = line.next;
+        if (line.next == NOWHERE || (line.flags & IS_BREAK)) return rows - line.outside;
+        if ((line.flags & IS_LAST) && ((line.flags & HAS_BELOW) ||
+            !(paragraph_shape(&flow->sheets->breaker, line.format)->border_sides & SIDE_BELOW))) return rows - line.outside;
+        if (rows >= most) return most;
+        line = line_at(flow->sheets, line.next, wanted);
+        part = first_part(&line);
+    }
+}
+
+/* Finds the columns that frames leave free along a whole paragraph with borders. */
+static void measure_box(Flow *flow, const FlowLine *line, int part) {
+    const int row = flow->row, outside = part == first_part(line) ? line->outside_above + ((line->flags & HAS_NOTES_RULE) != 0) : 0;
+    int left = flow->free_left, right = left + flow->free_width, width;
+    do {
+        int rows = box_rows(flow, *line, part, width = right - left, &flow->box_until) - outside, scan = row + outside;
+        for (; rows > 0 && scan < flow->top + flow->height; ++scan) {
+            find_free(flow, scan, flow->column);
+            if (!flow->free_width) continue; /* The text goes on below such a row. */
+            --rows;
+            if (larger(left, flow->free_left) >= smaller(right, flow->free_left + flow->free_width)) continue; /* On the frame's other side. */
+            left = larger(left, flow->free_left);
+            right = smaller(right, flow->free_left + flow->free_width);
+        }
+    } while (right - left < width); /* Narrower, it has more rows, and those can meet another frame. */
+    flow->box_column = flow->column;
+    flow->box_left = left;
+    flow->box_width = right - left;
+    find_free(flow, row, flow->column);
+}
+
+/* Gives a row of a paragraph with borders the width of all its rows. */
+static void fit_box(Flow *flow, const FlowLine *line, int part) {
+    if (!flow->frame_count || !paragraph_shape(&flow->sheets->breaker, line->format)->border_sides) return;
+    if (line->start >= flow->box_until || flow->box_column != flow->column) measure_box(flow, line, part);
+    if (flow->box_left < flow->free_left || flow->box_left + flow->box_width > flow->free_left + flow->free_width) return;
+    flow->free_left = flow->box_left;
+    flow->free_width = flow->box_width;
+}
+
 /* Places a row of ordinary text in the free part of a row. */
 static void place_body(Flow *flow, FlowLine *line, int part) {
     const uint32_t whole_next = line->next;
@@ -600,6 +654,7 @@ static void run_flow(Flow *flow) {
             keep_together(flow, &line, part);
             if (!find_row(flow)) break;
         }
+        fit_box(flow, &line, part);
         place_body(flow, &line, part);
     }
     if (flow->at.start == NOWHERE) flow->is_complete = 1;

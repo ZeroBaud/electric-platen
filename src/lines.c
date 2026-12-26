@@ -668,6 +668,29 @@ static void align_line(LineBreaker *breaker, TextLine *line, int alignment) {
     line->stretch_more = extra % spaces_before_word;
 }
 
+/* 1 + the format of the paragraph above or below if the sides of its frame touch this one's upper or lower line, or 0. */
+static uint16_t meeting_format(LineBreaker *breaker, unsigned format, unsigned other, int is_above) {
+    const ParagraphShape *shape = paragraph_shape(breaker, format);
+    const int left = shape->border_left, right = shape->border_right, style = shape->border_style, running = shape->running;
+    if (shape->is_positioned || (is_above ? shape->rows_before : shape->rows_after)) return 0;
+    shape = paragraph_shape(breaker, other);
+    if (shape->is_positioned || (is_above ? shape->rows_after : shape->rows_before) || shape->border_left != left ||
+        shape->border_right != right || shape->border_style != style || shape->running != running) return 0;
+    /* With a line of its own there it is a frame apart. */
+    if ((shape->border_sides & (is_above ? SIDE_BELOW : SIDE_ABOVE)) || !(shape->border_sides & (SIDE_LEFT | SIDE_RIGHT))) return 0;
+    return (uint16_t)(other + 1);
+}
+
+/* Notes which frames touch the upper and lower line of this one, as the rows of a table do. */
+static void find_meeting_frames(LineBreaker *breaker, TextLine *line) {
+    TextReader *text = &breaker->text;
+    const uint32_t main_end = text->document->main_end;
+    if (line->has_border_above && line->start && !line->has_notes_rule && text_byte(text, line->start - 1) != LETTER_BREAK)
+        line->meets_above = meeting_format(breaker, line->format, format_of_paragraph(text, line->start - 1), 1);
+    if (line->has_border_below && !line->final && !line->break_kind && line->next != main_end)
+        line->meets_below = meeting_format(breaker, line->format, format_of_paragraph(text, line->next), 0);
+}
+
 /* Works out the rows above and below a line: spacing, frames, and the rule above the footnotes. */
 static void add_rows(LineBreaker *breaker, TextLine *line, int is_first) {
     TextReader *text = &breaker->text;
@@ -688,9 +711,12 @@ static void add_rows(LineBreaker *breaker, TextLine *line, int is_first) {
     if (is_first && (sides & SIDE_ABOVE))
         line->has_border_above = !line->start || text_byte(text, line->start - 1) == LETTER_BREAK ||
             !are_joined(breaker, format_of_paragraph(text, line->start - 1), line->format);
-    if (!line->last || !(sides & SIDE_BELOW)) return;
-    is_below = line->final || line->break_kind || !are_joined(breaker, line->format, format_of_paragraph(text, line->next));
-    line->has_border_below = (uint8_t)is_below;
+    if (line->has_border_above) line->outside_above = line->blank_above;
+    if (line->last && (sides & SIDE_BELOW)) {
+        is_below = line->final || line->break_kind || !are_joined(breaker, line->format, format_of_paragraph(text, line->next));
+        line->has_border_below = (uint8_t)is_below;
+    }
+    if (line->has_border_above || line->has_border_below) find_meeting_frames(breaker, line);
 }
 
 /* 1 if the lines of the paragraph around a place may break as the printer will. Pictures with their captions, frames, and
@@ -825,8 +851,10 @@ int row_kind(const TextLine *line, int part) {
     if (part < 0) {
         part += rows_above(line);
         if (line->has_notes_rule && !part--) return ROW_NOTES_RULE;
+        if (part < line->outside_above) return ROW_OUTSIDE;
+        part -= line->outside_above;
         if (line->has_border_above && !part--) return ROW_BORDER_ABOVE;
-        return part < line->blank_above ? ROW_BLANK : ROW_BORDER_BELOW;
+        return part < line->blank_above - line->outside_above ? ROW_BLANK : ROW_BORDER_BELOW;
     }
     if (part < line->picture_rows) return ROW_PICTURE;
     part -= (line->picture_rows ? line->picture_rows : 1) + line->blank_below;

@@ -260,12 +260,38 @@ static void paint_break(const Painter *painter) {
 
 /* ---- Frames ---- */
 
-/* The letters that frames are made of, in the order: across, side, the four corners, joints with a table's lines. */
-enum { ACROSS, SIDE, TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT, JOINS_BELOW, JOINS_ABOVE, STROKES };
+/* The letters that frames are made of, in the order: across, side, the four corners, joints with a table's lines,
+   and those with another row of it. */
+enum { ACROSS, SIDE, TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT, JOINS_BELOW, JOINS_ABOVE, JOINS_LEFT, JOINS_RIGHT, CROSSES, STROKES };
 static const uint16_t frame_strokes[2][STROKES] = {
-    {0x2500, 0x2502, 0x250C, 0x2510, 0x2514, 0x2518, 0x252C, 0x2534},
-    {0x2550, 0x2551, 0x2554, 0x2557, 0x255A, 0x255D, 0x2564, 0x2567}
+    {0x2500, 0x2502, 0x250C, 0x2510, 0x2514, 0x2518, 0x252C, 0x2534, 0x251C, 0x2524, 0x253C},
+    {0x2550, 0x2551, 0x2554, 0x2557, 0x255A, 0x255D, 0x2564, 0x2567, 0x2560, 0x2563, 0x256A}
 };
+
+/* 1 if a paragraph has a table's line in a column. */
+static int has_bar(const ParagraphShape *shape, int column) {
+    int number;
+    for (number = 0; number < shape->tab_count; ++number)
+        if (shape->tabs[number].kind == TAB_BAR && shape->tabs[number].column == column) return 1;
+    return 0;
+}
+
+/* Joins a frame's upper or lower line, from one column to another, with the lines of the frame that touches it there. */
+static void join_frames(const Painter *painter, const ParagraphShape *shape, int is_top, int left, int right, Colors colors) {
+    const uint16_t *strokes = frame_strokes[shape->border_style == BORDER_DOUBLE];
+    const unsigned meets = is_top ? painter->row->line.meets_above : painter->row->line.meets_below;
+    const ParagraphShape *other;
+    int number;
+    if (!meets || painter->row->is_apart || shape->border_style == BORDER_SOLID) return;
+    other = paragraph_shape(&painter->window->breaker, meets - 1);
+    for (number = 0; number < other->tab_count; ++number) {
+        const ScreenTab *tab = &other->tabs[number];
+        if (tab->kind == TAB_BAR && tab->column >= left && tab->column < right)
+            put_stroke(painter, tab->column, strokes[has_bar(shape, tab->column) ? CROSSES : is_top ? JOINS_ABOVE : JOINS_BELOW], colors);
+    }
+    if (shape->border_sides & other->border_sides & SIDE_LEFT) put_stroke(painter, left - 1, strokes[JOINS_LEFT], colors);
+    if (shape->border_sides & other->border_sides & SIDE_RIGHT) put_stroke(painter, right, strokes[JOINS_RIGHT], colors);
+}
 
 /* Draws the parts of a paragraph's frame that belong in a row. */
 static void paint_frame(const Painter *painter, const ParagraphShape *shape, int kind) {
@@ -289,6 +315,7 @@ static void paint_frame(const Painter *painter, const ParagraphShape *shape, int
         put_stroke(painter, left - 1, is_solid ? 0x2588 : strokes[!is_rule ? SIDE : is_top ? TOP_LEFT : BOTTOM_LEFT], colors);
     if (shape->border_sides & SIDE_RIGHT)
         put_stroke(painter, right, is_solid ? 0x2588 : strokes[!is_rule ? SIDE : is_top ? TOP_RIGHT : BOTTOM_RIGHT], colors);
+    if (is_rule) join_frames(painter, shape, is_top, left, right, colors);
 }
 
 /* Draws the lines between a table's columns. */

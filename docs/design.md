@@ -85,6 +85,9 @@ Steps:
    and a half times as fast as C; `scan.c` says the same in C for other systems. On the slow 386, before, now and in Word 5.5: a letter on the
    title page of `demos/SHOPBOOK.DOC` right after opening it 100, 60 and 50 ms in Draft, and 390 and 120 ms in Layout; the slowest Page Up from
    its end 2,080, 550 and 210 ms; a letter in `demos/HANDBOOK.DOC` 30, 20 and 20 ms.
+   **Borders:** a paragraph with borders that is partly beside a positioned one is as narrow as its narrowest row everywhere, and the space
+   before it is outside its frame, both as in Word 5.5. **Better than Word 5.5 and the C++ version:** where the frames of two rows of a table
+   touch, their lines are joined. The file stays the same.
    **Built since:** Format Tabs, Tabs on Ruler, Borders, Section, Margins, Header/Footer and Position. They give the same
    files as the C++ version. A layout changed on the very last paragraph adds an empty paragraph after it, as in Word 5.5,
    because the file can't hold it otherwise; the C++ version lost it.
@@ -697,6 +700,8 @@ To do (not yet placed in the order above):
   Word 5.5 had nothing like it, so how sources are kept in a Word 5.5 file is still to be decided.
 - Asked for by the maintainer, 2026-12-25: templates to start a new document from, such as an IEEE Transactions article, report,
   book, thesis and newsletter. Our own files, made from the publishers' rules, not copies of their templates.
+- Asked for by the maintainer, 2026-12-26: real tables, with rows, columns and cells. A Word 5.5 file can't hold them, so they need
+  `.EPD`; saving as a Word 5.5 file would turn them into rows with tab stops and borders.
 - Later: Repeat, Glossary, Outline, Footnotes, Bookmark, Index and Contents,
   Borders, Position, Styles, Thesaurus, Hyphenate, Sort, Line Draw, Renumber,
   Macros, and perhaps Print Merge. Not planned: File Management, Print Queue
