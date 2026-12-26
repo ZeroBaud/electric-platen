@@ -3,7 +3,7 @@
 ## 1. What you need
 
 Electric Platen edits one document at a time. It reads and writes Word for DOS documents and plain text.
-It calls itself **Development version**. This manual describes the C program.
+This manual describes version 0.6.0.
 
 On DOS, use EP.EXE on a PC with at least 384 KB of memory. A mouse driver is optional.
 On Linux, use ep in a terminal with at least 80 columns and 25 rows. The terminal must support the
@@ -13,6 +13,7 @@ You need a writable disk for your work and temporary files, even when the docume
 Keep the supplied `printers` folder beside the program, or in the folder from which you start it.
 Its descriptions supply the font names offered by Printer Setup. Without a description the program
 uses TTY. A printer choice here selects fonts; it does not send a job to a printer.
+Print Preview takes the shapes of its letters from the `fonts` folder. Keep it there too.
 
 ## 2. Start and leave
 

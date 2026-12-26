@@ -21,8 +21,8 @@ Draft view, shortened and without colours:
 
 **[User's manual](docs/manual.md)** · **[Example documents](demos/README.md)** · **[What is planned](https://github.com/users/ZeroBaud/projects/5)**
 
-> This is the next version of Electric Platen, rewritten to run on a real DOS PC. It isn't finished, and no version prints yet.
-> The last finished version is [0.5.0](https://github.com/ZeroBaud/electric-platen/tree/v0.5.0).
+> Version 0.6.0. It doesn't print on paper yet, but it saves the pages as PDF. Since this version it fits an ordinary DOS PC;
+> the C++ program it was converted from ended with [0.5.0](https://github.com/ZeroBaud/electric-platen/tree/v0.5.0).
 
 ## What it does
 
@@ -43,7 +43,7 @@ Still to come: printing on paper. Commands that aren't ready are grey in the men
 
 | System | Needs |
 |---|---|
-| MS-DOS | 384 KB of memory. A mouse is optional. Copy `EP.EXE` and you are done; the `printers` folder beside it adds more fonts |
+| MS-DOS | 384 KB of memory. A mouse is optional. Copy `EP.EXE` and you are done; the folders `printers` and `fonts` beside it add more fonts and the pictures in Print Preview |
 | Linux | A terminal of at least 80 columns by 25 rows. It works over SSH too |
 | Windows | Not ready yet |
 
@@ -119,4 +119,4 @@ are not included: see [tests/samples/word55/README.md](tests/samples/word55/READ
 ## For developers
 
 How it works, and why: [docs/design.md](docs/design.md). `make check` runs the tests and needs Python 3.
-The C version is on the branch `c-version`; `main` has version 0.5.0, in C++.
+The old C++ version is kept in `archive/cpp`.

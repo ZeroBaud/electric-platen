@@ -135,8 +135,7 @@ Steps:
    `tests/cpp_colors.cpp`, and `tests/colors_reference.cpp` compares every scheme with it. On a VGA screen each scheme loads its own
    sixteen colors; a terminal shows the nearest of its 256, where the C++ version used more than sixteen at once.
    **Built:** the start-up screen, simpler than the C++ version's picture: a box with a small typewriter, as `start_screen.c`. It shows
-   for three seconds if no file is named; any key ends it and does nothing else. About shows the same box. It says "Development version"
-   until the C version can do all that the C++ version could.
+   for three seconds if no file is named; any key ends it and does nothing else. About shows the same box, with the version.
    **Built:** Printed Line Breaks. Lines in both views break where the chosen printer will break them, and may run into the margin.
    `printer.c` keeps the letter widths while it is on, 5,632 bytes for PDF. Columns, lines beside frames, pictures and paragraphs whose
    looks come from a style keep the screen's breaks, as in the C++ version. How far the longest line runs out is known only for the lines
@@ -159,7 +158,7 @@ Steps:
    typing takes as long as before.
    Colors go to a VGA through the BIOS: DOSBox-X's TrueType screen doesn't notice those written to the card directly.
 
-Printers and Print Merge come after these, also as loaded pieces.
+With this the C version can do all that the C++ version could, and became 0.6.0. Printers and Print Merge come next, also as loaded pieces.
 
 ## Aims
 
