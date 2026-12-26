@@ -29,13 +29,14 @@ Draft view, shortened and without colours:
 - **Opens and saves Word for DOS documents** up to Word 5.5, with their formatting, footnotes, bookmarks and style sheets.
   Plain text files too.
 - **Looks and works like Word 5.5:** pull-down menus, a ribbon with fonts and sizes, a ruler, dialog boxes and the mouse.
+- **Shows the page as it will print** in Layout view, with columns, headers and frames in place, or one plain column in Draft view.
 - **Formats** letters, paragraphs, tabs, borders, columns, margins, headers and footers.
 - **Style sheets:** use Word's own `.STY` files, or make your own.
 - **Inserts** footnotes, annotations, bookmarks, page numbers, pictures, whole files, an index and a table of contents.
 - **Finds and replaces** text, and undoes as many steps as you like.
 - **Handles long documents:** a book of 165 pages is no trouble on a PC with 384 KB of memory.
 
-Still to come: Layout view, Print Preview, printing and PDF. Commands that aren't ready are grey in the menus.
+Still to come: Print Preview, printing and PDF. Commands that aren't ready are grey in the menus.
 
 ## What you need
 

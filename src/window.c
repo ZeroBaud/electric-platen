@@ -1,7 +1,8 @@
-/* Typing in Draft view. Only the visible lines are kept, as places in the text. */
+/* Typing, in Draft view and with layout_view.c in Layout view. Only the visible lines are kept, as places in the text. */
 #include "insert.h"
 #include "window.h"
 #include "format_box.h"
+#include "layout_view.h"
 #include "paragraph_boxes.h"
 #include "memory.h"
 #include "menu.h"
@@ -18,7 +19,8 @@
 #include <string.h>
 
 enum { SMALLEST_HEIGHT = 25, SMALLEST_WIDTH = 80 };
-static const char usual_message[] = " Esc  Menus    Ctrl+S  Save    Ctrl+F  Search";
+static const char layout_message[] = " Esc  Menus    Ctrl+L  Draft    Ctrl+S  Save    Ctrl+F  Search";
+static const char usual_message[] = " Esc  Menus    F1  About    Ctrl+S  Save    Ctrl+F  Search";
 static Window *asking_window; /* The one that asks for a missing disk. */
 
 /* ---- Finding the lines ---- */
@@ -29,7 +31,9 @@ static void begin_lines(Window *window, int is_typing) {
     uint32_t from, behind;
     lines_begin(&window->breaker, &window->editor->document);
     window->breaker.long_pages = window->pages.long_pages;
-    if (edit_changes(window->editor, &from, &behind)) pages_edited(&window->pages, from, behind, is_typing);
+    if (!edit_changes(window->editor, &from, &behind)) return;
+    pages_edited(&window->pages, from, behind, is_typing);
+    if (window->layout) layout_edited(window, from, behind, is_typing);
 }
 
 static void forget_rows(Window *window) {
@@ -274,6 +278,7 @@ static void find_scrolled_cursor(Window *window) {
 static void end_scrolling(Window *window) {
     if (!window->is_scrolled) return;
     window->is_scrolled = 0;
+    if (window->layout) { layout_find_cursor(window); return; }
     show_cursor_line(window);
 }
 
@@ -297,6 +302,7 @@ static int empty_rows(const Window *window) {
 
 /* The end of the text goes no higher than the last row. */
 void scroll_rows(Window *window, int rows) {
+    if (window->layout) { layout_scroll(window, rows); return; }
     begin_scrolling(window);
     if (rows < 0) { top_back(window, -rows); lay_out(window); }
     while (rows > 0 && !empty_rows(window)) {
@@ -325,6 +331,7 @@ void scroll_columns(Window *window, int first) {
 void scroll_to_thumb(Window *window, int thumb) {
     const int travel = window->row_count - 2 - window->shown_thumb_length;
     const uint32_t length = window->editor->document.length;
+    if (window->layout) { layout_scroll_to_thumb(window, thumb); return; }
     begin_scrolling(window);
     window->top = thumb >= travel ? length : thumb ? length / (uint32_t)travel * (uint32_t)thumb : 0;
     window->top = line_containing(&window->breaker, window->top);
@@ -371,8 +378,8 @@ int selection_range(const Window *window, uint32_t *from, uint32_t *to) {
     return *from < *to;
 }
 
-/* Notes which part of a row is selected; it needs painting if that has changed. */
-static void select_in_row(Row *row, uint32_t from, uint32_t to) {
+/* The row needs painting if this has changed. */
+void select_in_row(Row *row, uint32_t from, uint32_t to) {
     const TextLine *line = &row->line;
     uint32_t low = from > line->start ? from : line->start, high = to < line->end ? to : line->end;
     const int mark = !row->is_empty && !row->part && !row->is_page_rule && line->last && line->next > line->end && line->end >= from && line->end < to;
@@ -407,26 +414,33 @@ static void show_cursor_column(Window *window, int column) {
     paint_empty_window(window);
 }
 
-/* Puts everything on the screen, and the cursor in its place. */
-static void draw_window(Window *window) {
-    int column, tries = 0;
+/* Finds the rows to show in Draft view, and among them the cursor's. */
+static void find_rows(Window *window) {
+    int tries = 0;
     do { /* Finding the lines can count pages, and that can change the lines. */
         follow_page_numbers(window);
         if (window->is_scrolled) { lay_out(window); find_scrolled_cursor(window); }
         else show_cursor_line(window);
     } while (window->pages.has_moved && ++tries < 4);
+}
+
+/* Puts everything on the screen, and the cursor in its place. */
+static void draw_window(Window *window) {
+    int column, place, row;
+    if (window->layout) layout_find_cursor(window); else find_rows(window);
     column = column_of(window, &window->rows[window->cursor_row].line, window->cursor);
-    if (!window->is_scrolled) show_cursor_column(window, column);
+    place = window->line_left + column;
+    if (!window->is_scrolled) show_cursor_column(window, place);
     paint_ribbon(window);
     paint_title(window);
     paint_ruler(window);
-    paint_rows(window);
+    if (window->layout) layout_paint(window); else paint_rows(window);
     paint_scroll_bars(window);
     paint_status(window, column);
-    paint_message(window, window->message ? window->message : usual_message);
-    column -= window->first_column;
-    screen_cursor(window->cursor_row < window->row_count && column >= 0 && column < window->text_width ?
-                  window->text_top + window->cursor_row : -1, window->text_left + column);
+    paint_message(window, window->message ? window->message : window->layout ? layout_message : usual_message);
+    place -= window->first_column;
+    row = window->layout ? layout_cursor_row(window) : window->cursor_row < window->row_count ? window->text_top + window->cursor_row : -1;
+    screen_cursor(place >= 0 && place < window->text_width ? row : -1, window->text_left + place);
     screen_show();
 }
 
@@ -445,7 +459,7 @@ static int arrange_window(Window *window) {
     for (number = 0; number < window->row_count; ++number) rows[number].painted_at = -1;
     window->cursor_row = 0;
     begin_lines(window, 0);
-    window->top = line_containing(&window->breaker, window->top);
+    if (!window->layout) window->top = line_containing(&window->breaker, window->top);
     paint_empty_window(window);
     return 1;
 }
@@ -489,6 +503,17 @@ void show_from_start(Window *window) {
     pages_begin(&window->pages, &window->editor->document);
     window->is_selecting = window->first_column = window->is_scrolled = 0;
     window->wanted_column = -1;
+    if (window->layout) layout_restart(window);
+    if (!resize_window(window)) forget_rows(window);
+}
+
+/* Switches between Draft and Layout view. */
+static void switch_view(Window *window) {
+    if (window->layout) layout_end(window);
+    else if (!layout_begin(window)) { window->message = "There isn't enough memory for Layout view."; return; }
+    window->wanted_column = -1;
+    view_settings.layout = window->layout != NULL;
+    if (!view_save()) window->message = settings_failure();
     if (!resize_window(window)) forget_rows(window);
 }
 
@@ -515,6 +540,7 @@ static int ask_for_disk(const char *path) {
 static void move_by_line(Window *window, int is_up) {
     const TextLine *present = &window->rows[window->cursor_row].line;
     TextLine line = *present;
+    if (window->layout) { layout_move_by_line(window, is_up); return; }
     if (is_up) line = line_from(&window->breaker, lines_back(&window->breaker, present->start, 1));
     else if (!line.final) line = line_from(&window->breaker, line.next);
     window->cursor = place_at_column(window, &line, window->wanted_column);
@@ -527,6 +553,7 @@ static void move_by_screen(Window *window, int is_up) {
     const Row *kept = &window->rows[window->row_count - ROWS_KEPT];
     const Row *last = &window->rows[window->row_count - 1];
     int row = window->cursor_row;
+    if (window->layout) { layout_move_by_screen(window, is_up); return; }
     if (is_up) {
         if (!window->top && window->top_part == -rows_above(&window->rows[0].line)) row = 0;
         top_back(window, window->row_count - ROWS_KEPT);
@@ -671,6 +698,11 @@ static void follow_edit(Window *window, uint32_t old_length, int is_simple, uint
     const int added = (int)(int32_t)(length - old_length);
     const int is_mark = added == 2 || added == -2;
     const uint32_t second = second_line(window);
+    if (window->layout) {
+        begin_lines(window, is_simple && !is_mark && (added == 1 || added == -1));
+        if (!is_simple && !arrange_window(window)) window->message = "There isn't enough memory for that.";
+        return;
+    }
     if (!is_simple && widest_section(&window->editor->document) != window->page_width && !arrange_window(window)) window->message = "There isn't enough memory for that.";
     begin_lines(window, is_simple && !is_mark && (added == 1 || added == -1));
     if (is_mark && shows_frame(window)) is_simple = 0;
@@ -838,6 +870,7 @@ static uint32_t use_command(Window *window, int command) {
         view_settings.status_bar = (uint8_t)window->has_status_bar;
         if (!view_save()) window->message = settings_failure();
     }
+    if (command == COMMAND_LAYOUT) switch_view(window);
     redraw_all(window);
     if (command == COMMAND_ABOUT) { about_show(); redraw_all(window); }
     if (command == COMMAND_PREFERENCES) {
@@ -880,6 +913,7 @@ static uint32_t use_menu(Window *window, uint32_t key) {
     usable[COMMAND_PASTE] = edit_can_paste();
     usable[COMMAND_FIND_NEXT] = search_is_ready(window);
     usable[COMMAND_SELECT_ALL] = window->editor->document.length > 0;
+    usable[COMMAND_LAYOUT] += window->layout != NULL;
     usable[COMMAND_RULER] += window->has_ruler;
     usable[COMMAND_RIBBON] += window->has_ribbon;
     usable[COMMAND_STATUS_BAR] += window->has_status_bar;
@@ -895,7 +929,7 @@ static uint32_t use_menu(Window *window, uint32_t key) {
 /* Does what a key asks. Returns 0 if that is to leave. */
 static int use_key(Window *window, uint32_t key) {
     enum { SELECT_ALL_KEY = 1, BOLD_KEY = 2, NEW_KEY = 14, OPEN_KEY = 15, QUIT_KEY = 17, SAVE_KEY = 19, UNDERLINE_KEY = 21,
-           DOUBLE_UNDERLINE_KEY = 4, SEARCH_KEY = 6, STRIKE_KEY = 11, ITALIC_KEY = 20 };
+           DOUBLE_UNDERLINE_KEY = 4, SEARCH_KEY = 6, STRIKE_KEY = 11, LAYOUT_KEY = 12, ITALIC_KEY = 20 };
     if (key == KEY_MOUSE) {
         const int command = window_mouse(window);
         key = command == COMMANDS ? use_menu(window, KEY_MOUSE) : command == COMMAND_NONE ? KEY_NONE : use_command(window, command);
@@ -915,6 +949,7 @@ static int use_key(Window *window, uint32_t key) {
     else if (key == ITALIC_KEY) toggle_letters(window, ITALIC);
     else if (key == DOUBLE_UNDERLINE_KEY) toggle_letters(window, DOUBLE_UNDERLINE);
     else if (key == STRIKE_KEY) toggle_letters(window, STRIKE);
+    else if (key == LAYOUT_KEY) use_command(window, COMMAND_LAYOUT);
     else if (key == SEARCH_KEY) use_command(window, COMMAND_SEARCH);
     else if (key == KEY_F3) use_command(window, COMMAND_FIND_NEXT);
     else if (key == KEY_F1) use_command(window, COMMAND_ABOUT);
@@ -934,6 +969,10 @@ static int use_key(Window *window, uint32_t key) {
 static void count_while_idle(Window *window) {
     enum { LINES_AT_ONCE = 8 }; /* On a slow PC these take a few hundredths of a second. */
     const unsigned total = window->pages.total;
+    if (window->layout) {
+        while (!screen_key_waiting()) if (layout_count(window)) { draw_window(window); return; }
+        return;
+    }
     if (window->pages.is_settled) return;
     while (!window->pages.is_settled && !screen_key_waiting()) {
         pages_count(&window->pages, LINES_AT_ONCE);
@@ -964,6 +1003,7 @@ void window_run(Editor *editor, const char *path, const char *message) {
     window->has_status_bar = view_settings.status_bar;
     asking_window = window;
     store_ask = ask_for_disk;
+    if (view_settings.layout && !layout_begin(window)) window->message = "There isn't enough memory for Layout view.";
     if (!resize_window(window)) refuse_screen();
     else for (show_limits(window);;) {
         int height, width;
@@ -987,6 +1027,7 @@ void window_run(Editor *editor, const char *path, const char *message) {
     store_ask = NULL;
     asking_window = NULL;
     pages_free(&window->pages);
+    layout_end(window);
     memory_free(window->search);
     memory_free(window->rows);
     memory_free(window);

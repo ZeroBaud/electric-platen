@@ -1,0 +1,98 @@
+#ifndef EP_SHEETS_H
+#define EP_SHEETS_H
+/* Lays out sheets of paper for Layout view, by the C++ version's rules: sections in bands, their columns side by side and
+ * equally long, frames that text runs around, and headers and footers. A sheet is a list of rows with their places; the text
+ * stays in the document. Only the sheets used last are kept, and of all others where they start. */
+#include "lines.h"
+#include "sections.h"
+
+enum { SHEET_EDGE = 2,     /* Columns between a sheet's cell 0 and its text. */
+       SHEET_GAP = 4 };    /* Rows from a sheet's `height` to the next sheet: two edges and two rows between them. */
+
+/* Measurements of a section in columns and rows. */
+typedef struct {
+    uint32_t from, until;  /* The section's text. */
+    int count, width, gap, height, whole; /* Its text columns; `whole` is as wide as all of them. */
+    unsigned start;        /* SECTION_START */
+    uint16_t first_number; /* SECTION_CONTINUES if it goes on. */
+    int top_margin, left_margin, paper_width, paper_height, header_row, footer_row;
+    int32_t text_twips;
+    /* The page number on the sheet's edge: see NUMBER_PLACE and the others in sections.h. */
+    int number_place, number_alignment, number_style;
+    int32_t number_left;
+} SheetSection;
+
+enum { PIECE_HAS_TEXT = 1,  /* The cursor can stand in it. */
+       PIECE_IS_COPY = 2,   /* A header or footer as it is printed on this sheet. */
+       PIECE_IS_SOURCE = 4, /* The place of such a paragraph in the text: not shown, but the cursor can be there. */
+       PIECE_IN_FRAME = 8 };
+
+/* One row of a line, on a sheet. */
+typedef struct {
+    uint32_t start;        /* The line, */
+    int16_t part;          /* and which of its rows: see row_kind(). */
+    int16_t row, left;     /* Counted from the sheet's upper edge and from its cell 0. */
+    int16_t width;         /* The columns the line was broken in; for rows without text, those they fill. */
+    int16_t band;          /* The row where its group of columns begins, or -1 for headers and footers. */
+    uint8_t kind, flags;   /* ROW_TEXT and the others; PIECE_ bits. */
+} SheetPiece;
+
+/* A row of the text, from which the flow can go on. */
+typedef struct {
+    uint32_t start;
+    int16_t part, width;   /* `width` is what the line was broken in, or 0 for its own. */
+} FlowPlace;
+
+/* Where a sheet starts, and all that depends on the sheets before it. */
+typedef struct {
+    FlowPlace first;
+    uint32_t top;          /* Its upper edge, in rows from the start of the document. */
+    uint32_t seen;         /* All of this depends on the text before this place, and on nothing behind it. */
+    uint16_t number;       /* The number printed on the sheet before. */
+    unsigned starts_section : 1;
+    unsigned is_empty : 1;  /* An empty sheet comes before a section that must start on an odd or even page. */
+    unsigned is_unsure : 1; /* Text on the sheet before was edited since: it may start elsewhere now. */
+} SheetPoint;
+
+typedef struct {
+    int is_known;
+    unsigned index, number; /* Counted from 0, and the number that is printed. */
+    uint32_t top;
+    int height, body_top, body_height;
+    SheetSection section;  /* At its top. */
+    SheetPoint after;      /* The next sheet; its place is behind the text if there is none. */
+    SheetPiece *pieces;    /* In the order of the text, and then the headers and footers. */
+    size_t count, room;
+    unsigned used;         /* When it was last asked for. */
+    uint32_t narrow_from, narrow_until; /* The text of the lines that were tried in other widths than their own; the first is larger if there are none. */
+} Sheet;
+
+typedef struct Sheets Sheets;
+Sheets *sheets_begin(const Document *document); /* NULL without memory. */
+void sheets_free(Sheets *sheets);
+/* A sheet, laid out if need be, or NULL behind the last one or without memory. Good until two others were asked for. */
+const Sheet *sheet_get(Sheets *sheets, unsigned index);
+const Sheet *sheet_at_row(Sheets *sheets, uint32_t row); /* Or the last sheet. */
+/* The sheet that shows a place in the text, and there the row with it. */
+const Sheet *sheet_with(Sheets *sheets, uint32_t place, const SheetPiece **piece);
+/* The number printed on the sheet of each place, and in which NUMBER_STYLE. */
+void sheets_find_numbers(Sheets *sheets, const uint32_t *places, uint16_t *numbers, uint8_t *styles, int count);
+int sheets_settle(Sheets *sheets);            /* Lays out one more sheet. Returns 1 when all are known. */
+unsigned sheets_known(const Sheets *sheets);  /* How many there are, as far as is known. */
+int sheets_failed(const Sheets *sheets);      /* 1 if there was too little memory for a sheet. */
+/* Keeps what is known of the lines around a place on a sheet, where the next edit will probably be: that makes it quick. */
+void sheets_expect_edit(Sheets *sheets, unsigned index, uint32_t place);
+/* After an edit: the text changed between `from` and `behind` bytes before its end. */
+void sheets_edited(Sheets *sheets, uint32_t from, uint32_t behind);
+
+/* The line of a piece, good until the next call for another line. */
+TextLine piece_line(Sheets *sheets, const Sheet *sheet, const SheetPiece *piece);
+/* Where its line ends and the paragraph's format; quick for a sheet that was just laid out. */
+void piece_facts(Sheets *sheets, const Sheet *sheet, const SheetPiece *piece, uint32_t *next, unsigned *format);
+LineBreaker *sheets_breaker(Sheets *sheets);
+/* Where the paper of a section stands: its left edge and the column behind its right one, seen from cell 0. */
+void sheet_span(const SheetSection *section, int *left, int *right);
+void sheet_section(const Document *document, uint32_t place, SheetSection *section);
+const SheetSection *sheets_section(Sheets *sheets, uint32_t place); /* The same, but remembers the last one. */
+int widest_sheet(const Document *document);   /* The columns of the widest section, all side by side. */
+#endif

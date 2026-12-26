@@ -2,6 +2,7 @@
 #include "window_parts.h"
 #include "view_settings.h"
 #include "insert.h"
+#include "layout_view.h"
 #include "properties.h"
 #include "screen.h"
 
@@ -58,6 +59,7 @@ static int is_on_text(const Window *window) {
 static uint32_t place_under_mouse(Window *window) {
     TextLine line;
     int row = mouse.row - window->text_top, column = mouse.column - window->text_left;
+    if (window->layout) return layout_place_under_mouse(window);
     if (row >= window->row_count) row = window->row_count - 1;
     if (row < 0) row = 0;
     if (column >= window->text_width) column = window->text_width - 1;
@@ -111,7 +113,7 @@ static void use_double_click(Window *window, uint32_t place) {
 
 /* Moves the text if the mouse is held at an edge of it. */
 static void scroll_at_edges(Window *window) {
-    const uint32_t top = window->top;
+    const uint32_t top = window->top, first_row = window->first_row;
     const int part = window->top_part, is_rule = window->top_is_rule, first = window->first_column;
     if (mouse.row <= window->text_top) scroll_rows(window, -1);
     if (mouse.row >= window->text_top + window->row_count - 1) scroll_rows(window, 1);
@@ -119,7 +121,7 @@ static void scroll_at_edges(Window *window) {
         if (mouse.column <= window->text_left) scroll_columns(window, first - 1);
         if (mouse.column >= window->text_left + window->text_width - 1) scroll_columns(window, first + 1);
     }
-    window->is_edge_drag = top != window->top || part != window->top_part || is_rule != window->top_is_rule || first != window->first_column;
+    window->is_edge_drag = top != window->top || first_row != window->first_row || part != window->top_part || is_rule != window->top_is_rule || first != window->first_column;
     window->edge_event = mouse;
 }
 

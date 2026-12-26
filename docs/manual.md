@@ -69,9 +69,10 @@ The top row is the menu bar. The ribbon below it shows the font and size at the 
 and bold, italic and underline controls. The title is the file name, or `(Untitled)`.
 An asterisk beside it means there are unsaved document changes.
 
-The main area is Draft view. Text wraps at the section's width. Its letters occupy fixed screen cells;
-changing a font or point size does not turn the terminal into a printed page.
-Page boundaries appear as rules. Page counts can take a moment to settle in a long document.
+The main area starts in Draft view, one column of text with rules between the pages. Press Ctrl+L, or choose
+View > Layout, to see the sheets as they will print: columns side by side, frames, headers, footers and page numbers
+in their places. You can type and edit there too. Ctrl+L goes back, and Electric Platen remembers which view you like.
+In both views letters are all as wide as a screen cell, whatever their font and size. Page counts can take a moment to settle in a long document.
 The right scroll bar moves through the document. A horizontal bar appears when the text is too wide.
 
 The status bar shows page, line, column, paragraph style and printer font description.
@@ -288,7 +289,7 @@ Format > Section has these groups:
 | Footnotes | Place notes at: Foot of page or End of section |
 
 Increasing columns from one can fill in a half-inch gap automatically.
-Draft displays text in a long column rather than composing columns side by side.
+Draft displays text in one long column; Layout view (Ctrl+L) shows the columns side by side.
 Numbering and footnote placement settings are saved; the screen does not demonstrate all their effects.
 
 Format > Margins has Paper (Letter, Legal, A4 or Custom), Width and Height.
@@ -303,8 +304,8 @@ Header or Footer. First page, Odd pages and Even pages choose where it belongs.
 Changing an ordinary paragraph to running text initially selects all pages.
 Distance from edge is from the top for headers and bottom for footers. Align at chooses Left margin
 or Edge of paper. Distance belongs to the section. At least one page choice must be on.
-Draft leaves the source paragraphs in document order, marked H or F at the left;
-it does not repeat them on each page.
+Draft leaves the source paragraphs in document order, marked H or F at the left.
+Layout view shows them on each page.
 Type something in the final empty paragraph before making it a header or footer.
 
 Format > Position describes a paragraph frame. Horizontal place offers Left, Center, Right, Inside,
@@ -313,7 +314,7 @@ Vertical place offers In line, Top, Center, Bottom or a measurement; its referen
 Paragraph width offers One column, Two columns, Between margins or Picture width, or a measurement.
 Distance from text reserves space around it. In line returns it to ordinary flow.
 Change a header or footer to Body text before positioning it.
-Draft keeps source order and does not show the frame at its final page position.
+Draft keeps source order; Layout view (Ctrl+L) shows the frame in its place, with the text around it.
 
 ## 9. Style sheets
 
@@ -393,8 +394,7 @@ Insert > Page Numbers edits the touched sections. Show at offers None, Top of pa
 Distance is from that edge. Align at offers Left margin, Center, Right margin and From left edge;
 the latter has a measurement field. Style offers decimal, upper/lower Roman and upper/lower letters.
 Start at accepts Continue or a number. Enabling a new number initially chooses Center.
-These settings are saved. The box's hint says the numbers show in Layout view; that view is unavailable
-here. Draft's status page count and page rules are not a preview of this placement.
+The numbers show in Layout view (Ctrl+L), not in Draft.
 
 Insert > Picture selects a file and then offers Kind of picture, Width, Height and Keep proportions.
 A recognised file's dimensions supply proportions. Changing one dimension adjusts the other while
@@ -522,10 +522,10 @@ Saving also uses `EPSAVnnn.TMP` beside the destination. Preserve your document a
 ## 13. Not built yet
 
 The permanently grey commands are File > Print and Print Preview;
-View > Layout and Printed Line Breaks; and Utilities > Spelling and Word Count.
+View > Printed Line Breaks; and Utilities > Spelling and Word Count.
 Their displayed shortcuts do not enable them. Customize in Preferences is grey too.
-Pictures remain named placeholders, and Draft does not compose repeated running text, positioned frames,
-side-by-side columns or notes at the foot of each page. There is one document window.
+Pictures are shown as boxes with their names. Footnotes stand at the end of the text in both views, not at the foot
+of each page. There is one document window.
 
 ## 14. Keys and mouse actions
 
@@ -550,6 +550,7 @@ The marked menu and box letters are shown on screen; Alt+letter uses those short
 | Ctrl+I on DOS | Text | Toggle italic |
 | Ctrl+D / Ctrl+K | Text | Toggle double underline / strikethrough |
 | Ctrl+F / F3 | Text | Search / find next |
+| Ctrl+L | Text | Change between Draft and Layout view |
 | Ctrl+H on DOS | Text | Replace |
 | Ctrl+N / Ctrl+O | Text | New / open |
 | Ctrl+S / Ctrl+Q | Text | Save / exit |

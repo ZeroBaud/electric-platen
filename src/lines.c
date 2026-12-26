@@ -46,11 +46,15 @@ static unsigned section_value(const Document *document, unsigned format, size_t 
 
 enum { TEXT_COLUMNS = 65 }; /* The width of a plain text, which stores none: 6.5 inches. */
 
+int has_plain_page(const Document *document) {
+    return document->text_form && !(document->text_form & TEXT_FROM_WORD) && !document->final_section;
+}
+
 /* The width of a section's column of text, in columns of the screen. */
 static int width_of_section(const Document *document, unsigned format) {
     const unsigned twips = section_value(document, format, 14, 2, USUAL_WIDTH);
     const int columns = (int)(((unsigned long)twips + TWIPS_PER_COLUMN / 2) / TWIPS_PER_COLUMN);
-    if (document->text_form && !(document->text_form & TEXT_FROM_WORD) && !document->final_section) return TEXT_COLUMNS;
+    if (has_plain_page(document)) return TEXT_COLUMNS;
     return columns < 1 ? 1 : columns;
 }
 
@@ -69,6 +73,12 @@ static const Link *section_end(const Document *document, uint32_t place) {
     size_t number = first_link_from(document, place + 1);
     for (; number < document->link_count; ++number) if (document->links[number].kind == SECTION_END) return &document->links[number];
     return NULL;
+}
+
+uint32_t section_around(const Document *document, uint32_t place, const uint8_t **bytes, size_t *length) {
+    const Link *end = section_end(document, place);
+    *bytes = format_bytes(SECTION_FORMATS, shown_section(document->shown_sheet, end ? end->value : last_section(document)), length);
+    return end ? end->place : NEVER;
 }
 
 int widest_section(const Document *document) {
@@ -282,6 +292,7 @@ const char *field_value(LineBreaker *breaker, uint32_t place, int letter) {
 /* The digits of the page number that is shown at a place. */
 static int page_columns(LineBreaker *breaker, uint32_t place) {
     int digits = 1;
+    if (breaker->layout_width) return (int)strlen(breaker->field); /* It has just been written there. */
     breaker->has_page_field = 1;
     if (breaker->long_pages) while (digits <= LONG_PAGES && breaker->long_pages[digits - 1] <= place) ++digits;
     return digits;
@@ -472,6 +483,11 @@ static void find_end(LineBreaker *breaker, TextLine *line) {
             } else end_line(line, place, place, 0);
             return;
         }
+        if (letter == LETTER_COLUMN_BREAK && breaker->layout_width) {
+            line->has_column_break = 1;
+            end_line(line, place + 1, place + 1, 0);
+            return;
+        }
         if (letter < ' ') { /* This may use the reader, and then the bytes are gone. */
             width = letter == LETTER_TAB ? tab_columns(breaker, line->format, place, column, right_edge) : letter_columns(breaker, place, letter);
             count = 1;
@@ -550,6 +566,7 @@ TextLine line_from(LineBreaker *breaker, uint32_t start) {
     line.start = start;
     line.format = (uint16_t)breaker->format;
     line.page_width = find_width(breaker, start);
+    if (breaker->layout_width) line.page_width = breaker->layout_width;
     line.page_height = breaker->section_height;
     shape = paragraph_shape(breaker, breaker->format);
     alignment = shape->alignment;

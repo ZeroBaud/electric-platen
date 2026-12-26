@@ -4,6 +4,7 @@
 #include "entry_parts.h"
 #include "insert.h"
 #include "memory.h"
+#include "sheets.h"
 #include "store.h"
 #include <string.h>
 
@@ -11,83 +12,39 @@
 
 /* ---- Printed page numbers ---- */
 
-/* Goes through a document from its start and tells the number that is printed on a place's page. */
+/* As in the C++ version the numbers are those of the printed sheets, whatever view is on the screen. They are asked for
+   some entries ahead: on DOS the sheets are laid out by a part of the program that is loaded in this one's place. */
+enum { MOST_AHEAD = 32 };
 typedef struct {
-    Pages *pages;
-    size_t link;                /* The next link to look at. */
-    unsigned page;              /* The page that `number` is printed on. */
-    uint32_t number;
-    uint8_t style, later_style; /* A section that starts in the middle of a page numbers the pages from `later_page` on. */
-    unsigned later_page;        /* Or 0. */
+    Sheets *sheets;
+    EntryWalk ahead;            /* Goes through the whole document, */
+    EntryWalk walk;             /* and this one only to the places which that has found. */
+    uint32_t places[MOST_AHEAD];
+    uint16_t numbers[MOST_AHEAD];
+    uint8_t styles[MOST_AHEAD];
+    int count, next;
 } PrintedPages;
 
-/* The settings of the section behind a place. */
-static void number_settings(const Document *document, uint32_t place, uint32_t *start, uint8_t *style) {
-    uint8_t section[SECTION_SIZE];
-    read_section(document, section_of(document, place), section);
-    *start = (uint32_t)section_setting(section, NUMBER_SETTINGS, NUMBER_START);
-    *style = (uint8_t)section_setting(section, NUMBER_SETTINGS, NUMBER_STYLE);
+static void begin_printed(PrintedPages *printed, Sheets *sheets, const Document *document, int kind) {
+    printed->sheets = sheets;
+    printed->count = printed->next = 0;
+    walk_entries(&printed->ahead, document, kind);
+    printed->walk = printed->ahead;
 }
 
-static void begin_printed(PrintedPages *printed, Pages *pages) {
-    uint32_t start;
-    memset(printed, 0, sizeof *printed);
-    printed->pages = pages;
-    printed->page = 1;
-    number_settings(pages->breaker.text.document, 0, &start, &printed->style);
-    printed->number = start == SECTION_CONTINUES ? 1 : start;
-}
-
-/* The page of the line around a place, counted from 1. `*is_top` tells whether that line is the page's first. */
-static unsigned page_of(Pages *pages, uint32_t place, int *is_top) {
-    const TextLine line = line_from(&pages->breaker, line_containing(&pages->breaker, place));
-    const int first = -rows_above(&line);
-    PagePoint point;
-    while (!pages->is_settled && pages->reached.place < line.start) pages_count(pages, 100);
-    pages_find(pages, &line, first, &point);
-    pages_enter_row(pages, &line, first, &point);
-    *is_top = !point.used;
-    for (place = 0; first + (int)place < 0; ++place) { /* The text may stand on a later page than the blank rows above it. */
-        pages_leave_row(pages, &line, first + (int)place, &point);
-        pages_enter_row(pages, &line, first + (int)place + 1, &point);
+/* Finds the next entry, and what is printed on its page. Returns 0 when there are no more. */
+static int next_printed(PrintedPages *printed, NewText *text, Entry *entry, uint32_t *number, uint8_t *style) {
+    if (printed->next == printed->count) {
+        Entry found;
+        for (printed->next = printed->count = 0; printed->count < MOST_AHEAD && next_entry(&printed->ahead, NULL, &found); ++printed->count)
+            printed->places[printed->count] = found.place;
+        if (!printed->count) return 0;
+        sheets_find_numbers(printed->sheets, printed->places, printed->numbers, printed->styles, printed->count);
     }
-    return point.page;
-}
-
-/* Lets the section that began in the middle of a page number the pages, once one of them is reached. */
-static void take_later_style(PrintedPages *printed, unsigned page) {
-    if (!printed->later_page || page < printed->later_page) return;
-    printed->style = printed->later_style;
-    printed->later_page = 0;
-}
-
-/* Finds what is printed on a place's page. The places asked for must come in order. */
-static void printed_page(PrintedPages *printed, uint32_t place, uint32_t *number, uint8_t *style) {
-    const Document *document = printed->pages->breaker.text.document;
-    unsigned page;
-    int is_top;
-    for (; printed->link < document->link_count && document->links[printed->link].place <= place; ++printed->link) {
-        const Link *link = document->links + printed->link;
-        uint32_t start;
-        uint8_t section_style;
-        if (link->kind != SECTION_END) continue;
-        page = page_of(printed->pages, link->place, &is_top);
-        take_later_style(printed, page);
-        number_settings(document, link->place, &start, &section_style);
-        if (is_top) {
-            printed->number = start == SECTION_CONTINUES ? printed->number + (page - printed->page) : start;
-            printed->page = page;
-            printed->style = section_style;
-            printed->later_page = 0;
-        } else {
-            printed->later_style = section_style;
-            printed->later_page = page + 1;
-        }
-    }
-    page = page_of(printed->pages, place, &is_top);
-    take_later_style(printed, page);
-    *number = printed->number + (page - printed->page);
-    *style = printed->style;
+    *number = printed->numbers[printed->next];
+    *style = printed->styles[printed->next];
+    printed->walk.place = printed->places[printed->next++];
+    return next_entry(&printed->walk, text, entry);
 }
 
 /* Writes a page number in one of Word's styles: 1, I, i, A or a. There must be room for 20 letters. */
@@ -219,13 +176,10 @@ static void add_page(ListMaker *list, uint32_t number, unsigned style, int is_fi
 /* ---- Contents ---- */
 
 static void make_contents(ListMaker *list) {
-    EntryWalk walk;
     Entry entry;
-    walk_entries(&walk, &list->editor->document, LIST_CONTENTS);
-    while (!list->has_failed && !list->text.has_failed && next_entry(&walk, &list->text, &entry)) {
-        uint32_t number;
-        uint8_t style;
-        printed_page(&list->printed, entry.place, &number, &style);
+    uint32_t number;
+    uint8_t style;
+    while (!list->has_failed && !list->text.has_failed && next_printed(&list->printed, &list->text, &entry, &number, &style)) {
         add_page(list, number, style, 1);
         end_line(list, entry.depth);
     }
@@ -340,22 +294,19 @@ static uint32_t merge_chains(ListMaker *list, uint32_t first, uint32_t second) {
 static uint32_t collect_entries(ListMaker *list) {
     enum { MOST_CHAINS = 32 };
     uint32_t chains[MOST_CHAINS], sorted = NO_RECORD;  /* Number n has 2 to the n records, and all are older than those before it. */
-    EntryWalk walk;
     IndexRecord record;
     int number;
     for (number = 0; number < MOST_CHAINS; ++number) chains[number] = NO_RECORD;
     memset(&record, 0, sizeof record);
     record.next = NO_RECORD;
-    walk_entries(&walk, &list->editor->document, LIST_INDEX);
     while (!list->has_failed) {
         uint32_t place = store_add(&record, sizeof record);
         NewText words;
         Entry entry;
         text_begin(&words);
         if (place == NO_ROOM) { list->has_failed = 1; break; }
-        if (!next_entry(&walk, &words, &entry)) break;
+        if (!next_printed(&list->printed, &words, &entry, &record.number, &record.style)) break;
         record.levels = (uint8_t)entry.levels;
-        printed_page(&list->printed, entry.place, &record.number, &record.style);
         if (!text_finish(&words) || words.place != place + sizeof record || !store_write(place, &record, sizeof record)) { list->has_failed = 1; break; }
         ++record.order;
         for (number = 0; number < MOST_CHAINS - 1 && chains[number] != NO_RECORD; ++number) {
@@ -448,6 +399,7 @@ static void make_index(ListMaker *list) {
 typedef struct {
     uint32_t from, to;
     int has_mark;     /* 0 if the last line takes over a mark that is there. */
+    uint32_t marked;  /* How many entries the document has. */
     int width, hidden;
 } ListTarget;
 
@@ -478,7 +430,7 @@ static int move_pieces(const ListMaker *list) {
 }
 
 /* Works the whole list out for the document as it is now. Returns 0 without room. */
-static int make_lines(ListMaker *list, const Editor *editor, int kind, const ListLook *look, const ListTarget *target, Pages *pages) {
+static int make_lines(ListMaker *list, const Editor *editor, int kind, const ListLook *look, const ListTarget *target, Sheets *sheets) {
     unsigned level;
     memset(list, 0, sizeof *list);
     list->editor = editor;
@@ -487,8 +439,8 @@ static int make_lines(ListMaker *list, const Editor *editor, int kind, const Lis
     list->width = target->width;
     list->hidden = target->hidden;
     for (level = 0; level < DEEPEST_ENTRY; ++level) list->formats[level] = -1;
-    begin_printed(&list->printed, pages);
-    list->piece_room = marked_entries(editor, kind, NULL) * (kind == LIST_INDEX ? DEEPEST_ENTRY : 1) + 4;
+    begin_printed(&list->printed, sheets, &editor->document, kind);
+    list->piece_room = target->marked * (kind == LIST_INDEX ? DEEPEST_ENTRY : 1) + 4;
     list->pieces = store_reserve(list->piece_room * (uint32_t)sizeof(Piece));
     if (list->pieces == NO_ROOM) return 0;
     store_add_together();
@@ -500,10 +452,13 @@ static int make_lines(ListMaker *list, const Editor *editor, int kind, const Lis
     return text_finish(&list->text) && !list->has_failed && move_pieces(list);
 }
 
-/* Lets the page count follow the last change. */
-static void follow_change(Editor *editor, Pages *pages) {
+/* Lets the sheets follow the last change, and notes all changes together for the window. */
+static void follow_change(Editor *editor, Sheets *sheets, uint32_t *all_from, uint32_t *all_behind) {
     uint32_t from, behind;
-    if (edit_changes(editor, &from, &behind)) pages_edited(pages, from, behind, 0);
+    if (!edit_changes(editor, &from, &behind)) return;
+    if (sheets) sheets_edited(sheets, from, behind);
+    if (from < *all_from) *all_from = from;
+    if (behind < *all_behind) *all_behind = behind;
 }
 
 /* The end of the main text, before the mark that parts it from the footnotes. */
@@ -561,26 +516,34 @@ static int put_list(Editor *editor, uint32_t cursor, const ListMaker *list, cons
     return result;
 }
 
-int make_list(Editor *editor, uint32_t *cursor, int kind, const ListLook *look, Pages *pages) {
+int make_list(Editor *editor, uint32_t *cursor, int kind, const ListLook *look) {
     enum { MOST_ROUNDS = 5 };
     ListMaker *list = memory_resize(NULL, sizeof *list);
     EntryWalk *walk = memory_resize(NULL, sizeof *walk);
+    Entry entry;
     ListTarget target;
-    uint32_t length = 0, sum = 0, undone;
+    Sheets *sheets = NULL;
+    uint32_t length = 0, sum = 0, undone, all_from = 0xFFFFFFFFul, all_behind = 0xFFFFFFFFul;
     int round, steps = 0, is_in = 0, result = EDIT_NOTHING;
     if (!list || !walk) { memory_free(list); memory_free(walk); return EDIT_NO_ROOM; }
-    if (marked_entries(editor, kind, NULL)) {
-        walk_entries(walk, &editor->document, kind);
+    walk_entries(walk, &editor->document, kind);
+    for (target.marked = 0; next_entry(walk, NULL, &entry); ) ++target.marked;
+    if (target.marked) {
         result = prepare_place(editor, *cursor, walk->lists + kind, look->at_end, &target, &steps);
         target.hidden = single_format(LETTER_FORMATS, HIDDEN, 1);
         if (result == EDIT_DONE && target.hidden < 0) result = EDIT_NO_ROOM;
     }
     memory_free(walk);
     if (result == EDIT_DONE) target.width = text_width(&editor->document, target.from);
+    if (result == EDIT_DONE) {
+        follow_change(editor, NULL, &all_from, &all_behind);
+        sheets = sheets_begin(&editor->document);
+        if (!sheets) result = EDIT_NO_ROOM;
+    }
     /* The list itself can move the pages it names, so it is made again until nothing changes. */
     for (round = 0; round < MOST_ROUNDS && result == EDIT_DONE; ++round) {
-        follow_change(editor, pages);
-        if (!make_lines(list, editor, kind, look, &target, pages)) { result = EDIT_NO_ROOM; break; }
+        follow_change(editor, sheets, &all_from, &all_behind);
+        if (!make_lines(list, editor, kind, look, &target, sheets) || sheets_failed(sheets)) { result = EDIT_NO_ROOM; break; }
         if (is_in && list->text.length == length && list->text.sum == sum) break;
         if (is_in && !take_back_change(editor)) { result = EDIT_NO_ROOM; break; }
         is_in = 0;
@@ -595,7 +558,10 @@ int make_list(Editor *editor, uint32_t *cursor, int kind, const ListLook *look, 
         set_step_cursor(editor, *cursor);
         edit_cursor_moved(editor);
     }
+    if (sheets) sheets_free(sheets);
     memory_free(list);
-    follow_change(editor, pages);
+    follow_change(editor, NULL, &all_from, &all_behind);
+    editor->changed_from = all_from;
+    editor->unchanged_behind = all_behind;
     return result;
 }

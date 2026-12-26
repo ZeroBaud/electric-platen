@@ -66,19 +66,19 @@ static void add_edit(RulerDraft *draft, int action, int place, int kind, int bef
 
 /* Draws the ruler with its marker, and the keys in the bottom row. */
 static void draw_marker(Window *window, RulerDraft *draft, int *first, int *last) {
-    const int columns = window->rows[window->cursor_row].line.page_width;
+    const int columns = window->rows[window->cursor_row].line.page_width, first_shown = window->first_column - window->line_left;
     int column;
     window->ruler_preview = (int)draft->format + 1;
     paint_ruler(window);
     hint_draw(draft->problem ? draft->problem : "\xE2\x86\x90\xE2\x86\x92 Tab  Move    L C R D  Set stop    Del  Remove    Enter  OK    Esc  Cancel");
     /* The marker can go as far as the ruler shows. */
-    *first = window->first_column > 1 ? window->first_column : 1;
-    *last = window->first_column + window->text_width - 1;
+    *first = first_shown > 1 ? first_shown : 1;
+    *last = first_shown + window->text_width - 1;
     if (*last > columns - 1) *last = columns - 1;
     if (*last < *first) *last = *first;
     if (draft->marker > *last) draft->marker = *last;
     if (draft->marker < *first) draft->marker = *first;
-    column = window->text_left + draft->marker - window->first_column;
+    column = window->text_left + draft->marker - first_shown;
     screen_recolor(window->ruler_row, column, 1, (Colors)(color_reversed(color_for(COLOR_BOX_CHOSEN)) | LOOK_BOLD << LOOK_SHIFT));
     screen_cursor(window->ruler_row, column);
     screen_show();
@@ -116,7 +116,7 @@ int ruler_mouse(Window *window, int *command) {
     FormatChange edit;
     RulerDraft draft;
     uint32_t from, to;
-    int result, grabbed, cell = mouse.column - window->text_left + window->first_column;
+    int result, grabbed, cell = mouse.column - window->text_left + window->first_column - window->line_left;
     const int columns = window->rows[window->cursor_row].line.page_width;
     if (!window->has_ruler) return 0;
     if (mouse.kind == MOUSE_PRESS) {
@@ -164,7 +164,7 @@ static int run_ruler(Window *window, RulerDraft *draft) {
         key = screen_key();
         draft->problem = NULL;
         if (key == KEY_RESIZED) redraw_all(window);
-        else if (key == KEY_MOUSE) { if (mouse_pressed() && mouse.row == window->ruler_row) draft->marker = mouse.column - window->text_left + window->first_column; }
+        else if (key == KEY_MOUSE) { if (mouse_pressed() && mouse.row == window->ruler_row) draft->marker = mouse.column - window->text_left + window->first_column - window->line_left; }
         else if (key == 27) return 0;
         else if (key == 13) return 1;
         else ruler_key(draft, key, first, last);

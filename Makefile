@@ -1,5 +1,5 @@
 # Electric Platen in C: Linux by default, real-mode 16-bit MS-DOS with Open Watcom.
-PARTS = mouse dialog file_box drop_list file_commands utf8 memory store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files style_commands style_forms style_boxes edit lines pages colors view_settings view_file color_math color_file color_box preferences menu box form_fields printer settings font_lists format_box paragraph_boxes section_boxes ruler_tabs insert insert_boxes insert_commands picture_file entries lists list_boxes bars page_paint window window_mouse search search_commands start_screen main
+PARTS = mouse dialog file_box drop_list file_commands utf8 memory store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files style_commands style_forms style_boxes edit lines sheets layout_view pages colors view_settings view_file color_math color_file color_box preferences menu box form_fields printer settings font_lists format_box paragraph_boxes section_boxes ruler_tabs insert insert_boxes insert_commands picture_file entries lists list_boxes bars page_paint window window_mouse search search_commands start_screen main
 HEADERS = $(wildcard src/*.h)
 PRINTERS = $(wildcard printers/*.epf)
 LINUX_OBJECTS = $(PARTS:%=build/linux/%.o) build/linux/screen_linux.o build/linux/folder_linux.o
@@ -28,7 +28,8 @@ LOADED_11 = start_screen
 LOADED_12 = window_mouse ruler_tabs
 LOADED_13 = search search_commands
 LOADED_14 = settings view_file color_math color_file color_box preferences
-LOADED_GROUPS = LOADED_1 LOADED_2 LOADED_3 LOADED_4 LOADED_5 LOADED_6 LOADED_7 LOADED_8 LOADED_9 LOADED_10 LOADED_11 LOADED_12 LOADED_13 LOADED_14
+LOADED_15 = sheets layout_view
+LOADED_GROUPS = LOADED_1 LOADED_2 LOADED_3 LOADED_4 LOADED_5 LOADED_6 LOADED_7 LOADED_8 LOADED_9 LOADED_10 LOADED_11 LOADED_12 LOADED_13 LOADED_14 LOADED_15
 # Scheme constants belong to the loaded code segment, never DGROUP.
 $(LOADED_14:%=build/dos-parts/%.obj): DOS_FLAGS += -zc
 LOADED = $(foreach group,$(LOADED_GROUPS),$($(group):%=build/dos-parts/%.obj))

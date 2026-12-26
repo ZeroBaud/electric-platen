@@ -1,0 +1,1487 @@
+/* Lays out sheets, as described in sheets.h. */
+#include "sheets.h"
+#include "memory.h"
+#include "paragraph_extras.h"
+#include "styles.h"
+#include <string.h>
+
+enum { TWIPS_PER_COLUMN = 144, TWIPS_PER_ROW = 240 };
+enum { FIRST_ROW = -32767 };       /* A FlowPlace that starts with its line's first row, whichever that is. */
+enum { SHEETS_KEPT = 2, LINES_KEPT = 256, MOST_FRAMES = 16, MOST_POINTS = 1024, MOST_WIDTH = 10000 };
+enum { MOST_FRAME_ROWS = 2000, MOST_PAGE_ROWS = 600 };
+#define NOWHERE 0xFFFFFFFFul       /* Behind the document's last line. */
+
+/* What the flow needs to know of a line. */
+enum { IS_LAST = 1, IS_FINAL = 2, ENDS_PAGE = 4, ENDS_SECTION = 8, ENDS_COLUMN = 16, KEEPS_LINES = 32, KEEPS_NEXT = 64, IS_PICTURE = 128,
+       IS_RUNNING = 256, IS_POSITIONED = 512, HAS_NOTES_RULE = 1024, HAS_ABOVE = 2048, HAS_BELOW = 4096, BEGINS = 8192 };
+#define IS_MOVED 32768u            /* Only while lines move after an edit. */
+enum { IS_BREAK = ENDS_PAGE | ENDS_SECTION };
+typedef struct {
+    uint32_t start, next;
+    int16_t wanted, width;         /* The width asked for, or 0 for its own; and the real one. */
+    int16_t below, left;           /* Rows below the text, and the column of its first letter. */
+    uint16_t format, flags;
+    uint8_t above, outside;        /* Rows above the text, and those of `below` that are outside the frame. */
+} FlowLine;
+
+/* A paragraph, or several with the same position, that text runs around. */
+typedef struct {
+    FlowPlace first;
+    uint32_t end;                  /* The text behind it. */
+    uint32_t last;                 /* The start of its last paragraph. */
+    int left, top, width, height, gap_across, gap_down;
+    int column;                    /* The text column its first row would stand in. */
+    int is_continued;              /* It began on the sheet before. */
+} Frame;
+
+/* A paragraph that isn't in the flow of the text. */
+enum { MARK_POSITIONED = 128 };    /* Else the bits of Word's format: footer, odd, even, first page. */
+typedef struct { uint32_t start; uint8_t kind; } Mark;
+
+struct Sheets {
+    LineBreaker breaker;
+    FlowLine *lines;               /* Those found last, each at a place that depends on its start. */
+    SheetPoint *points;            /* Of every `every`th sheet. */
+    size_t point_room, stored;     /* `stored` counts points from before an edit too. */
+    unsigned known, every;         /* The number of sheets whose start is known and right. */
+    unsigned total, clock;
+    uint32_t length;               /* Of the text these are for. */
+    uint32_t seen;                 /* How far the text was looked at for the sheet being laid out and those before. */
+    unsigned section_ends, notes;  /* The number of its section breaks and footnotes. */
+    int is_settled, has_failed, digits;
+    uint32_t narrow_from, narrow_until; /* As in Sheet, for the one being laid out. */
+    Mark *marks;                   /* In the order of the text, up to `marked`. */
+    size_t mark_count, mark_room;
+    uint32_t marked;
+    Frame frames[MOST_FRAMES], found[MOST_FRAMES]; /* Those text runs around, and those met on the way. */
+    int frame_count, found_count;
+    SheetSection section;          /* The one looked up last. */
+    int has_section;
+    Sheet kept[SHEETS_KEPT];
+};
+
+static const Document *document_of(const Sheets *sheets) { return sheets->breaker.text.document; }
+static int larger(int one, int other) { return one > other ? one : other; }
+static int smaller(int one, int other) { return one < other ? one : other; }
+static uint32_t larger_place(uint32_t one, uint32_t other) { return one > other ? one : other; }
+static uint32_t smaller_place(uint32_t one, uint32_t other) { return one < other ? one : other; }
+static int within(int value, int lowest, int highest) { return value < lowest ? lowest : value > highest ? highest : value; }
+
+/* ---- Sections ---- */
+
+/* A stored measurement as whole columns or rows. */
+static int cells_from(int32_t twips, int size) { return (int)((twips + size / 2) / size); }
+static int32_t stored_number(const uint8_t *section, int place) { return section[place] | (int32_t)section[place + 1] << 8; }
+
+/* Where the section around a place starts. */
+static uint32_t section_from(const Document *document, uint32_t place) {
+    size_t number = first_link_from(document, place + 1);
+    while (number--) if (document->links[number].kind == SECTION_END) return document->links[number].place;
+    return 0;
+}
+
+/* Works out the columns so that together they are no wider than the text on paper. */
+static void fit_columns(SheetSection *section, const uint8_t *bytes) {
+    enum { AT_COLUMN_WIDTH = 14 };
+    const int32_t column = stored_number(bytes, AT_COLUMN_WIDTH), gap = section_setting(bytes, SECTION_SETTINGS, SECTION_GAP);
+    int room;
+    section->count = within((int)section_setting(bytes, SECTION_SETTINGS, SECTION_COLUMNS), 1, 16);
+    section->gap = cells_from(gap, TWIPS_PER_COLUMN);
+    section->width = larger(cells_from(column, TWIPS_PER_COLUMN), 1);
+    section->text_twips = section->count * column + (section->count - 1) * gap;
+    if (section->text_twips < 1) section->text_twips = 1;
+    room = cells_from(section->text_twips, TWIPS_PER_COLUMN);
+    if (section->width * section->count + section->gap * (section->count - 1) > room)
+        section->width = larger((room - section->gap * (section->count - 1)) / section->count, 1);
+}
+
+void sheet_section(const Document *document, uint32_t place, SheetSection *section) {
+    enum { AT_TEXT_HEIGHT = 10, AT_FOOTER = 20, PLAIN_WIDTH = 65, PLAIN_MARGIN = 10 };
+    const uint8_t *stored;
+    uint8_t bytes[SECTION_SIZE];
+    size_t length;
+    memset(section, 0, sizeof *section);
+    section->until = section_around(document, place, &stored, &length);
+    section->from = section_from(document, place);
+    section_expand(bytes, stored, length);
+    fit_columns(section, bytes);
+    section->height = within(cells_from(stored_number(bytes, AT_TEXT_HEIGHT), TWIPS_PER_ROW), 1, MOST_PAGE_ROWS);
+    section->start = (unsigned)section_setting(bytes, SECTION_SETTINGS, SECTION_START);
+    section->first_number = (uint16_t)section_setting(bytes, SECTION_SETTINGS, SECTION_FIRST_PAGE);
+    section->top_margin = cells_from(section_setting(bytes, MARGIN_SETTINGS, MARGIN_TOP), TWIPS_PER_ROW);
+    section->paper_height = cells_from(section_setting(bytes, MARGIN_SETTINGS, PAGE_HEIGHT), TWIPS_PER_ROW);
+    section->header_row = cells_from(header_distance(bytes, 0), TWIPS_PER_ROW);
+    section->footer_row = cells_from(stored_number(bytes, AT_FOOTER), TWIPS_PER_ROW);
+    if (has_plain_page(document)) {
+        section->width = PLAIN_WIDTH;
+        section->text_twips = PLAIN_WIDTH * (int32_t)TWIPS_PER_COLUMN;
+    }
+    section->whole = section->width * section->count + section->gap * (section->count - 1);
+    section->left_margin = has_plain_page(document) ? PLAIN_MARGIN :
+        (int)(section_setting(bytes, MARGIN_SETTINGS, MARGIN_LEFT) * section->whole / section->text_twips);
+    section->paper_width = (int)(section_setting(bytes, MARGIN_SETTINGS, PAGE_WIDTH) * section->whole / section->text_twips);
+    section->number_place = has_plain_page(document) ? 0 : (int)section_setting(bytes, NUMBER_SETTINGS, NUMBER_PLACE);
+    section->number_alignment = (int)section_setting(bytes, NUMBER_SETTINGS, NUMBER_ALIGNMENT);
+    section->number_style = (int)section_setting(bytes, NUMBER_SETTINGS, NUMBER_STYLE);
+    section->number_left = section_setting(bytes, NUMBER_SETTINGS, NUMBER_LEFT) - section_setting(bytes, MARGIN_SETTINGS, MARGIN_LEFT);
+}
+
+void sheet_span(const SheetSection *section, int *left, int *right) {
+    const int paper = SHEET_EDGE - section->left_margin;
+    *left = smaller(0, paper);
+    *right = larger(section->whole + 2 * SHEET_EDGE, paper + section->paper_width);
+}
+
+int widest_sheet(const Document *document) {
+    SheetSection section;
+    uint32_t place = 0;
+    int widest = 1;
+    do {
+        sheet_section(document, place, &section);
+        if (section.whole > widest) widest = section.whole;
+        if (section.until <= place) break;
+        place = section.until;
+    } while (place < document->length);
+    return widest;
+}
+
+const SheetSection *sheets_section(Sheets *sheets, uint32_t place) {
+    if (!sheets->has_section || place < sheets->section.from || place >= sheets->section.until)
+        sheet_section(document_of(sheets), place, &sheets->section);
+    sheets->has_section = 1;
+    return &sheets->section;
+}
+
+/* ---- Lines ---- */
+
+/* The stored bytes of a paragraph's format, with a style's own looks filled in. */
+static const uint8_t *shown_bytes(const Sheets *sheets, unsigned format, size_t *length) {
+    return format_bytes(PARAGRAPH_FORMATS, shown_paragraph(document_of(sheets)->shown_sheet, format), length);
+}
+
+/* How wide a paragraph's frame is. */
+static int frame_width(Sheets *sheets, const SheetSection *section, unsigned format, uint32_t paragraph) {
+    size_t length;
+    const uint8_t *bytes = shown_bytes(sheets, format, &length);
+    const int32_t value = paragraph_extra(bytes, length, CHANGE_POSITION, POSITION_WIDTH);
+    PictureLink link;
+    if (value > 0) return (int)within((int)(value * section->whole / section->text_twips), 1, 1000);
+    if (value == -91) return smaller(1000, 2 * section->width + section->gap);
+    if (value == -92) return smaller(1000, section->whole);
+    if (value == -93 && picture_link(&sheets->breaker, paragraph, &link))
+        return within((int)(link.width * 144 / 100 * section->whole / section->text_twips), 1, 1000);
+    return section->width;
+}
+
+/* The columns that the paragraph around a place has by itself. */
+static int own_width(Sheets *sheets, uint32_t place) {
+    const SheetSection *section = sheets_section(sheets, place);
+    const unsigned format = format_of_paragraph(&sheets->breaker.text, place);
+    const ParagraphShape *shape = paragraph_shape(&sheets->breaker, format);
+    if (shape->running) return section->whole;
+    if (!shape->is_positioned) return section->width;
+    return frame_width(sheets, section, format, paragraph_start(&sheets->breaker.text, place));
+}
+
+/* Breaks a line in some number of columns, or 0 for its own. */
+static TextLine break_line(Sheets *sheets, uint32_t start, int width) {
+    TextLine line;
+    sheets->breaker.layout_width = width ? width : own_width(sheets, start);
+    line = line_from(&sheets->breaker, start);
+    sheets->breaker.layout_width = 0;
+    return line;
+}
+
+/* Notes what the flow needs of a line. */
+static void note_line(Sheets *sheets, FlowLine *line, const TextLine *text, int wanted) {
+    const ParagraphShape *shape = paragraph_shape(&sheets->breaker, text->format);
+    line->start = text->start;
+    line->next = text->final ? NOWHERE : text->next;
+    line->wanted = (int16_t)wanted;
+    line->width = (int16_t)text->page_width;
+    line->below = (int16_t)rows_below(text);
+    line->left = (int16_t)(text->left_edge + text->moved);
+    line->format = text->format;
+    line->above = (uint8_t)rows_above(text);
+    line->outside = (uint8_t)text->outside_below;
+    line->flags = (uint16_t)((text->last ? IS_LAST : 0) | (text->final ? IS_FINAL : 0) |
+        (text->break_kind == PAGE_BREAK ? ENDS_PAGE : text->break_kind == SECTION_BREAK ? ENDS_SECTION : 0) |
+        (text->has_column_break ? ENDS_COLUMN : 0) | (text->keeps & KEEP_LINES ? KEEPS_LINES : 0) |
+        (text->keeps & KEEP_NEXT ? KEEPS_NEXT : 0) | (text->picture_rows ? IS_PICTURE : 0) | (shape->running ? IS_RUNNING : 0) |
+        (shape->is_positioned ? IS_POSITIONED : 0) | (text->has_notes_rule ? HAS_NOTES_RULE : 0) |
+        (text->has_border_above ? HAS_ABOVE : 0) | (text->has_border_below ? HAS_BELOW : 0));
+    if (starts_paragraph(&sheets->breaker.text, text->start)) line->flags |= BEGINS;
+}
+
+/* Where a line is kept. When letters come or go, all lines behind them move by as many slots, so none gets in another's way. */
+static size_t line_slot(uint32_t start, int wanted) { return (size_t)((start + (uint32_t)wanted * 37u) % LINES_KEPT); }
+
+/* The place up to which the text can change how a line breaks: words behind it could fit on it. */
+static uint32_t line_reach(const FlowLine *line) {
+    return line->next == NOWHERE ? NOWHERE : line->next + 2u * (uint32_t)line->width + 2;
+}
+
+/* Finds a line; `wanted` is a width or 0. */
+static FlowLine line_at(Sheets *sheets, uint32_t start, int wanted) {
+    FlowLine *line = &sheets->lines[line_slot(start, wanted)];
+    if (line->start != start || line->wanted != wanted) {
+        const TextLine text = break_line(sheets, start, wanted);
+        note_line(sheets, line, &text, wanted);
+    }
+    if (line_reach(line) > sheets->seen) sheets->seen = line_reach(line);
+    if (wanted && start < sheets->narrow_from) sheets->narrow_from = start;
+    if (wanted && line_reach(line) > sheets->narrow_until) sheets->narrow_until = line_reach(line);
+    return *line;
+}
+
+/* Forgets all lines. */
+static void forget_lines(Sheets *sheets) {
+    size_t slot;
+    for (slot = 0; slot < LINES_KEPT; ++slot) sheets->lines[slot].start = NOWHERE;
+}
+
+/* The same as row_kind() for a noted line. */
+static int kind_of_row(const FlowLine *line, int part) {
+    if (!part) return line->flags & IS_PICTURE ? ROW_PICTURE : ROW_TEXT;
+    if (part < 0) {
+        part += line->above;
+        if ((line->flags & HAS_NOTES_RULE) && !part--) return ROW_NOTES_RULE;
+        if ((line->flags & HAS_ABOVE) && !part--) return ROW_BORDER_ABOVE;
+        return (line->flags & IS_BREAK) && (line->flags & HAS_BELOW) &&
+            part == line->above - ((line->flags & HAS_NOTES_RULE) != 0) - ((line->flags & HAS_ABOVE) != 0) - 1 ? ROW_BORDER_BELOW : ROW_BLANK;
+    }
+    part = line->below - part; /* Rows that follow. */
+    if (part < line->outside) return ROW_OUTSIDE;
+    if ((line->flags & HAS_BELOW) && !(line->flags & IS_BREAK) && part == line->outside) return ROW_BORDER_BELOW;
+    return line->flags & IS_PICTURE ? ROW_PICTURE : ROW_BLANK; /* A picture's line has no rows between it and the next. */
+}
+
+/* ---- Paragraphs outside the flow ---- */
+
+/* Finds the headers, footers and frames up to a place. */
+static void find_marks(Sheets *sheets, uint32_t until) {
+    TextReader *text = &sheets->breaker.text;
+    const uint32_t length = document_of(sheets)->length;
+    if (until > length) until = length + 1;
+    /* It ends between two paragraphs: the last bytes of one, with its mark, can have another format than the first. */
+    while (sheets->marked < until || (sheets->marked <= length && !starts_paragraph(text, sheets->marked))) {
+        uint32_t behind = sheets->marked;
+        /* Most stretches of a format have nothing special, and are passed over whole. */
+        const unsigned format = sheets->marked < length ? paragraph_format_at(text, sheets->marked, &behind) : 0;
+        const ParagraphShape *shape = paragraph_shape(&sheets->breaker, format);
+        if (sheets->marked < length && !shape->running && !shape->is_positioned && behind < length) {
+            sheets->marked = behind > sheets->marked ? behind : sheets->marked + 1;
+            continue;
+        }
+        {
+            const uint32_t start = paragraph_start(text, sheets->marked), next = paragraph_next(text, sheets->marked);
+            shape = paragraph_shape(&sheets->breaker, format_of_paragraph(text, start));
+            if ((shape->running || shape->is_positioned) &&
+                (!sheets->mark_count || sheets->marks[sheets->mark_count - 1].start < start)) {
+                Mark mark;
+                mark.start = start;
+                mark.kind = (uint8_t)(shape->running ? shape->running : MARK_POSITIONED);
+                if (memory_grow((void **)&sheets->marks, &sheets->mark_room, sheets->mark_count + 1, sizeof mark)) sheets->marks[sheets->mark_count++] = mark;
+                else sheets->has_failed = 1;
+            }
+            sheets->marked = next > sheets->marked ? next : length + 1;
+        }
+    }
+}
+
+/* The number of the first mark at or behind a place. */
+static size_t first_mark(const Sheets *sheets, uint32_t place) {
+    size_t number = 0;
+    while (number < sheets->mark_count && sheets->marks[number].start < place) ++number;
+    return number;
+}
+
+/* ---- The flow of text ---- */
+
+typedef struct {
+    Sheets *sheets;
+    Sheet *sheet;
+    SheetSection section;
+    const Frame *frames;
+    int frame_count;
+    int top, height;               /* The band: its first row, and the rows of its columns. */
+    int column, row, last_column;  /* The next free row; the flow stops before the last column. */
+    FlowPlace at, limit;           /* The next row of the text, and the row to stop at. */
+    int free_left, free_width;     /* What frames leave of the row found last. */
+    int frame, frame_row;          /* The frame the text is in, or -1, and how many of its rows are placed. */
+    uint32_t band_start;
+    int is_trial, ignores_keeps;   /* A trial only finds out how far the text gets. */
+    /* What came of it: */
+    int is_complete, ends_page, forced_column, has_kept;
+    unsigned next_start;           /* How the next section starts. */
+    int has_body, bottom;          /* The first row below all text that isn't in a frame. */
+    long rows;                     /* Of the text, frames left out. */
+} Flow;
+
+static int is_reached(const FlowPlace *place, const FlowPlace *limit) {
+    return place->start > limit->start || (place->start == limit->start && place->part >= limit->part);
+}
+static int is_same_place(const FlowPlace *one, const FlowPlace *other) {
+    return one->start == other->start && one->part == other->part && (one->width == other->width || one->part == FIRST_ROW);
+}
+
+/* Puts a row on the sheet. */
+static void put_piece(Flow *flow, const FlowLine *line, int part, int row, int left, int width, int flags) {
+    Sheet *sheet = flow->sheet;
+    SheetPiece *piece;
+    if (flow->is_trial) return;
+    if (sheet->count == sheet->room &&
+        !memory_grow((void **)&sheet->pieces, &sheet->room, sheet->count + 1, sizeof *piece)) { flow->sheets->has_failed = 1; return; }
+    piece = &sheet->pieces[sheet->count++];
+    piece->start = line->start;
+    piece->part = (int16_t)part;
+    piece->row = (int16_t)larger(row, 0);
+    piece->left = (int16_t)left;
+    piece->width = (int16_t)width;
+    piece->band = (int16_t)(flow->top - sheet->body_top);
+    piece->kind = (uint8_t)kind_of_row(line, part);
+    piece->flags = (uint8_t)(flags | (part ? 0 : PIECE_HAS_TEXT));
+}
+
+/* Goes on to the next row of the text. */
+static void next_row(Flow *flow, const FlowLine *line, int part) {
+    if (part < line->below) {
+        flow->at.part = (int16_t)(part + 1);
+        flow->at.width = line->width;
+        return;
+    }
+    flow->at.start = line->next;
+    flow->at.part = FIRST_ROW;
+    flow->at.width = 0;
+}
+
+/* The widest stretch of a row in a column that no frame covers. */
+static void find_free(Flow *flow, int row, int column) {
+    const SheetSection *section = &flow->section;
+    const int left = SHEET_EDGE + column * (section->width + section->gap), right = left + section->width;
+    int cursor = left, number;
+    flow->free_left = left;
+    flow->free_width = flow->frame_count ? 0 : section->width;
+    while (flow->frame_count && cursor < right) {
+        int covered = cursor, next = right;
+        for (number = 0; number < flow->frame_count; ++number) {
+            const Frame *frame = &flow->frames[number];
+            const int beside = frame->width == section->width && (frame->left - SHEET_EDGE) % (section->width + section->gap) == 0 ? 0 : 1;
+            const int before = frame->left - frame->gap_across - beside, behind = frame->left + frame->width + frame->gap_across + beside;
+            if (row < frame->top - frame->gap_down || row >= frame->top + frame->height + frame->gap_down) continue;
+            if (behind <= cursor || before >= right) continue;
+            if (before <= cursor) covered = larger(covered, behind); else next = smaller(next, before);
+        }
+        if (covered > cursor) { cursor = covered; continue; }
+        if (next - cursor > flow->free_width) { flow->free_left = cursor; flow->free_width = next - cursor; }
+        cursor = next;
+    }
+}
+
+/* Finds the next row with room for text, in this column or a later one. Returns 0 if the band is full. */
+static int find_row(Flow *flow) {
+    for (; flow->column < flow->last_column; ++flow->column, flow->row = flow->top)
+        for (; flow->row < flow->top + flow->height; ++flow->row) {
+            find_free(flow, flow->row, flow->column);
+            if (flow->free_width) return 1;
+        }
+    return 0;
+}
+
+static int first_part(const FlowLine *line) { return -(int)line->above; }
+
+/* 1 if a row begins a paragraph that must stay together. */
+static int begins_kept(const FlowLine *line, int part) {
+    return (line->flags & KEEPS_LINES) && part == first_part(line) + ((line->flags & HAS_NOTES_RULE) != 0);
+}
+
+/* The place behind a row. Behind text it is the next line's: beside a frame the text can need more rows than one. */
+static void row_behind(const FlowLine *line, int part, FlowPlace *end) {
+    const int is_last = !part || part >= line->below;
+    end->start = is_last ? line->next : line->start;
+    end->part = (int16_t)(is_last ? FIRST_ROW : part + 1);
+}
+
+/* The rows that must stay together from this one on, or 1 if they are more than the band is high; and where they end. */
+static int rows_together(Flow *flow, FlowLine line, int part, FlowPlace *end) {
+    int rows = 0, is_whole = begins_kept(&line, part);
+    const FlowLine first = line;
+    const int first_row = part;
+    row_behind(&first, first_row, end); /* If there are too many, only the first one counts. */
+    for (;;) {
+        if (!is_whole) ++rows;
+        else for (;; part = first_part(&line)) {
+            if (line.flags & IS_BREAK) { row_behind(&first, first_row, end); return 1; }
+            rows += line.below - part + 1;
+            if ((line.flags & (IS_LAST | IS_FINAL)) || rows > flow->height) break;
+            line = line_at(flow->sheets, line.next, 0);
+        }
+        if (rows > flow->height) { row_behind(&first, first_row, end); return 1; }
+        end->start = line.next;
+        end->part = FIRST_ROW;
+        if (!(line.flags & IS_LAST) || (line.flags & IS_FINAL) || !(line.flags & KEEPS_NEXT)) return rows;
+        line = line_at(flow->sheets, line.next, 0);
+        part = first_part(&line);
+        if ((line.flags & HAS_NOTES_RULE) || ((line.flags & IS_BREAK) && !part)) return rows;
+        is_whole = begins_kept(&line, part);
+        if (is_whole) continue;
+        if (rows >= flow->height) { row_behind(&first, first_row, end); return 1; }
+        row_behind(&line, part, end);
+        return rows + 1; /* One row of a paragraph that may be parted. */
+    }
+}
+
+static void run_flow(Flow *flow);
+
+/* Tries whether rows that must stay together fit from a row of one column on. */
+static int kept_rows_fit(const Flow *flow, const FlowPlace *end, int column, int row) {
+    Flow trial = *flow;
+    trial.is_trial = trial.ignores_keeps = 1;
+    trial.column = column;
+    trial.row = row;
+    trial.last_column = column + 1;
+    trial.limit = *end;
+    run_flow(&trial);
+    return is_reached(&trial.at, end);
+}
+
+/* Goes to the next column if what follows must stay together and doesn't fit in this one. */
+static void keep_together(Flow *flow, const FlowLine *line, int part) {
+    FlowPlace end = flow->limit;
+    const int rows = rows_together(flow, *line, part, &end), next = flow->column + 1;
+    if (rows > 1) flow->has_kept = 1;
+    if (!flow->frame_count) {
+        if (rows <= flow->top + flow->height - flow->row) return;
+    } else {
+        if (is_reached(&end, &flow->limit)) end = flow->limit;
+        if (kept_rows_fit(flow, &end, flow->column, flow->row)) return;
+        if (next < flow->section.count && !kept_rows_fit(flow, &end, next, flow->top)) return;
+    }
+    flow->column = next;
+    flow->row = flow->top;
+}
+
+/* The number of the frame that has a place, or -1. */
+static int frame_at(const Flow *flow, uint32_t place) {
+    int number;
+    for (number = 0; number < flow->frame_count; ++number)
+        if (place >= flow->frames[number].first.start && place < flow->frames[number].end) return number;
+    return -1;
+}
+
+/* Remembers a paragraph with a position of its own, to measure its frame later. */
+static void note_frame(Flow *flow, const FlowLine *line, int part, int left) {
+    Sheets *sheets = flow->sheets;
+    Frame *frame;
+    if (flow->is_trial || part != first_part(line) || !(line->flags & BEGINS) || sheets->found_count == MOST_FRAMES) return;
+    frame = &sheets->found[sheets->found_count++];
+    memset(frame, 0, sizeof *frame);
+    frame->first.start = frame->last = line->start;
+    frame->first.part = FIRST_ROW;
+    frame->column = within((left - SHEET_EDGE) / larger(flow->section.width + flow->section.gap, 1), 0, flow->section.count - 1);
+}
+
+/* Places a row of a frame. Returns 0 if it is below the sheet. */
+static int place_in_frame(Flow *flow, const FlowLine *line, int part, int number) {
+    const Frame *frame = &flow->frames[number];
+    int row;
+    if (flow->frame != number) flow->frame_row = 0;
+    flow->frame = number;
+    row = frame->top + flow->frame_row;
+    if (row > flow->sheet->height && flow->frame_row) return 0;
+    ++flow->frame_row;
+    note_frame(flow, line, part, frame->left);
+    put_piece(flow, line, part, smaller(row, flow->sheet->height), frame->left, line->width, PIECE_IN_FRAME);
+    next_row(flow, line, part);
+    return 1;
+}
+
+/* Places a page or section break, which ends the flow. */
+static void place_break(Flow *flow, const FlowLine *line) {
+    int number, is_fixed = 0;
+    /* A section made of frames alone has no rows to end. Its break stands at the foot of the lowest frame. */
+    if (!flow->has_body) for (number = 0; number < flow->frame_count; ++number) {
+        const Frame *frame = &flow->frames[number];
+        if (frame->first.start >= line->start || frame->end <= flow->band_start) continue;
+        flow->row = larger(flow->row, smaller(flow->sheet->height, frame->top + frame->height - 1));
+        is_fixed = 1;
+    }
+    if (!is_fixed && flow->row >= flow->top + flow->height && flow->column + 1 < flow->section.count) { ++flow->column; flow->row = flow->top; }
+    put_piece(flow, line, 0, flow->row, SHEET_EDGE + flow->column * (flow->section.width + flow->section.gap), flow->section.width, 0);
+    ++flow->row;
+    ++flow->rows;
+    if (!(line->flags & IS_POSITIONED)) flow->bottom = larger(flow->bottom, flow->row);
+    next_row(flow, line, line->below);
+    if (!(line->flags & ENDS_SECTION)) { flow->ends_page = 1; return; }
+    flow->is_complete = 1;
+    if (flow->at.start != NOWHERE) flow->next_start = sheets_section(flow->sheets, flow->at.start)->start;
+}
+
+/* Places a row of ordinary text in the free part of a row. */
+static void place_body(Flow *flow, FlowLine *line, int part) {
+    if (!part && !(line->flags & IS_PICTURE) && flow->free_width != flow->section.width) *line = line_at(flow->sheets, line->start, flow->free_width);
+    if (line->flags & IS_POSITIONED) note_frame(flow, line, part, flow->free_left);
+    put_piece(flow, line, part, flow->row, flow->free_left, part || (line->flags & IS_PICTURE) ? flow->free_width : line->width, 0);
+    ++flow->row;
+    ++flow->rows;
+    flow->has_body = 1;
+    if (!(line->flags & IS_POSITIONED)) flow->bottom = larger(flow->bottom, flow->row);
+    next_row(flow, line, part);
+    if (!part && (line->flags & ENDS_COLUMN)) { flow->forced_column = 1; flow->row = flow->top + flow->height; }
+}
+
+/* Places rows until the band is full, a break comes, or the text ends. */
+static void run_flow(Flow *flow) {
+    while (!is_reached(&flow->at, &flow->limit)) {
+        FlowLine line = line_at(flow->sheets, flow->at.start, flow->at.part == FIRST_ROW ? 0 : flow->at.width);
+        const int part = flow->at.part == FIRST_ROW ? first_part(&line) : flow->at.part;
+        const int is_break = (line.flags & IS_BREAK) && !part, frame = frame_at(flow, line.start);
+        if ((line.flags & IS_RUNNING) && !is_break) {
+            if (!part) put_piece(flow, &line, part, 0, SHEET_EDGE, line.width, PIECE_IS_SOURCE);
+            next_row(flow, &line, part);
+            continue;
+        }
+        if (is_break) { place_break(flow, &line); break; }
+        if (frame >= 0) {
+            if (!place_in_frame(flow, &line, part, frame)) break;
+            continue;
+        }
+        if (!find_row(flow)) break;
+        if (!flow->ignores_keeps && (begins_kept(&line, part) || ((line.flags & KEEPS_NEXT) && part == line.below))) {
+            keep_together(flow, &line, part);
+            if (!find_row(flow)) break;
+        }
+        place_body(flow, &line, part);
+    }
+    if (flow->at.start == NOWHERE) flow->is_complete = 1;
+}
+
+/* ---- Bands ---- */
+
+/* Begins a flow at the sheet's next row of text. */
+static void begin_flow(Flow *flow, Sheets *sheets, Sheet *sheet, const FlowPlace *limit, int top, int column, int height) {
+    memset(flow, 0, sizeof *flow);
+    flow->sheets = sheets;
+    flow->sheet = sheet;
+    flow->section = *sheets_section(sheets, sheet->after.first.start);
+    flow->frames = sheets->frames;
+    flow->frame_count = sheets->frame_count;
+    flow->top = flow->row = flow->bottom = top;
+    flow->height = height;
+    flow->column = column;
+    flow->last_column = flow->section.count;
+    flow->at = sheet->after.first;
+    flow->limit = *limit;
+    flow->frame = -1;
+    flow->band_start = flow->at.start;
+}
+
+/* 1 if a frame that belongs to text elsewhere narrows some rows of a band only partly; else counts its free rows. */
+static int is_narrowed(Flow *flow, int wanted, int *height) {
+    int row, column, found = 0;
+    for (row = flow->top; row < flow->top + flow->height; ++row) {
+        int whole = 0, columns = flow->last_column - flow->column;
+        for (column = flow->column; column < flow->last_column; ++column) {
+            find_free(flow, row, column);
+            if (flow->free_width && flow->free_width != flow->section.width) return 1;
+            whole += flow->free_width != 0;
+        }
+        if (whole && whole != columns) return 1;
+        if (whole && ++found == wanted) { *height = row - flow->top + 1; return 0; }
+    }
+    return 1;
+}
+
+/* The height at which a plain section divides evenly over its columns, from the number of its rows; or 0 if only laying it
+   out can tell. */
+static int counted_height(Flow *flow) {
+    const int columns = flow->last_column - flow->column;
+    FlowPlace at = flow->at;
+    long rows = 0;
+    int number, height = 0, has_break = 0;
+    while (!has_break && at.start != NOWHERE) {
+        FlowLine line;
+        if (is_reached(&at, &flow->limit)) return 0;
+        line = line_at(flow->sheets, at.start, at.part == FIRST_ROW ? 0 : at.width);
+        if ((line.flags & (ENDS_PAGE | ENDS_COLUMN | KEEPS_LINES | KEEPS_NEXT)) || frame_at(flow, line.start) >= 0) return 0;
+        if (line.flags & ENDS_SECTION) {
+            if (line.next != NOWHERE && sheets_section(flow->sheets, line.next)->start) return 0;
+            has_break = 1;
+            rows += line.above;
+        } else if (!(line.flags & IS_RUNNING)) rows += line.below - (at.part == FIRST_ROW ? first_part(&line) : at.part) + 1;
+        if (rows > (long)columns * flow->height) return 0;
+        at.start = line.next;
+        at.part = FIRST_ROW;
+    }
+    /* Beside frames the break may stand below the last column; without them it has a row of its own. */
+    if (!flow->frame_count && has_break) ++rows;
+    number = within((int)((rows + columns - 1) / columns), 1, flow->height);
+    if (!flow->frame_count) return number;
+    return is_narrowed(flow, number, &height) ? 0 : height;
+}
+
+/* Runs a copy of a flow in a lower band, to see whether it gets as far. */
+static int is_enough(const Flow *begin, int height, const FlowPlace *target) {
+    Flow trial = *begin;
+    trial.is_trial = 1;
+    trial.height = height;
+    run_flow(&trial);
+    return is_same_place(&trial.at, target);
+}
+
+/* Fills a band, in columns of equal length if its section ends in it. */
+static void fill_band(Flow *flow) {
+    Sheet *sheet = flow->sheet;
+    Flow begin = *flow;
+    const size_t pieces = sheet->count;
+    const int found = flow->sheets->found_count, columns = flow->last_column - flow->column;
+    int shortest = 1, longest = flow->height;
+    if (columns > 1 && (shortest = counted_height(flow)) != 0) {
+        *flow = begin;
+        flow->height = shortest;
+        run_flow(flow);
+        return;
+    }
+    *flow = begin;
+    run_flow(flow);
+    if (columns == 1 || !flow->is_complete || flow->ends_page || flow->forced_column || flow->has_kept || flow->next_start) return;
+    if (!flow->frame_count && begin.at.part == FIRST_ROW) shortest = longest = within((int)((flow->rows + columns - 1) / columns), 1, longest);
+    for (shortest = larger(shortest, 1); shortest < longest; ) {
+        const int height = shortest + (longest - shortest) / 2;
+        if (is_enough(&begin, height, &flow->at)) longest = height; else shortest = height + 1;
+    }
+    sheet->count = pieces;
+    flow->sheets->found_count = found;
+    *flow = begin;
+    flow->height = shortest;
+    run_flow(flow);
+}
+
+/* Places the sections of a sheet from its first row on, up to a limit. */
+static void compose_sections(Sheets *sheets, Sheet *sheet, const FlowPlace *first, const FlowPlace *limit) {
+    int top = sheet->body_top, column = 0;
+    Flow flow;
+    sheet->after.first = *first;
+    sheet->after.starts_section = sheet->after.is_empty = 0;
+    sheet->count = 0;
+    sheets->found_count = 0;
+    while (!is_reached(&sheet->after.first, limit) && top < sheet->body_top + sheet->body_height) {
+        const SheetSection *section = sheets_section(sheets, sheet->after.first.start);
+        const int room = smaller(sheet->body_height, section->height) - (top - sheet->body_top);
+        if (column >= section->count || room <= 0) break;
+        begin_flow(&flow, sheets, sheet, limit, top, column, room);
+        fill_band(&flow);
+        sheet->after.first = flow.at;
+        sheet->after.starts_section = flow.is_complete && flow.at.start != NOWHERE;
+        if (flow.ends_page || !flow.is_complete || flow.next_start >= 2) break;
+        if (flow.next_start == 1) column = flow.column + 1;
+        else { top = flow.bottom; column = 0; }
+    }
+}
+
+/* ---- Frames ---- */
+
+/* Where a frame stands on one axis: a distance, or one of Word's codes. */
+static int axis_place(int32_t value, int start, int extent, int size, int32_t scale, int32_t divisor, int middle) {
+    if (value >= 0) return start + (int)(value * scale / (divisor < 1 ? 1 : divisor));
+    if (value == middle) return start + (extent - size) / 2;
+    if (value == middle - 1) return start + extent - size;
+    return start;
+}
+
+/* Counts the rows of a paragraph from one of them on, and finds its end. */
+static int count_rows(Sheets *sheets, const FlowPlace *first, uint32_t *end) {
+    FlowPlace at = *first;
+    int rows = 0;
+    for (;;) {
+        const FlowLine line = line_at(sheets, at.start, at.part == FIRST_ROW ? 0 : at.width);
+        rows += line.below - (at.part == FIRST_ROW ? first_part(&line) : at.part) + 1;
+        *end = line.next;
+        if ((line.flags & IS_LAST) || line.next == NOWHERE) return rows;
+        if (rows > MOST_FRAME_ROWS) { *end = paragraph_next(&sheets->breaker.text, line.start); return rows; }
+        at.start = line.next;
+        at.part = FIRST_ROW;
+    }
+}
+
+/* The position settings of the paragraph at a place. */
+static void read_position(Sheets *sheets, uint32_t place, int *values) {
+    size_t length;
+    int value;
+    const uint8_t *bytes = shown_bytes(sheets, format_of_paragraph(&sheets->breaker.text, place), &length);
+    for (value = 0; value < POSITION_VALUES; ++value) values[value] = paragraph_extra(bytes, length, CHANGE_POSITION, value);
+}
+
+/* 1 if two paragraphs, one behind the other, have the same place on the page. */
+static int share_position(Sheets *sheets, uint32_t one, uint32_t other) {
+    int first[POSITION_VALUES], second[POSITION_VALUES];
+    if (text_byte(&sheets->breaker.text, other - 1) == LETTER_BREAK) return 0;
+    if (!paragraph_shape(&sheets->breaker, format_of_paragraph(&sheets->breaker.text, one))->is_positioned) return 0;
+    read_position(sheets, one, first);
+    read_position(sheets, other, second);
+    return !memcmp(first, second, sizeof first);
+}
+
+/* Works out a frame's place on the sheet, for the rows it has. */
+static void measure_frame(Sheets *sheets, const Sheet *sheet, const FlowPlace *sheet_first, Frame *frame) {
+    const SheetSection *section = sheets_section(sheets, frame->first.start);
+    const unsigned format = format_of_paragraph(&sheets->breaker.text, frame->first.start);
+    const int column = SHEET_EDGE + frame->column * (section->width + section->gap);
+    int position[POSITION_VALUES], across, start, extent, is_page;
+    read_position(sheets, frame->first.start, position);
+    frame->width = frame_width(sheets, section, format, frame->first.start);
+    section = sheets_section(sheets, frame->first.start);
+    across = position[POSITION_ACROSS];
+    /* Odd pages lie on the right: their inside edge is the left one. */
+    if (across == -83 || across == -84) across = (across == -83) == (sheet->number % 2 == 1) ? -80 : -82;
+    start = position[POSITION_ACROSS_FROM] == 2 ? SHEET_EDGE - section->left_margin : position[POSITION_ACROSS_FROM] == 1 ? SHEET_EDGE : column;
+    extent = position[POSITION_ACROSS_FROM] == 2 ? section->paper_width : position[POSITION_ACROSS_FROM] == 1 ? section->whole : section->width;
+    frame->left = within(axis_place(across, start, extent, frame->width, section->whole, section->text_twips, -81), SHEET_EDGE, SHEET_EDGE + section->whole - 1);
+    is_page = position[POSITION_DOWN_FROM] == 1;
+    frame->top = axis_place(position[POSITION_DOWN], is_page ? 0 : section->top_margin, is_page ? section->paper_height : section->height,
+                            frame->height, 1, TWIPS_PER_ROW, -72);
+    if (frame->first.start == sheet_first->start && sheet_first->part == FIRST_ROW && frame->first.start &&
+        share_position(sheets, frame->first.start - 1, frame->first.start)) frame->top = sheet->body_top;
+    frame->top = within(frame->top, 0, sheet->height);
+    frame->gap_across = position[POSITION_DISTANCE] > 0 ? (int)(((int32_t)position[POSITION_DISTANCE] * section->whole + section->text_twips - 1) / section->text_twips) : 0;
+    frame->gap_down = position[POSITION_DISTANCE] > 0 ? (position[POSITION_DISTANCE] + TWIPS_PER_ROW - 1) / TWIPS_PER_ROW : 0;
+}
+
+/* Adds the rest of a frame that began on the sheet before; it goes on at the top. */
+static void find_continued_frame(Sheets *sheets, const Sheet *sheet, const FlowPlace *first) {
+    const FlowLine line = line_at(sheets, first->start, first->part == FIRST_ROW ? 0 : first->width);
+    Frame *frame;
+    if (!(line.flags & IS_POSITIONED) || ((line.flags & BEGINS) && (first->part == FIRST_ROW || first->part == first_part(&line)))) return;
+    if (sheets->found_count == MOST_FRAMES) --sheets->found_count;
+    memmove(sheets->found + 1, sheets->found, (size_t)sheets->found_count * sizeof *sheets->found);
+    ++sheets->found_count;
+    frame = &sheets->found[0];
+    memset(frame, 0, sizeof *frame);
+    frame->first = *first;
+    frame->last = first->start;
+    frame->is_continued = 1;
+    frame->left = SHEET_EDGE;
+    frame->top = sheet->body_top;
+    frame->width = line.width;
+}
+
+/* Measures the frames met on a sheet, and joins neighbours with the same position. */
+static void measure_frames(Sheets *sheets, const Sheet *sheet, const FlowPlace *first) {
+    int number, count = 0;
+    find_continued_frame(sheets, sheet, first);
+    for (number = 0; number < sheets->found_count; ++number) {
+        Frame frame = sheets->found[number], *before = count ? &sheets->found[count - 1] : NULL;
+        frame.height = count_rows(sheets, &frame.first, &frame.end);
+        if (before && before->end == frame.first.start && share_position(sheets, before->last, frame.first.start)) {
+            const int top = before->top;
+            before->height += frame.height;
+            before->end = frame.end;
+            before->last = frame.first.start;
+            measure_frame(sheets, sheet, first, before);
+            if (before->is_continued) before->top = top;
+            continue;
+        }
+        if (!frame.is_continued) measure_frame(sheets, sheet, first, &frame);
+        sheets->found[count++] = frame;
+    }
+    sheets->found_count = count;
+}
+
+/* Takes over frames that weren't known, or have grown. Returns 1 if there were any. */
+static int add_frames(Sheets *sheets) {
+    int number, is_new = 0;
+    for (number = 0; number < sheets->found_count; ++number) {
+        const Frame *found = &sheets->found[number];
+        int place = 0;
+        while (place < sheets->frame_count && sheets->frames[place].first.start < found->first.start) ++place;
+        if (place < sheets->frame_count && sheets->frames[place].first.start == found->first.start) {
+            Frame *known = &sheets->frames[place];
+            if (found->end <= known->end) continue;
+            known->end = found->end;
+            known->height = found->height;
+            known->last = found->last;
+        } else {
+            if (sheets->frame_count == MOST_FRAMES) continue;
+            memmove(&sheets->frames[place + 1], &sheets->frames[place], (size_t)(sheets->frame_count - place) * sizeof *sheets->frames);
+            sheets->frames[place] = *found;
+            ++sheets->frame_count;
+        }
+        is_new = 1;
+    }
+    return is_new;
+}
+
+/* Lays a sheet out again until all frames on it are known and text runs around them. */
+static void resolve_frames(Sheets *sheets, Sheet *sheet, const FlowPlace *first) {
+    FlowPlace limit;
+    int tries, number;
+    limit.start = NOWHERE;
+    limit.part = FIRST_ROW;
+    limit.width = 0;
+    measure_frames(sheets, sheet, first);
+    add_frames(sheets);
+    for (tries = 0; tries <= MOST_FRAMES + 1; ++tries) {
+        int is_cut = 0;
+        compose_sections(sheets, sheet, first, &limit);
+        /* A frame can push its own paragraph to the next sheet. The text is only ever cut earlier, so this comes to an end. */
+        for (number = 0; number < sheets->frame_count; ++number)
+            if (is_reached(&sheets->frames[number].first, &sheet->after.first) && sheets->frames[number].first.start < limit.start) {
+                limit = sheets->frames[number].first;
+                is_cut = 1;
+            }
+        if (is_cut) {
+            while (sheets->frame_count && is_reached(&sheets->frames[sheets->frame_count - 1].first, &limit)) --sheets->frame_count;
+            continue;
+        }
+        measure_frames(sheets, sheet, first);
+        if (!add_frames(sheets)) return;
+    }
+}
+
+/* ---- Headers and footers ---- */
+
+/* How far a header moves out if it is measured from the edge of the paper. */
+static int header_shift(Sheets *sheets, const SheetSection *section, uint32_t start) {
+    size_t length;
+    const uint8_t *bytes = shown_bytes(sheets, format_of_paragraph(&sheets->breaker.text, start), &length);
+    int shift = section->left_margin;
+    if (!paragraph_extra(bytes, length, CHANGE_HEADER, HEADER_FROM_EDGE)) return 0;
+    for (;;) {
+        const FlowLine line = line_at(sheets, start, 0);
+        shift = smaller(shift, line.left);
+        if ((line.flags & IS_LAST) || line.next == NOWHERE) return shift;
+        start = line.next;
+    }
+}
+
+/* Puts the rows of a header or footer on a sheet. Returns how many there are. */
+static int copy_running(Sheets *sheets, Sheet *sheet, uint32_t start, int top) {
+    const int shift = header_shift(sheets, &sheet->section, start);
+    int rows = 0;
+    Flow flow;
+    memset(&flow, 0, sizeof flow);
+    flow.sheets = sheets;
+    flow.sheet = sheet;
+    flow.top = sheet->body_top - 1; /* Band -1. */
+    for (;;) {
+        const FlowLine line = line_at(sheets, start, 0);
+        int part;
+        for (part = first_part(&line); part <= line.below && rows < MOST_PAGE_ROWS; ++part, ++rows)
+            if (part || !(line.flags & IS_BREAK))
+                put_piece(&flow, &line, part, within(top + rows, 0, sheet->height), SHEET_EDGE - shift, line.width, PIECE_IS_COPY);
+        if ((line.flags & IS_LAST) || line.next == NOWHERE || rows >= MOST_PAGE_ROWS) return rows;
+        start = line.next;
+    }
+}
+
+/* Goes through the headers and footers of a sheet. The first time it measures the room they take; then it places them. */
+static void add_running(Sheets *sheets, Sheet *sheet, int starts_section, int is_measuring) {
+    enum { FOOTER = 1, ODD = 2, EVEN = 4, FIRST = 8 };
+    int header_rows = 0, footer_rows = 0, bottom, old_top = sheet->body_top;
+    size_t number = first_mark(sheets, sheet->section.from);
+    const size_t pieces = sheet->count;
+    for (; number < sheets->mark_count && sheets->marks[number].start < sheet->section.until; ++number) {
+        const Mark mark = sheets->marks[number];
+        int *used = mark.kind & FOOTER ? &footer_rows : &header_rows;
+        if ((mark.kind & MARK_POSITIONED) || !(mark.kind & (starts_section ? FIRST : sheet->number % 2 ? ODD : EVEN))) continue;
+        *used += copy_running(sheets, sheet, mark.start, (mark.kind & FOOTER ? sheet->section.footer_row : sheet->section.header_row) + *used);
+    }
+    if (!is_measuring) return;
+    sheet->count = pieces;
+    if (!header_rows && !footer_rows) return;
+    bottom = smaller(old_top + sheet->section.height, footer_rows ? sheet->section.footer_row : sheet->height);
+    if (header_rows) sheet->body_top = larger(old_top, sheet->section.header_row + header_rows);
+    sheet->body_height = larger(bottom - sheet->body_top, 1);
+}
+
+/* Gives the headers' and footers' own places in the text those of their copies, or the row where they would stand. */
+static void place_sources(const Sheets *sheets, Sheet *sheet) {
+    size_t number, copy;
+    for (number = 0; number < sheet->count; ++number) {
+        SheetPiece *piece = &sheet->pieces[number];
+        if (!(piece->flags & PIECE_IS_SOURCE)) continue;
+        copy = first_mark(sheets, piece->start + 1);
+        piece->row = (int16_t)within(copy && (sheets->marks[copy - 1].kind & 1) ? sheet->section.footer_row : sheet->section.header_row, 0, sheet->height);
+        for (copy = 0; copy < sheet->count; ++copy) {
+            const SheetPiece *other = &sheet->pieces[copy];
+            if (!(other->flags & PIECE_IS_COPY) || other->start != piece->start || other->part != piece->part) continue;
+            piece->row = other->row;
+            piece->left = other->left;
+            piece->band = other->band;
+            break;
+        }
+    }
+}
+
+/* ---- Sheets ---- */
+
+/* 1 if there is a header, footer or frame in the section around the top of a sheet. */
+static int needs_margins(Sheets *sheets, const SheetSection *section) {
+    size_t number;
+    find_marks(sheets, section->until);
+    number = first_mark(sheets, section->from);
+    return number < sheets->mark_count && sheets->marks[number].start < section->until;
+}
+
+/* Works out what follows a sheet, if its last section must start on an odd or even page. */
+static void begin_next_sheet(Sheets *sheets, Sheet *sheet) {
+    SheetPoint *after = &sheet->after;
+    after->top = sheet->top + (uint32_t)sheet->height + SHEET_GAP;
+    after->number = (uint16_t)sheet->number;
+    after->is_empty = 0;
+    if (after->starts_section && after->first.start != NOWHERE) {
+        const unsigned start = sheets_section(sheets, after->first.start)->start, page = sheet->index + 2;
+        after->is_empty = ((start == 3 && page % 2 == 0) || (start == 4 && page % 2));
+    }
+}
+
+/* Page numbers can take more room now, or less. */
+static void follow_digits(Sheets *sheets, unsigned number) {
+    const int digits = 1 + (number >= 10) + (number >= 100) + (number >= 1000) + (number >= 10000);
+    sheets->breaker.page = number;
+    if (digits != sheets->digits) forget_lines(sheets);
+    sheets->digits = digits;
+}
+
+/* Lays out the sheet that starts at a point. */
+static void compose_sheet(Sheets *sheets, Sheet *sheet, unsigned index, SheetPoint point) {
+    FlowPlace limit;
+    sheets->seen = point.seen;
+    sheets->narrow_from = NOWHERE;
+    sheets->narrow_until = 0;
+    sheet->index = index;
+    sheet->top = point.top;
+    sheet->count = 0;
+    sheet->number = point.number + 1u;
+    sheet->section = *sheets_section(sheets, point.first.start);
+    sheet->height = sheet->body_height = sheet->section.height;
+    sheet->body_top = 1;
+    sheet->after = point;
+    if (point.is_empty) { /* Nothing is printed on it, and the section still begins. */
+        sheet->section.number_place = 0;
+        begin_next_sheet(sheets, sheet);
+        sheet->after.is_empty = 0;
+        return;
+    }
+    if (point.starts_section && sheet->section.first_number != 65535u) sheet->number = sheet->section.first_number;
+    follow_digits(sheets, sheet->number);
+    if (needs_margins(sheets, &sheet->section)) {
+        sheet->body_top = larger(sheet->section.top_margin, 1);
+        sheet->height = larger(sheet->section.paper_height, sheet->section.height + sheet->body_top);
+        add_running(sheets, sheet, point.starts_section, 1);
+    }
+    limit.start = NOWHERE;
+    limit.part = FIRST_ROW;
+    limit.width = 0;
+    sheets->frame_count = 0;
+    compose_sections(sheets, sheet, &point.first, &limit);
+    find_continued_frame(sheets, sheet, &point.first);
+    if (sheets->found_count) {
+        if (sheets->found[0].is_continued) { /* It is found once more there. */
+            --sheets->found_count;
+            memmove(sheets->found, sheets->found + 1, (size_t)sheets->found_count * sizeof *sheets->found);
+        }
+        resolve_frames(sheets, sheet, &point.first);
+    }
+    add_running(sheets, sheet, point.starts_section, 0);
+    place_sources(sheets, sheet);
+    sheet->after.seen = sheets->seen;
+    sheet->narrow_from = sheets->narrow_from;
+    sheet->narrow_until = sheets->narrow_until;
+    begin_next_sheet(sheets, sheet);
+}
+
+/* Finds a kept sheet, or NULL. */
+static Sheet *kept_sheet(Sheets *sheets, unsigned index) {
+    int number;
+    for (number = 0; number < SHEETS_KEPT; ++number)
+        if (sheets->kept[number].is_known && sheets->kept[number].index == index) return &sheets->kept[number];
+    return NULL;
+}
+
+/* Lays out a sheet in the place of the one that wasn't used for the longest time. */
+static Sheet *new_sheet(Sheets *sheets, unsigned index, SheetPoint point) {
+    Sheet *sheet = &sheets->kept[0];
+    int number;
+    for (number = 1; number < SHEETS_KEPT; ++number)
+        if (!sheets->kept[number].is_known || (sheet->is_known && sheets->kept[number].used < sheet->used)) sheet = &sheets->kept[number];
+    sheet->is_known = 1;
+    sheet->used = ++sheets->clock;
+    compose_sheet(sheets, sheet, index, point);
+    return sheet;
+}
+
+/* Drops every second point, so that there is room again. */
+static void thin_out(Sheets *sheets) {
+    size_t number;
+    for (number = 0; number * 2 < sheets->stored; ++number) {
+        const unsigned is_unsure = number && sheets->points[number * 2 - 1].is_unsure;
+        sheets->points[number] = sheets->points[number * 2];
+        sheets->points[number].is_unsure |= is_unsure;
+    }
+    sheets->stored = number;
+    sheets->every *= 2;
+}
+
+/* Remembers where a sheet starts. */
+static void add_point(Sheets *sheets, unsigned index, const SheetPoint *point) {
+    size_t number;
+    if (index % sheets->every) return;
+    number = index / sheets->every;
+    if (number == MOST_POINTS) {
+        thin_out(sheets);
+        if (index % sheets->every) return;
+        number = index / sheets->every;
+    }
+    if (number >= sheets->stored) {
+        if (!memory_grow((void **)&sheets->points, &sheets->point_room, number + 1, sizeof *point)) { sheets->has_failed = 1; return; }
+        sheets->stored = number + 1;
+    }
+    sheets->points[number] = *point;
+}
+
+/* 1 if the sheet behind a new one starts as it did before the last edit: then so do all others. */
+static int meets_old_sheets(const Sheets *sheets, unsigned index, const SheetPoint *point) {
+    const SheetPoint *old;
+    if (index % sheets->every || index / sheets->every >= sheets->stored) return 0;
+    old = &sheets->points[index / sheets->every];
+    return is_same_place(&old->first, &point->first) && old->top == point->top && old->number == point->number &&
+        old->starts_section == point->starts_section && old->is_empty == point->is_empty;
+}
+
+/* Trusts the points again from one on, up to the next that an edit made unsure. */
+static void trust_points(Sheets *sheets, size_t number) {
+    sheets->points[number].is_unsure = 0;
+    while (number + 1 < sheets->stored && !sheets->points[number + 1].is_unsure) ++number;
+    sheets->known = (unsigned)number * sheets->every + 1;
+}
+
+/* Takes notice of a sheet whose end wasn't known. */
+static void learn_from(Sheets *sheets, const Sheet *sheet) {
+    const unsigned next = sheet->index + 1;
+    if (next < sheets->known || sheets->is_settled) return;
+    if (sheet->after.first.start == NOWHERE) {
+        sheets->is_settled = 1;
+        sheets->known = sheets->total = next;
+        sheets->stored = (next - 1) / sheets->every + 1;
+        return;
+    }
+    if (meets_old_sheets(sheets, next, &sheet->after)) {
+        trust_points(sheets, next / sheets->every);
+        return;
+    }
+    add_point(sheets, next, &sheet->after);
+    /* The old point behind it followed from the one that was replaced. */
+    if (next / sheets->every + 1 < sheets->stored) sheets->points[next / sheets->every + 1].is_unsure = 1;
+    sheets->known = next + 1;
+    if (sheets->total < sheets->known) sheets->total = sheets->known;
+}
+
+const Sheet *sheet_get(Sheets *sheets, unsigned index) {
+    Sheet *sheet = kept_sheet(sheets, index);
+    unsigned number;
+    if (sheet) { sheet->used = ++sheets->clock; return sheet; }
+    if (sheets->is_settled && index >= sheets->known) return NULL;
+    number = index < sheets->known ? index : sheets->known - 1;
+    /* Goes on from the last sheet before it whose start is known. */
+    for (sheet = NULL; number % sheets->every && !sheet; ) if ((sheet = kept_sheet(sheets, --number)) != NULL) break;
+    if (!sheet) sheet = kept_sheet(sheets, number);
+    if (!sheet) sheet = new_sheet(sheets, number, sheets->points[number / sheets->every]);
+    for (;;) {
+        learn_from(sheets, sheet);
+        if (number == index) break;
+        if (sheet->after.first.start == NOWHERE) return NULL;
+        ++number;
+        { Sheet *next = kept_sheet(sheets, number); sheet = next ? next : new_sheet(sheets, number, sheet->after); }
+    }
+    sheet->used = ++sheets->clock;
+    return sheet;
+}
+
+int sheets_settle(Sheets *sheets) {
+    if (!sheets->is_settled) sheet_get(sheets, sheets->known - 1);
+    return sheets->is_settled;
+}
+
+unsigned sheets_known(const Sheets *sheets) { return sheets->total; }
+int sheets_failed(const Sheets *sheets) { return sheets->has_failed; }
+LineBreaker *sheets_breaker(Sheets *sheets) { return &sheets->breaker; }
+
+/* The last known sheet that starts at or before a row, or whose text starts at or before a place. */
+static unsigned known_before(const Sheets *sheets, uint32_t wanted, int is_row) {
+    size_t low = 0, high = (sheets->known - 1) / sheets->every + 1;
+    while (high - low > 1) {
+        const size_t middle = low + (high - low) / 2;
+        if ((is_row ? sheets->points[middle].top : sheets->points[middle].first.start) <= wanted) low = middle; else high = middle;
+    }
+    return (unsigned)low * sheets->every;
+}
+
+const Sheet *sheet_at_row(Sheets *sheets, uint32_t row) {
+    unsigned index = known_before(sheets, row, 1);
+    const Sheet *sheet = sheet_get(sheets, index);
+    while (sheet && row >= sheet->after.top) {
+        const Sheet *next = sheet_get(sheets, ++index);
+        if (!next) return sheet_get(sheets, index - 1);
+        sheet = next;
+    }
+    return sheet;
+}
+
+/* The row on a sheet whose text has a place, or NULL. */
+static const SheetPiece *find_piece(const Sheet *sheet, uint32_t place) {
+    const SheetPiece *best = NULL;
+    size_t number;
+    for (number = 0; number < sheet->count; ++number) {
+        const SheetPiece *piece = &sheet->pieces[number];
+        if ((piece->flags & PIECE_IS_COPY) || piece->start > place) break;
+        if (piece->flags & PIECE_HAS_TEXT) best = piece;
+    }
+    return best;
+}
+
+const Sheet *sheet_with(Sheets *sheets, uint32_t place, const SheetPiece **piece) {
+    unsigned index = known_before(sheets, place, 0);
+    const Sheet *sheet = sheet_get(sheets, index);
+    while (sheet && sheet->after.first.start <= place) {
+        const Sheet *next = sheet_get(sheets, ++index);
+        if (!next) { sheet = sheet_get(sheets, --index); break; }
+        sheet = next;
+    }
+    for (*piece = NULL; sheet; sheet = index ? sheet_get(sheets, --index) : NULL) {
+        *piece = find_piece(sheet, place);
+        if (*piece || !index) return sheet; /* Else it starts with rows below the text of the line, or is empty. */
+    }
+    return NULL;
+}
+
+void sheets_find_numbers(Sheets *sheets, const uint32_t *places, uint16_t *numbers, uint8_t *styles, int count) {
+    int number;
+    for (number = 0; number < count; ++number) {
+        const SheetPiece *piece;
+        const Sheet *sheet = sheet_with(sheets, places[number], &piece);
+        numbers[number] = (uint16_t)(sheet ? sheet->number : 0);
+        styles[number] = (uint8_t)(sheet ? sheet->section.number_style : 0);
+        if (!sheet) sheets->has_failed = 1;
+    }
+}
+
+TextLine piece_line(Sheets *sheets, const Sheet *sheet, const SheetPiece *piece) {
+    follow_digits(sheets, sheet->number);
+    return break_line(sheets, piece->start, piece->part || piece->kind != ROW_TEXT ? 0 : piece->width);
+}
+
+void piece_facts(Sheets *sheets, const Sheet *sheet, const SheetPiece *piece, uint32_t *next, unsigned *format) {
+    FlowLine line = sheets->lines[line_slot(piece->start, 0)]; /* Usually the line was broken in its own width. */
+    follow_digits(sheets, sheet->number);
+    if (line.start != piece->start || line.wanted || line.width != piece->width) line = line_at(sheets, piece->start, piece->part || piece->kind != ROW_TEXT ? 0 : piece->width);
+    *next = line.next;
+    *format = line.format;
+}
+
+/* ---- Beginning, and after an edit ---- */
+
+/* Counts the section breaks. */
+static unsigned count_section_ends(const Document *document) {
+    size_t number;
+    unsigned found = 0;
+    for (number = 0; number < document->link_count; ++number) found += document->links[number].kind == SECTION_END;
+    return found;
+}
+
+/* 1 if there is a header, footer or frame in a stretch of the text. */
+static int has_mark(const Sheets *sheets, uint32_t from, uint32_t to) {
+    const size_t number = first_mark(sheets, from);
+    return number < sheets->mark_count && sheets->marks[number].start <= to;
+}
+
+/* Counts the footnotes. */
+static unsigned count_notes(const Document *document) {
+    size_t number;
+    unsigned found = 0;
+    for (number = 0; number < document->link_count; ++number) found += document->links[number].kind == NOTE_NUMBER;
+    return found;
+}
+
+/* Begins breaking lines in a document as it is now. */
+static void begin_lines(Sheets *sheets, const Document *document) {
+    lines_begin(&sheets->breaker, document);
+    sheets->notes = count_notes(document);
+    sheets->has_section = 0;
+    sheets->length = document->length;
+    sheets->section_ends = count_section_ends(document);
+}
+
+Sheets *sheets_begin(const Document *document) {
+    Sheets *sheets = memory_resize(NULL, sizeof *sheets);
+    SheetPoint first;
+    if (!sheets) return NULL;
+    memset(sheets, 0, sizeof *sheets);
+    memset(&first, 0, sizeof first);
+    first.first.part = FIRST_ROW;
+    first.starts_section = 1;
+    sheets->every = 1;
+    sheets->lines = memory_resize(NULL, LINES_KEPT * sizeof *sheets->lines);
+    if (!sheets->lines) { memory_free(sheets); return NULL; }
+    begin_lines(sheets, document);
+    forget_lines(sheets);
+    add_point(sheets, 0, &first);
+    sheets->known = sheets->total = 1;
+    if (sheets->has_failed) { sheets_free(sheets); return NULL; }
+    return sheets;
+}
+
+void sheets_free(Sheets *sheets) {
+    int number;
+    if (!sheets) return;
+    for (number = 0; number < SHEETS_KEPT; ++number) memory_free(sheets->kept[number].pieces);
+    memory_free(sheets->lines);
+    memory_free(sheets->points);
+    memory_free(sheets->marks);
+    memory_free(sheets);
+}
+
+/* Finds the headers, footers and frames in a changed stretch again, and moves those behind it along. */
+static void renew_marks(Sheets *sheets, uint32_t from, uint32_t old_end, uint32_t added) {
+    const uint32_t start = paragraph_start(&sheets->breaker.text, from);
+    const size_t first = first_mark(sheets, start);
+    size_t last = first, count;
+    const uint32_t marked = sheets->marked;
+    Mark *later = NULL;
+    if (marked <= start) return;
+    while (last < sheets->mark_count && sheets->marks[last].start <= old_end) ++last;
+    count = sheets->mark_count - last;
+    if (count) later = memory_resize(NULL, count * sizeof *later);
+    if (count && !later) count = 0;
+    if (count) memcpy(later, sheets->marks + last, count * sizeof *later);
+    sheets->mark_count = first;
+    sheets->marked = start;
+    if (marked > old_end && (count || last == sheets->mark_count)) {
+        find_marks(sheets, old_end + added + 1);
+        for (last = 0; last < count; ++last) {
+            Mark mark = later[last];
+            mark.start += added;
+            if (sheets->mark_count && sheets->marks[sheets->mark_count - 1].start >= mark.start) continue;
+            if (memory_grow((void **)&sheets->marks, &sheets->mark_room, sheets->mark_count + 1, sizeof mark)) sheets->marks[sheets->mark_count++] = mark;
+        }
+        if (marked + added > sheets->marked) sheets->marked = marked + added;
+    }
+    memory_free(later);
+}
+
+/* 1 if an edit from a place on leaves an earlier line as it was. A line depends on its paragraph's format, which can come from
+   another one if the two were joined, and on the text up to a line's length behind it. */
+static int is_untouched(const FlowLine *line, uint32_t paragraph, unsigned format, uint32_t from) {
+    if (line->next == NOWHERE) return 0;
+    if (line->next < paragraph) return 1;
+    return line->start >= paragraph && line->format == format && line_reach(line) < from;
+}
+
+/* Moves the kept lines behind an edit along, and forgets those it can have changed: from the last line of the paragraph
+   before, whose frame can go on in the next, to the first of the one behind. `start` is where the edited paragraph starts. */
+static void renew_lines(Sheets *sheets, uint32_t start, uint32_t from, uint32_t old_end, uint32_t added) {
+    TextReader *text = &sheets->breaker.text;
+    const uint32_t last = paragraph_next(text, old_end + added) - added;
+    const unsigned format = format_of_paragraph(text, start);
+    const int is_more = (int32_t)added > 0;
+    size_t number;
+    for (number = 0; number < LINES_KEPT; ++number) { /* In this order most slots are empty before a line moves there. */
+        const size_t slot = is_more ? LINES_KEPT - 1 - number : number;
+        FlowLine line = sheets->lines[slot];
+        if (line.start == NOWHERE || (line.flags & IS_MOVED) || is_untouched(&line, start, format, from)) continue;
+        sheets->lines[slot].start = NOWHERE;
+        if (line.start <= last || line.start < old_end) continue;
+        line.start += added;
+        if (line.next != NOWHERE) line.next += added;
+        line.flags |= IS_MOVED;
+        sheets->lines[line_slot(line.start, line.wanted)] = line;
+    }
+    for (number = 0; number < LINES_KEPT; ++number) sheets->lines[number].flags &= (uint16_t)~IS_MOVED;
+}
+
+/* 1 if an edit certainly left the format of the paragraph around it alone. Only a kept line still tells what it was. */
+static int has_same_format(Sheets *sheets, uint32_t place) {
+    const unsigned format = format_of_paragraph(&sheets->breaker.text, place);
+    size_t slot;
+    for (slot = 0; slot < LINES_KEPT; ++slot) {
+        const FlowLine *line = &sheets->lines[slot];
+        if (line->start != NOWHERE && line->start <= place && line->next > place) return line->format == format;
+    }
+    return 0;
+}
+
+/* The last known sheet whose start doesn't depend on the text from a place on. */
+static unsigned unchanged_before(const Sheets *sheets, uint32_t place) {
+    size_t number = 0;
+    while ((number + 1) * sheets->every < sheets->known && sheets->points[number + 1].seen < place) ++number;
+    return (unsigned)number * sheets->every;
+}
+
+/* ---- Edits that leave all lines where they are ---- */
+
+/* The new place of an old one outside the edited text: the start of a line there stays. */
+static uint32_t moved_place(uint32_t place, uint32_t from, uint32_t added) {
+    return place <= from || place == NOWHERE ? place : place + added;
+}
+
+/* 1 if a line on a sheet can have been changed by an edit; `next` is where the following one starts. */
+static int is_near(const SheetPiece *piece, uint32_t next, uint32_t from) {
+    return piece->start <= from && (next == NOWHERE || next + 2u * (uint32_t)piece->width + 2 >= from);
+}
+
+/* Where the line behind a piece starts, by the pieces that follow. */
+static uint32_t next_start(const Sheet *sheet, size_t number) {
+    const uint32_t start = sheet->pieces[number].start;
+    for (; number < sheet->count && !(sheet->pieces[number].flags & PIECE_IS_COPY); ++number)
+        if (sheet->pieces[number].start != start) return sheet->pieces[number].start;
+    return sheet->after.first.start;
+}
+
+/* 1 if text is among lines that were tried in several widths: those aren't followed through an edit. */
+static int is_beside_frame(const Sheet *sheet, uint32_t from, uint32_t to) { return from <= sheet->narrow_until && to >= sheet->narrow_from; }
+
+static const FlowLine *kept_line(const Sheets *sheets, uint32_t start) {
+    const FlowLine *line = &sheets->lines[line_slot(start, 0)];
+    return line->start == start && !line->wanted ? line : NULL;
+}
+
+void sheets_expect_edit(Sheets *sheets, unsigned index, uint32_t place) {
+    const Sheet *sheet = kept_sheet(sheets, index);
+    size_t number;
+    if (!sheet || is_beside_frame(sheet, place, place)) return;
+    for (number = 0; number < sheet->count; ++number) {
+        const SheetPiece *piece = &sheet->pieces[number];
+        if (piece->part || (piece->flags & PIECE_IS_COPY) || piece->start > place || kept_line(sheets, piece->start)) continue;
+        if (is_near(piece, next_start(sheet, number), place)) {
+            follow_digits(sheets, sheet->number);
+            line_at(sheets, piece->start, 0);
+        }
+    }
+}
+
+/* The kept sheet with an edited place, if no other sheet's layout can depend on the text there and all lines around it are kept. */
+static const Sheet *edited_sheet(const Sheets *sheets, uint32_t from, uint32_t old_end) {
+    const Sheet *sheet = NULL;
+    size_t number;
+    int kept;
+    if (sheets->every != 1) return NULL;
+    for (kept = 0; kept < SHEETS_KEPT && !sheet; ++kept) {
+        sheet = &sheets->kept[kept];
+        if (!sheet->is_known || sheet->index >= sheets->known || is_beside_frame(sheet, from, old_end) || sheet->after.first.start <= from ||
+            sheet->after.first.start < old_end || (sheet->index && sheets->points[sheet->index].seen >= from)) sheet = NULL;
+    }
+    for (number = 0; sheet && number < sheet->count; ++number) {
+        const SheetPiece *piece = &sheet->pieces[number];
+        if (piece->start > from && piece->start < old_end) return NULL;
+        if (!piece->part && !(piece->flags & PIECE_IS_COPY) && is_near(piece, next_start(sheet, number), from) && !kept_line(sheets, piece->start)) return NULL;
+    }
+    return sheet;
+}
+
+/* Moves all that is known of the text behind an edit. */
+static void move_places(Sheets *sheets, uint32_t from, uint32_t added) {
+    size_t number;
+    int kept;
+    for (number = 0; number < sheets->stored; ++number) {
+        SheetPoint *point = &sheets->points[number];
+        point->first.start = moved_place(point->first.start, from, added);
+        point->seen = moved_place(point->seen, from, added);
+    }
+    for (number = 0; number < sheets->mark_count; ++number) sheets->marks[number].start = moved_place(sheets->marks[number].start, from, added);
+    sheets->marked = moved_place(sheets->marked, from, added);
+    for (kept = 0; kept < SHEETS_KEPT; ++kept) {
+        Sheet *sheet = &sheets->kept[kept];
+        if (!sheet->is_known) continue;
+        sheet->section.from = moved_place(sheet->section.from, from, added);
+        sheet->section.until = moved_place(sheet->section.until, from, added);
+        sheet->after.first.start = moved_place(sheet->after.first.start, from, added);
+        sheet->after.seen = moved_place(sheet->after.seen, from, added);
+        sheet->narrow_from = moved_place(sheet->narrow_from, from, added);
+        sheet->narrow_until = moved_place(sheet->narrow_until, from, added);
+        for (number = 0; number < sheet->count; ++number) sheet->pieces[number].start = moved_place(sheet->pieces[number].start, from, added);
+    }
+}
+
+/* Most letters typed change no line's end or height. Then all sheets stay as they are, and only places in the text move.
+   The lines around the edit are broken again to find that out. Returns ALL_MOVED if it is so, LINES_MOVED if only the kept
+   lines were moved, and else 0. */
+enum { LINES_MOVED = 1, ALL_MOVED };
+static int move_only(Sheets *sheets, uint32_t from, uint32_t old_end, uint32_t added, uint32_t behind) {
+    enum { MOST_CHANGED = 8 };
+    TextReader *text = &sheets->breaker.text;
+    const uint32_t start = paragraph_start(text, from);
+    const unsigned format = format_of_paragraph(text, start);
+    const int is_more = (int32_t)added > 0;
+    FlowLine changed[MOST_CHANGED];
+    int count = 0, number;
+    if (!edited_sheet(sheets, from, old_end) || has_mark(sheets, start, old_end)) return 0;
+    if (!behind && from <= start) return 0; /* The last paragraph can get its first letter, or lose it. */
+    for (number = 0; number < LINES_KEPT; ++number) {
+        const FlowLine *line = &sheets->lines[number];
+        if (line->start == NOWHERE || line->start >= larger_place(old_end, from + 1) || is_untouched(line, start, format, from)) continue;
+        if (line->start > from || count == MOST_CHANGED) return 0;
+        if (!line->wanted) changed[count++] = *line;
+    }
+    for (number = 0; number < LINES_KEPT; ++number) { /* As in renew_lines(). */
+        const int slot = is_more ? LINES_KEPT - 1 - number : number;
+        FlowLine line = sheets->lines[slot];
+        if (line.start == NOWHERE || (line.flags & IS_MOVED) || is_untouched(&line, start, format, from)) continue;
+        sheets->lines[slot].start = NOWHERE;
+        if (line.start <= from) continue;
+        line.start += added;
+        if (line.next != NOWHERE) line.next += added;
+        line.flags |= IS_MOVED;
+        sheets->lines[line_slot(line.start, line.wanted)] = line;
+    }
+    for (number = 0; number < LINES_KEPT; ++number) sheets->lines[number].flags &= (uint16_t)~IS_MOVED;
+    for (number = 0; number < count; ++number) {
+        const FlowLine *old = &changed[number], line = line_at(sheets, old->start, 0);
+        if (line.next != moved_place(old->next, from, added) || line.width != old->width || line.below != old->below || line.above != old->above ||
+            line.outside != old->outside || line.format != old->format || line.flags != old->flags) return LINES_MOVED;
+    }
+    move_places(sheets, from, added);
+    return ALL_MOVED;
+}
+
+void sheets_edited(Sheets *sheets, uint32_t from, uint32_t behind) {
+    const Document *document = document_of(sheets);
+    const uint32_t old_end = sheets->length - behind, added = document->length - sheets->length;
+    const unsigned section_ends = sheets->section_ends, notes = sheets->notes;
+    uint32_t start, changed_from, unchanged_from;
+    size_t number;
+    unsigned index;
+    int is_changed = 1, changes_section, is_line_moved = 0;
+    begin_lines(sheets, document);
+    if (section_ends == sheets->section_ends && notes == sheets->notes) {
+        const int result = move_only(sheets, from, old_end, added, behind);
+        if (result == ALL_MOVED) return;
+        is_line_moved = result == LINES_MOVED;
+    }
+    /* At the end of the text the paragraph before can become the last one, or cease to be. */
+    start = paragraph_start(&sheets->breaker.text, behind || !from ? from : from - 1);
+    /* A new format changes the whole paragraph. */
+    changed_from = has_same_format(sheets, behind || !from ? from : from - 1) ? from : start;
+    changes_section = has_mark(sheets, start, old_end);
+    renew_marks(sheets, from, old_end, added);
+    if (notes == sheets->notes) renew_lines(sheets, start, from, is_line_moved ? old_end + added : old_end, is_line_moved ? 0 : added);
+    changes_section = changes_section || section_ends != sheets->section_ends || has_mark(sheets, start, old_end + added);
+    if (changes_section || notes != sheets->notes) forget_lines(sheets);
+    index = unchanged_before(sheets, changed_from);
+    if (changes_section) { /* A break or a header changes its whole section, and how the one before ends. */
+        const unsigned first = known_before(sheets, section_from(document, start), 0);
+        if (index > (first ? first - 1 : 0)) index = first ? first - 1 : 0;
+        index -= index % sheets->every;
+    }
+    sheets->known = index + 1;
+    sheets->is_settled = 0;
+    unchanged_from = changes_section ? sheets_section(sheets, smaller_place(old_end + added, document->length))->until : old_end + added;
+    for (number = index / sheets->every + 1; number < sheets->stored; ++number) {
+        uint32_t *first = &sheets->points[number].first.start, *seen = &sheets->points[number].seen;
+        /* Sheets that start in the changed text can't be met again, and the first one behind it has to be. */
+        if (is_changed) sheets->points[number].is_unsure = 1;
+        is_changed = *first < old_end || *first == NOWHERE || *first + added < unchanged_from;
+        if (*seen != NOWHERE) *seen += added;
+        *first = *first < old_end || *first == NOWHERE || *first + added < unchanged_from ? NOWHERE : *first + added;
+    }
+    for (number = 0; number < SHEETS_KEPT; ++number) sheets->kept[number].is_known = 0;
+}

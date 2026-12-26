@@ -298,7 +298,6 @@ static const char *random_list(Editor *editor, uint32_t *cursor) {
     const char *problem = NULL;
     uint32_t from, to, moved, made;
     ListLook look;
-    Pages pages;
     int result, has_list;
     random_stretch(editor, *cursor, &from, &to);
     if (action == 0) { /* A mark typed by hand, which may be empty or never end. */
@@ -320,16 +319,13 @@ static const char *random_list(Editor *editor, uint32_t *cursor) {
         look.capitals = (int)random_below(2);
         look.at_end = (int)random_below(2);
         if (kind == LIST_INDEX && look.numbers == NUMBERS_NONE) look.numbers = NUMBERS_COMMA;
-        memset(&pages, 0, sizeof pages);
-        pages_begin(&pages, &editor->document);
-        result = make_list(editor, cursor, kind, &look, &pages);
+        result = make_list(editor, cursor, kind, &look);
         if (result == EDIT_DONE && !disk_is_full) {
             made = document_sum(&editor->document, 0);
             if (!marked_entries(editor, kind, &has_list) || !has_list) problem = "the list isn't found again";
-            else if (make_list(editor, cursor, kind, &look, &pages) != EDIT_DONE) problem = "the list can't be made again";
+            else if (make_list(editor, cursor, kind, &look) != EDIT_DONE) problem = "the list can't be made again";
             else if (made != document_sum(&editor->document, 0)) problem = "the list isn't the same the second time";
         }
-        pages_free(&pages);
         if (problem) return problem;
     }
     if (result == EDIT_NO_ROOM) return document_sum(&editor->document, 1) != before ? "a refused list changed the document" : "a list ran out of room";

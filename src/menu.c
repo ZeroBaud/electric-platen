@@ -39,7 +39,7 @@ static const Item items_1[] = {
     {"&Replace...", COMMAND_REPLACE, "Finds and replaces text", REPLACE_KEY},
 };
 static const Item items_2[] = {
-    {"&Layout", COMMAND_NONE, "Edits the page with its columns side by side", "Ctrl+L"},
+    {"&Layout", COMMAND_LAYOUT, "Edits the page with its columns side by side", "Ctrl+L"},
     {"&Printed Line Breaks", COMMAND_NONE, "Breaks lines where the chosen printer will", ""},
     {"&Ruler", COMMAND_RULER, "Shows a fixed-pitch ruler above the text", ""},
     {"Ri&bbon", COMMAND_RIBBON, "Shows the current character format", ""},

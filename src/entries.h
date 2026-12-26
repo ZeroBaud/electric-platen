@@ -4,7 +4,6 @@
  * .i. or .c. before the words, and a ; or the end of the paragraph behind them. A finished list stands between two
  * hidden lines, so that Word and this program can find and renew each other's. */
 #include "edit.h"
-#include "pages.h"
 
 enum { LIST_INDEX, LIST_CONTENTS };
 enum { DEEPEST_ENTRY = 9, LONGEST_WORDS = 60 /* Letters that words_at_cursor() offers. */ };
@@ -30,6 +29,6 @@ typedef struct {
     int capitals;   /* Index only: main entries begin with a capital. */
     int at_end;     /* A new list goes to the end of the text, else to the cursor. */
 } ListLook;
-/* Makes a list, or renews the one made earlier. `pages` is the window's count, which this keeps up to date. One undo step. */
-int make_list(Editor *editor, uint32_t *cursor, int kind, const ListLook *look, Pages *pages);
+/* Makes a list, or renews the one made earlier. One undo step. */
+int make_list(Editor *editor, uint32_t *cursor, int kind, const ListLook *look);
 #endif

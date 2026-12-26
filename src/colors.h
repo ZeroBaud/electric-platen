@@ -21,6 +21,8 @@ Colors color_reversed(Colors colors); /* For selected text. */
 
 /* The sixteen colors that Electric Platen would like, as red, green and blue from 0 to 255. */
 extern uint8_t wanted_colors[16][3];
+enum { DESK_COLORS = 0x07 }; /* Of the surface around the sheets in Layout view: the first color is the darkest. */
+int color_has_desk(void); /* 1 if that looks clearly different from the page. */
 extern uint8_t color_attributes, color_inherited; /* Monochrome scheme and inherited bold/underline bits. */
 /* Each screen file calls this when it opens: 1 if it shows the wanted colors, 0 if only a PC's usual sixteen. */
 void colors_choose(int has_wanted);

@@ -9,6 +9,7 @@
 
 #include "../src/mouse.h"
 #include "../src/utf8.h"
+#include "../src/settings.h"
 #include "../src/store.h"
 #include "../src/codepage.h"
 
@@ -16,7 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { HEIGHT = 25, WIDTH = 80 };
+enum { HEIGHT = 25, WIDTH = 80, LAYOUT_KEY = 12 };
 static long keys_wanted = 6000; /* A long document gets fewer, and no search for its words: that would take minutes. */
 static int finds_words = 1;
 static struct { uint32_t letter; Colors colors; } cells[HEIGHT + 1][WIDTH], remembered[HEIGHT + 1][WIDTH];
@@ -83,6 +84,7 @@ static uint32_t random_key(void) {
         static const uint32_t after_selection[] = {24, 3, 22, 8, KEY_DELETE, 13, 9, 'a'};
         return after_selection[(size_t)rand() % (sizeof after_selection / sizeof *after_selection)];
     }
+    if (rand() % 150 == 0) return LAYOUT_KEY;
     if (rand() % 1000 == 0) return 1; /* Select All rarely, so most edits keep a substantial document. */
     if (choice < 45) return (uint32_t)('a' + rand() % 26);
     if (choice < 58) return ' ';
@@ -194,6 +196,13 @@ static void check_text_rows(void) {
     puts("");
 }
 
+/* 1 in Layout view, by the status line. Its columns stand side by side, so the text can't be looked for row by row. */
+static int shows_layout(void) {
+    int column;
+    for (column = 0; column < 44; ++column) if (cells[HEIGHT - 2][column].letter == 'L' && cells[HEIGHT - 2][column + 1].letter == 'a') return 1;
+    return 0;
+}
+
 /* Lets the program count pages for a while; before the screens are compared, until it is done. */
 int screen_key_waiting(void) { return step == 0 && rand() % 8 == 0; }
 
@@ -238,7 +247,7 @@ static void plan_box(int replaces) {
 /* A random key, then two changes of height, over and over. */
 uint32_t screen_key(void) {
     if (keys_pressed > keys_wanted) return 'n'; /* To the question whether to save. */
-    if (step == 2) { compare_screens(); if (finds_words) check_text_rows(); }
+    if (step == 2) { compare_screens(); if (finds_words && !shows_layout()) check_text_rows(); }
     if (step == 0 || step == 2) {
         if (keys_pressed == keys_wanted) return keys_pressed++, 17; /* Ctrl+Q */
         ++keys_pressed;
@@ -289,6 +298,7 @@ int main(int argument_count, char **arguments) {
     window_run(&editor, arguments[1], NULL);
     editor_free(&editor);
     clipping_free();
+    settings_end(); /* It keeps the message that Layout view couldn't be remembered. */
     formats_close();
     store_close();
     printf("%s: %ld keys, %d screens wrong, %d text checks wrong\n", arguments[1], keys_wanted, wrong, wrong_text);
