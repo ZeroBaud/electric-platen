@@ -41,6 +41,8 @@ void screen_show(void) {}
 void screen_cursor(int row, int column) { (void)row; (void)column; }
 /* Scheme installation has no hardware side effects here. */
 void screen_refresh_colors(void) {}
+/* The preview has checks of its own. */
+const char *preview_options_box(const Backdrop *backdrop) { (void)backdrop; return NULL; }
 /* Remember whether a committed preference enabled the mouse. */
 void screen_use_mouse(int wanted) { mouse_used = wanted; }
 /* About must not ask for a timeout, unlike the start-up screen. */

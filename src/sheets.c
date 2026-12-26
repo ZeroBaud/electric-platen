@@ -1,6 +1,7 @@
 /* Lays out sheets, as described in sheets.h. */
 #include "sheets.h"
 #include "memory.h"
+#include "paper_lines.h"
 #include "paragraph_extras.h"
 #include "printer.h"
 #include "styles.h"
@@ -9,7 +10,7 @@
 enum { TWIPS_PER_COLUMN = 144, TWIPS_PER_ROW = 240 };
 enum { FIRST_ROW = -32767 };       /* A FlowPlace that starts with its line's first row, whichever that is. */
 enum { SHEETS_KEPT = 3, LINES_KEPT = 256, MOST_FRAMES = 16, MOST_POINTS = 1024, MOST_WIDTH = 10000 };
-enum { MOST_FRAME_ROWS = 2000, MOST_PAGE_ROWS = 600 };
+enum { MOST_COLUMNS = 32000, MOST_FRAME_ROWS = 2000, MOST_PAGE_ROWS = 600 };
 #define NOWHERE 0xFFFFFFFFul       /* Behind the document's last line. */
 
 /* What the flow needs to know of a line. */
@@ -78,7 +79,10 @@ static int within(int value, int lowest, int highest) { return value < lowest ? 
 /* ---- Sections ---- */
 
 /* A stored measurement as whole columns or rows. */
-static int cells_from(int32_t twips, int size) { return (int)((twips + size / 2) / size); }
+static int cells_from(int32_t twips, int size) {
+    enum { WIDEST = 31680 }; /* Word's widest paper. */
+    return size == 1 && twips > WIDEST ? WIDEST : (int)((twips + size / 2) / size);
+}
 static int32_t stored_number(const uint8_t *section, int place) { return section[place] | (int32_t)section[place + 1] << 8; }
 
 /* Where the section around a place starts. */
@@ -89,21 +93,23 @@ static uint32_t section_from(const Document *document, uint32_t place) {
 }
 
 /* Works out the columns so that together they are no wider than the text on paper. */
-static void fit_columns(SheetSection *section, const uint8_t *bytes) {
+static void fit_columns(SheetSection *section, const uint8_t *bytes, int unit) {
     enum { AT_COLUMN_WIDTH = 14 };
     const int32_t column = stored_number(bytes, AT_COLUMN_WIDTH), gap = section_setting(bytes, SECTION_SETTINGS, SECTION_GAP);
-    int room;
+    int room, gaps;
     section->count = within((int)section_setting(bytes, SECTION_SETTINGS, SECTION_COLUMNS), 1, 16);
-    section->gap = cells_from(gap, TWIPS_PER_COLUMN);
-    section->width = larger(cells_from(column, TWIPS_PER_COLUMN), 1);
+    section->gap = cells_from(gap, unit);
+    section->width = larger(cells_from(column, unit), 1);
     section->text_twips = section->count * column + (section->count - 1) * gap;
     if (section->text_twips < 1) section->text_twips = 1;
-    room = cells_from(section->text_twips, TWIPS_PER_COLUMN);
-    if (section->width * section->count + section->gap * (section->count - 1) > room)
-        section->width = larger((room - section->gap * (section->count - 1)) / section->count, 1);
+    room = cells_from(section->text_twips, unit);
+    if (section->count > 1 && section->gap > room / (section->count - 1)) section->gap = room / (section->count - 1);
+    gaps = section->gap * (section->count - 1);
+    if ((int32_t)section->width * section->count + gaps > room) section->width = larger((room - gaps) / section->count, 1);
 }
 
-void sheet_section(const Document *document, uint32_t place, SheetSection *section) {
+/* Measures the section around a place in columns of `unit` twips. */
+static void measure_section(const Document *document, uint32_t place, SheetSection *section, int unit) {
     enum { AT_TEXT_HEIGHT = 10, AT_FOOTER = 20, PLAIN_WIDTH = 65, PLAIN_MARGIN = 10 };
     const uint8_t *stored;
     uint8_t bytes[SECTION_SIZE];
@@ -112,7 +118,7 @@ void sheet_section(const Document *document, uint32_t place, SheetSection *secti
     section->until = section_around(document, place, &stored, &length);
     section->from = section_from(document, place);
     section_expand(bytes, stored, length);
-    fit_columns(section, bytes);
+    fit_columns(section, bytes, unit);
     section->height = within(cells_from(stored_number(bytes, AT_TEXT_HEIGHT), TWIPS_PER_ROW), 1, MOST_PAGE_ROWS);
     section->start = (unsigned)section_setting(bytes, SECTION_SETTINGS, SECTION_START);
     section->first_number = (uint16_t)section_setting(bytes, SECTION_SETTINGS, SECTION_FIRST_PAGE);
@@ -121,17 +127,25 @@ void sheet_section(const Document *document, uint32_t place, SheetSection *secti
     section->header_row = cells_from(header_distance(bytes, 0), TWIPS_PER_ROW);
     section->footer_row = cells_from(stored_number(bytes, AT_FOOTER), TWIPS_PER_ROW);
     if (has_plain_page(document)) {
-        section->width = PLAIN_WIDTH;
+        section->width = PLAIN_WIDTH * (TWIPS_PER_COLUMN / unit);
         section->text_twips = PLAIN_WIDTH * (int32_t)TWIPS_PER_COLUMN;
     }
     section->whole = section->width * section->count + section->gap * (section->count - 1);
-    section->left_margin = has_plain_page(document) ? PLAIN_MARGIN :
-        (int)(section_setting(bytes, MARGIN_SETTINGS, MARGIN_LEFT) * section->whole / section->text_twips);
-    section->paper_width = (int)(section_setting(bytes, MARGIN_SETTINGS, PAGE_WIDTH) * section->whole / section->text_twips);
+    section->left_twips = has_plain_page(document) ? PLAIN_MARGIN * (int32_t)TWIPS_PER_COLUMN : section_setting(bytes, MARGIN_SETTINGS, MARGIN_LEFT);
+    section->paper_twips = section_setting(bytes, MARGIN_SETTINGS, PAGE_WIDTH);
+    section->left_margin = has_plain_page(document) ? PLAIN_MARGIN * (TWIPS_PER_COLUMN / unit) :
+        cells_from(section->left_twips * section->whole / section->text_twips, 1);
+    section->paper_width = cells_from(section->paper_twips * section->whole / section->text_twips, 1);
     section->number_place = has_plain_page(document) ? 0 : (int)section_setting(bytes, NUMBER_SETTINGS, NUMBER_PLACE);
     section->number_alignment = (int)section_setting(bytes, NUMBER_SETTINGS, NUMBER_ALIGNMENT);
     section->number_style = (int)section_setting(bytes, NUMBER_SETTINGS, NUMBER_STYLE);
     section->number_left = section_setting(bytes, NUMBER_SETTINGS, NUMBER_LEFT) - section_setting(bytes, MARGIN_SETTINGS, MARGIN_LEFT);
+    section->number_top = section_setting(bytes, NUMBER_SETTINGS, NUMBER_DISTANCE);
+    if (section->number_place == 2) section->number_top = section_setting(bytes, MARGIN_SETTINGS, PAGE_HEIGHT) - section->number_top;
+}
+
+void sheet_section(const Document *document, uint32_t place, SheetSection *section) {
+    measure_section(document, place, section, TWIPS_PER_COLUMN);
 }
 
 void sheet_span(const SheetSection *section, int overflow, int *left, int *right) {
@@ -157,7 +171,7 @@ int widest_sheet(const Document *document) {
 
 const SheetSection *sheets_section(Sheets *sheets, uint32_t place) {
     if (!sheets->has_section || place < sheets->section.from || place >= sheets->section.until)
-        sheet_section(document_of(sheets), place, &sheets->section);
+        measure_section(document_of(sheets), place, &sheets->section, sheets->breaker.unit);
     sheets->has_section = 1;
     return &sheets->section;
 }
@@ -174,12 +188,15 @@ static int frame_width(Sheets *sheets, const SheetSection *section, unsigned for
     size_t length;
     const uint8_t *bytes = shown_bytes(sheets, format, &length);
     const int32_t value = paragraph_extra(bytes, length, CHANGE_POSITION, POSITION_WIDTH);
+    const int widest = sheets->breaker.unit == 1 ? 30000 : 1000;
     PictureLink link;
-    if (value > 0) return (int)within((int)(value * section->whole / section->text_twips), 1, 1000);
-    if (value == -91) return smaller(1000, 2 * section->width + section->gap);
-    if (value == -92) return smaller(1000, section->whole);
-    if (value == -93 && picture_link(&sheets->breaker, paragraph, &link))
-        return within((int)(link.width * 144 / 100 * section->whole / section->text_twips), 1, 1000);
+    if (value > 0) return within(cells_from(value * section->whole / section->text_twips, 1), 1, widest);
+    if (value == -91) return section->width > widest / 2 ? widest : smaller(widest, 2 * section->width + smaller(section->gap, 2000));
+    if (value == -92) return smaller(widest, section->whole);
+    if (value == -93 && picture_link(&sheets->breaker, paragraph, &link)) {
+        const int32_t twips = link.width > 22000 ? 31680 : link.width * 144 / 100;
+        return within(cells_from(twips * section->whole / section->text_twips, 1), 1, widest);
+    }
     return section->width;
 }
 
@@ -324,7 +341,7 @@ static void find_marks(Sheets *sheets, uint32_t until) {
         {
             const uint32_t start = paragraph_start(text, sheets->marked), next = paragraph_next(text, sheets->marked);
             shape = paragraph_shape(&sheets->breaker, format_of_paragraph(text, start));
-            if ((shape->running || shape->is_positioned) &&
+            if ((shape->running || shape->is_positioned) && (!sheets->breaker.is_paper || paper_paragraph(&sheets->breaker, start) == start) &&
                 (!sheets->mark_count || sheets->marks[sheets->mark_count - 1].start < start)) {
                 Mark mark;
                 mark.start = start;
@@ -417,7 +434,8 @@ static void find_free(Flow *flow, int row, int column) {
         for (number = 0; number < flow->frame_count; ++number) {
             const Frame *frame = &flow->frames[number];
             const int beside = frame->width == section->width && (frame->left - SHEET_EDGE) % (section->width + section->gap) == 0 ? 0 : 1;
-            const int before = frame->left - frame->gap_across - beside, behind = frame->left + frame->width + frame->gap_across + beside;
+            const int before = frame->left - frame->gap_across - beside, room = MOST_COLUMNS - frame->left;
+            const int behind = frame->width + frame->gap_across + beside > room ? MOST_COLUMNS : frame->left + frame->width + frame->gap_across + beside;
             if (row < frame->top - frame->gap_down || row >= frame->top + frame->height + frame->gap_down) continue;
             if (behind <= cursor || before >= right) continue;
             if (before <= cursor) covered = larger(covered, behind); else next = smaller(next, before);
@@ -844,8 +862,10 @@ static void measure_frame(Sheets *sheets, const Sheet *sheet, const FlowPlace *s
     is_page = position[POSITION_DOWN_FROM] == 1;
     frame->top = axis_place(position[POSITION_DOWN], is_page ? 0 : section->top_margin, is_page ? section->paper_height : section->height,
                             frame->height, 1, TWIPS_PER_ROW, -72);
-    if (frame->first.start == sheet_first->start && sheet_first->part == FIRST_ROW && frame->first.start &&
-        share_position(sheets, frame->first.start - 1, frame->first.start)) frame->top = sheet->body_top;
+    if (frame->first.start == sheet_first->start && sheet_first->part == FIRST_ROW && frame->first.start) {
+        const uint32_t above = sheets->breaker.is_paper ? paper_place_above(&sheets->breaker, frame->first.start) : frame->first.start - 1;
+        if (above != NOWHERE && share_position(sheets, above, frame->first.start)) frame->top = sheet->body_top;
+    }
     frame->top = within(frame->top, 0, sheet->height);
     frame->gap_across = position[POSITION_DISTANCE] > 0 ? (int)(((int32_t)position[POSITION_DISTANCE] * section->whole + section->text_twips - 1) / section->text_twips) : 0;
     frame->gap_down = position[POSITION_DISTANCE] > 0 ? (position[POSITION_DISTANCE] + TWIPS_PER_ROW - 1) / TWIPS_PER_ROW : 0;
@@ -1315,6 +1335,33 @@ void piece_facts(Sheets *sheets, const Sheet *sheet, const SheetPiece *piece, ui
     *format = line.format;
 }
 
+/* ---- Page numbers ---- */
+
+/* Writes a number in digits. */
+static void put_digits(char *text, unsigned number) {
+    char digits[6];
+    int count = 0;
+    do { digits[count++] = (char)('0' + number % 10); number /= 10; } while (number);
+    while (count) *text++ = digits[--count];
+    *text = 0;
+}
+
+void write_page_number(char *text, unsigned number, int style) {
+    static const struct { uint16_t value; char letters[3]; } numerals[] = {{1000, "m"}, {900, "cm"}, {500, "d"}, {400, "cd"}, {100, "c"},
+        {90, "xc"}, {50, "l"}, {40, "xl"}, {10, "x"}, {9, "ix"}, {5, "v"}, {4, "iv"}, {1, "i"}};
+    char *scan = text;
+    unsigned kind;
+    *text = 0;
+    if ((style == 1 || style == 2) && number && number < 4000) {
+        for (kind = 0; kind < sizeof numerals / sizeof *numerals; ++kind)
+            for (; number >= numerals[kind].value; number -= numerals[kind].value) strcat(text, numerals[kind].letters);
+    } else if ((style == 3 || style == 4) && number && number <= 260) {
+        for (kind = 0; kind <= (number - 1) / 26; ++kind) text[kind] = (char)('a' + (number - 1) % 26); /* After z comes aa. */
+        text[kind] = 0;
+    } else put_digits(text, number);
+    if (style == 1 || style == 3) for (; *scan; ++scan) if (*scan >= 'a' && *scan <= 'z') *scan = (char)(*scan - 32);
+}
+
 /* ---- Beginning, and after an edit ---- */
 
 /* Counts the section breaks. */
@@ -1347,15 +1394,16 @@ static unsigned count_notes(const Document *document) {
 }
 
 /* Begins breaking lines in a document as it is now. */
-static void begin_lines(Sheets *sheets, const Document *document) {
-    lines_begin(&sheets->breaker, document);
+static void begin_lines(Sheets *sheets, const Document *document, int unit) {
+    if (unit) lines_begin_paper(&sheets->breaker, document, unit); else lines_begin(&sheets->breaker, document);
     sheets->notes = count_notes(document);
     sheets->has_section = 0;
     sheets->length = document->length;
     sheets->section_ends = count_section_ends(document);
 }
 
-Sheets *sheets_begin(const Document *document) {
+/* Begins sheets for the screen, or for paper if there is a unit. */
+static Sheets *begin_sheets(const Document *document, int unit) {
     Sheets *sheets = memory_resize(NULL, sizeof *sheets);
     SheetPoint first;
     if (!sheets) return NULL;
@@ -1366,13 +1414,18 @@ Sheets *sheets_begin(const Document *document) {
     sheets->every = 1;
     sheets->lines = memory_resize(NULL, LINES_KEPT * sizeof *sheets->lines);
     if (!sheets->lines) { memory_free(sheets); return NULL; }
-    begin_lines(sheets, document);
+    begin_lines(sheets, document, unit);
     forget_lines(sheets);
+    if (unit) first.first.start = paper_paragraph(&sheets->breaker, 0);
+    if (first.first.start == NOWHERE) first.first.start = 0; /* All is hidden: one empty line stays. */
     add_point(sheets, 0, &first);
     sheets->known = sheets->total = 1;
     if (sheets->has_failed) { sheets_free(sheets); return NULL; }
     return sheets;
 }
+
+Sheets *sheets_begin(const Document *document) { return begin_sheets(document, 0); }
+Sheets *sheets_begin_paper(const Document *document, int unit) { return begin_sheets(document, unit); }
 
 void sheets_free(Sheets *sheets) {
     int number;
@@ -1622,7 +1675,7 @@ void sheets_edited(Sheets *sheets, uint32_t from, uint32_t behind) {
     size_t number;
     unsigned index;
     int is_changed = 1, changes_section, is_line_moved = 0;
-    begin_lines(sheets, document);
+    begin_lines(sheets, document, sheets->breaker.is_paper ? sheets->breaker.unit : 0);
     sheets->are_others_old = 1;
     if (section_ends == sheets->section_ends && notes == sheets->notes) {
         const int result = move_only(sheets, from, old_end, added, behind);

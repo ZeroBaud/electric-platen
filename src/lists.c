@@ -48,7 +48,7 @@ static int next_printed(PrintedPages *printed, NewText *text, Entry *entry, uint
 }
 
 /* Writes a page number in one of Word's styles: 1, I, i, A or a. There must be room for 20 letters. */
-static void write_page_number(char *text, uint32_t number, unsigned style) {
+static void put_page_number(char *text, uint32_t number, unsigned style) {
     static const struct { uint16_t value; char letters[3]; } numerals[] = {{1000, "m"}, {900, "cm"}, {500, "d"}, {400, "cd"}, {100, "c"},
         {90, "xc"}, {50, "l"}, {40, "xl"}, {10, "x"}, {9, "ix"}, {5, "v"}, {4, "iv"}, {1, "i"}};
     const int is_capital = style == 1 || style == 3;
@@ -169,7 +169,7 @@ static void add_page(ListMaker *list, uint32_t number, unsigned style, int is_fi
     char text[24];
     if (list->look->numbers == NUMBERS_NONE) return;
     text_add_all(&list->text, !is_first || list->look->numbers == NUMBERS_COMMA ? ", " : "\t");
-    write_page_number(text, number, style);
+    put_page_number(text, number, style);
     text_add_all(&list->text, text);
 }
 
@@ -352,10 +352,10 @@ static int is_page_named(uint32_t first, uint32_t record) {
     RecordReader reader, other;
     char number[24], named[24];
     open_record(&reader, record);
-    write_page_number(number, reader.record.number, reader.record.style);
+    put_page_number(number, reader.record.number, reader.record.style);
     for (; first != record && first != NO_RECORD; first = other.record.next) {
         open_record(&other, first);
-        write_page_number(named, other.record.number, other.record.style);
+        put_page_number(named, other.record.number, other.record.style);
         if (!strcmp(number, named)) return 1;
     }
     return 0;

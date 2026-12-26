@@ -13,4 +13,6 @@ int picture_read(PictureFile *picture, const char *path); /* 0 if the file can't
 /* The name to store: relative to the document's folder if the picture is in or below it. `document` may be empty.
    0 if there is no room. */
 int picture_link_name(char *name, size_t room, const char *picture, const char *document);
+/* Finds a linked picture's file, in capitals or small letters. `document` is where the link is from and may be empty. */
+int picture_find(const char *name, const char *document, char *path, size_t room);
 #endif

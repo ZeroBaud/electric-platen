@@ -16,7 +16,7 @@ static const Check checks[] = {
     CHECK("&Vertical",vertical_scroll,12,3), CHECK("Show &Line Numbers",line_numbers,13,3),
     CHECK("Show splash scr&een",splash_screen,14,3), CHECK("Mo&use",mouse,15,3)
 };
-enum { CHECKS = sizeof checks / sizeof *checks, COLORS = CHECKS, OK = COLORS + 1, CANCEL = OK + 1, FOCUSES = CANCEL + 1 };
+enum { CHECKS = sizeof checks / sizeof *checks, COLORS = CHECKS, PREVIEW = COLORS + 1, OK = PREVIEW + 1, CANCEL = OK + 1, FOCUSES = CANCEL + 1 };
 
 /* Toggle either one checkbox or the derived three-symbol Show All choice. */
 static void toggle(ViewSettings *draft, int focus) {
@@ -27,7 +27,7 @@ static void toggle(ViewSettings *draft, int focus) {
 
 /* Draw the fixed reference layout. */
 static void draw_preferences(const Backdrop *backdrop, const ViewSettings *draft, int focus) {
-    static const char *const more[] = {"C&olors...","Customize..."};
+    static const char *const more[] = {"C&olors...","P&review Screen..."};
     static const char *const actions[] = {"OK","Cancel"};
     int height, width, top, left, number;
     screen_size(&height,&width); top = (height - 21) / 2; left = (width - 48) / 2;
@@ -44,15 +44,13 @@ static void draw_preferences(const Backdrop *backdrop, const ViewSettings *draft
         label_draw(top+check->row,left+check->column+4,check->label,use);
         control_place(number,top+check->row,left+check->column,22);
     }
-    buttons_draw(top+16,left,48,more,2,focus == COLORS ? 0 : -1);
-    if (focus != COLORS) {
-        screen_letter(top+16,left+12,' ',color_for(COLOR_BUTTON));
-        screen_letter(top+16,left+24,' ',color_for(COLOR_BUTTON));
+    buttons_draw(top+16,left,48,more,2,focus == COLORS || focus == PREVIEW ? focus - COLORS : -1);
+    if (focus != COLORS && focus != PREVIEW) { /* The brackets belong to OK. */
+        screen_letter(top+16,left+7,' ',color_for(COLOR_BUTTON));
+        screen_letter(top+16,left+19,' ',color_for(COLOR_BUTTON));
     }
-    /* Customize has no command in the reference; it is drawn but never a focus stop. */
-    screen_recolor(top+16,left+27,16,color_for(COLOR_MENU_GRAYED));
-    control_place(COLORS,top+16,left+12,13);
-    control_place(255,top+16,left+27,16);
+    control_place(COLORS,top+16,left+7,13);
+    control_place(PREVIEW,top+16,left+22,21);
     buttons_draw(top+18,left,48,actions,2,focus-OK);
     screen_cursor(-1,0); screen_show();
 }
@@ -76,7 +74,11 @@ const char *preferences_box(const Backdrop *backdrop) {
         if (action == ACTION_CANCEL) return problem;
         if (action == ACTION_ACCEPT) {
             if (focus == CANCEL) return problem;
-            if (focus == COLORS) { const char *failed = colors_box(backdrop); if (failed) problem = failed; continue; }
+            if (focus == COLORS || focus == PREVIEW) {
+                const char *failed = focus == COLORS ? colors_box(backdrop) : preview_options_box(backdrop);
+                if (failed) problem = failed;
+                continue;
+            }
             if (memcmp(&draft,&view_settings,sizeof draft)) {
                 view_settings = draft;
                 screen_use_mouse(view_settings.mouse);
@@ -88,11 +90,15 @@ const char *preferences_box(const Backdrop *backdrop) {
         else if (action == ACTION_PREVIOUS || key == KEY_UP) focus = (focus+FOCUSES-1)%FOCUSES;
         else if (key == KEY_LEFT || key == KEY_RIGHT) {
             if (focus < COLORS) toggle(&draft,focus);
-            else focus = COLORS + (focus-COLORS+(key == KEY_LEFT ? 2 : 1))%3;
+            else focus = COLORS + (focus-COLORS+(key == KEY_LEFT ? 3 : 1))%4;
         } else if (key == ' ' && focus < COLORS) toggle(&draft,focus);
         else {
             const uint32_t letter = small_letter(key >= KEY_ALT ? key-KEY_ALT : key);
-            if (letter == 'o') { const char *failed = colors_box(backdrop); if (failed) problem = failed; continue; }
+            if (letter == 'o' || letter == 'r') {
+                const char *failed = letter == 'o' ? colors_box(backdrop) : preview_options_box(backdrop);
+                if (failed) problem = failed;
+                continue;
+            }
             for (number = 0; number < CHECKS; ++number)
                 if (label_letter(checks[number].label) == letter) { focus = number; toggle(&draft,focus); break; }
         }

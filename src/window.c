@@ -6,6 +6,8 @@
 #include "paragraph_boxes.h"
 #include "memory.h"
 #include "menu.h"
+#include "pdf_command.h"
+#include "preview.h"
 #include "properties.h"
 #include "screen.h"
 #include "store.h"
@@ -964,6 +966,11 @@ static uint32_t use_command(Window *window, int command) {
         if (command != COMMAND_FIND_NEXT && !resize_window(window)) forget_rows(window); /* The box is still on the screen. */
     }
     if (command == COMMAND_PRINTER_SETUP) use_printer_box(window);
+    if (command == COMMAND_PDF) pdf_command(window);
+    if (command == COMMAND_PREVIEW) {
+        preview_command(window);
+        if (!resize_window(window)) forget_rows(window);
+    }
     if (command >= COMMAND_BREAK && command <= COMMAND_CONTENTS) insert_command(window, command);
     if (command == COMMAND_RULER_TABS) set_ruler_tabs(window, from, to);
     if (command >= COMMAND_DEFINE_STYLES && command <= COMMAND_ATTACH_STYLES) {

@@ -145,29 +145,36 @@ static void blinking(int restore)
 /* Which of the VGA's 256 colors shows for each of the sixteen: the BIOS says so for one at a time. */
 static unsigned char color_places[16], saved_colors[16][3];
 
-/* Remembers the screen's sixteen colors. */
+/* Remembers the screen's sixteen colors. The BIOS reads and sets them, not this program itself: DOSBox-X's TrueType screen doesn't
+   notice colors that are written to the card directly. */
 static void save_colors(void)
 {
     union REGPACK registers;
-    int number, part;
+    int number;
     for (number = 0; number < 16; ++number) {
         memset(&registers, 0, sizeof registers);
         registers.x.ax = 0x1007;
         registers.h.bl = (unsigned char)number;
         intr(0x10, &registers);
         color_places[number] = registers.h.bh;
-        outp(0x3c7, color_places[number]);
-        for (part = 0; part < 3; ++part) saved_colors[number][part] = (unsigned char)inp(0x3c9);
+        memset(&registers, 0, sizeof registers);
+        registers.x.ax = 0x1015;
+        registers.x.bx = color_places[number];
+        intr(0x10, &registers);
+        saved_colors[number][0] = registers.h.dh;
+        saved_colors[number][1] = registers.h.ch;
+        saved_colors[number][2] = registers.h.cl;
     }
 }
 
 /* Puts sixteen colors on a VGA screen. Its parts of red, green and blue go from 0 to 63. */
 static void load_colors(const unsigned char (*colors)[3], int shift)
 {
-    int number, part;
+    int number;
     for (number = 0; number < 16; ++number) {
-        outp(0x3c8, color_places[number]);
-        for (part = 0; part < 3; ++part) outp(0x3c9, colors[number][part] >> shift);
+        const unsigned char *color = colors[number];
+        video_call(0x1010, color_places[number], (unsigned short)((color[1] >> shift) << 8 | color[2] >> shift),
+                   (unsigned short)((color[0] >> shift) << 8));
     }
 }
 
@@ -213,6 +220,7 @@ int screen_open(void)
         inp(monochrome ? 0x3ba : 0x3da);
         outp(0x3c0, 0x10);
         saved_attribute_mode = inp(0x3c1);
+        inp(monochrome ? 0x3ba : 0x3da); /* Otherwise the next number would be taken as the mode. */
         outp(0x3c0, saved_attribute_index);
     }
     /* Otherwise Ctrl+C and Ctrl+Break would end the program, and the document with it. */

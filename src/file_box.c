@@ -9,7 +9,7 @@
 #include <errno.h>
 #include <string.h>
 
-#if defined(__DOS__) || defined(__MSDOS__)
+#ifdef __WATCOMC__
 #define DOS_NAMES 1
 #else
 #define DOS_NAMES 0
@@ -19,7 +19,7 @@ enum { NAME_FOCUS, FOLDER_FOCUS, FILE_FOCUS, TYPE_FOCUS, ACCEPT_FOCUS, CANCEL_FO
 /* Numbers of the parts that can be clicked; a list's entries count from LIST_CONTROL, folders even and files odd. */
 enum { NAME_CONTROL, TYPE_CONTROL = 10, LIST_CONTROL = 200 };
 enum { ENTRY_UP, ENTRY_FOLDER, ENTRY_SEPARATOR, ENTRY_PLACE, ENTRY_FILE };
-enum { FILTER_DOCUMENTS, FILTER_WORD, FILTER_TEXT, FILTER_ALL, FILTER_STYLES, FILTER_PICTURES };
+enum { FILTER_DOCUMENTS, FILTER_WORD, FILTER_TEXT, FILTER_ALL, FILTER_STYLES, FILTER_PICTURES, FILTER_PDF };
 /* The growth allowance also fits below a 64 KB allocation on hosts with wider size_t. */
 enum { LIST_BYTES = 58000 };
 
@@ -55,6 +55,8 @@ static const BoxKind box_kinds[] = {
      {FILTER_DOCUMENTS, FILTER_WORD, FILTER_TEXT, FILTER_ALL}, 4, 0, ACCEPT_HINT("Insert")},
     {"Insert Picture", "Insert", {"Pictures", "All files", NULL, NULL, NULL}, NULL,
      {FILTER_PICTURES, FILTER_ALL, 0, 0}, 2, 0, ACCEPT_HINT("Insert")},
+    {"Save as PDF", "Save", {"PDF files", "All files", NULL, NULL, NULL}, ".PDF",
+     {FILTER_PDF, FILTER_ALL, 0, 0}, 2, 0, ACCEPT_HINT("Save")},
 };
 
 typedef struct {
@@ -105,6 +107,7 @@ static int matches_filter(const char *name, int type) {
         for (index = 0; endings[index]; ++index) if (!folded_compare(ending, endings[index])) return 1;
         return 0;
     }
+    if (type == FILTER_PDF) return !folded_compare(ending, ".pdf");
     if (type == FILTER_STYLES) return !folded_compare(ending, ".sty");
     return type == FILTER_ALL || (type != FILTER_TEXT && !folded_compare(ending, ".doc")) ||
            (type != FILTER_WORD && !folded_compare(ending, ".txt"));
@@ -345,7 +348,7 @@ static void column_draw(FileBox *box, int side, int left, int width) {
             screen_fill(top + row, left + 2, width - 5 < 17 ? width - 5 : 17, 0x2500, colors);
         } else {
             uint32_t mark = record->kind == ENTRY_UP ? 0x2191 : !strcmp(name, "Home") ? 0x2302 :
-                            record->kind == ENTRY_PLACE ? (DOS_NAMES ? 0x2666 : 0x25CA) : (DOS_NAMES ? 0x25A0 : 0x25AA);
+                            record->kind == ENTRY_PLACE ? 0x25CA : (DOS_NAMES ? 0x25A0 : 0x25AA);
             /* Count the mark and following space as part of the shortened label. */
             int available = width - 7;
             Colors tint = chosen ? colors : color_for(record->kind == ENTRY_UP || record->kind == ENTRY_PLACE ? COLOR_FIELD_ACCENT : COLOR_FIELD_ICON);

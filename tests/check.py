@@ -6,6 +6,7 @@ import hashlib
 import os
 from pathlib import Path
 import random
+import re
 import shlex
 import shutil
 import subprocess
@@ -13,7 +14,8 @@ import tempfile
 import time
 
 CORE = 'scan utf8 memory store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files settings view_settings view_file colors color_math color_file folder_linux edit search insert picture_file entries'.split()
-WINDOW = 'mouse dialog drop_list file_commands lines sheets layout_view pages lists menu box form_fields printer font_lists format_box paragraph_boxes section_boxes ruler_tabs insert_boxes list_boxes insert_commands style_commands style_boxes style_forms color_box preferences start_screen bars page_paint window window_mouse search_commands'.split()
+WINDOW = 'mouse dialog drop_list file_commands lines sheets layout_view pages lists menu box form_fields printer font_lists format_box paragraph_boxes section_boxes ruler_tabs insert_boxes list_boxes insert_commands style_commands style_boxes style_forms color_box preferences start_screen bars page_paint window window_mouse search_commands preview text_preview graphic_preview graphic_linux preview_options pdf_command'.split()
+PRINT = 'paper_lines print_pages page_list print_strokes picture_image letter_shapes page_image pdf_file'.split()
 FLAGS = '-std=c99 -D_XOPEN_SOURCE=700 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-pie -no-pie'.split()
 
 
@@ -138,6 +140,70 @@ def saved_sum(work, number, path, expected, renew):
     return path, digest
 
 
+def read_pdf(data):
+    """Check what a PDF reader relies on, and return the number of pages."""
+    if not data.startswith(b'%PDF-1.') or not data.endswith(b'%%EOF\n'):
+        raise RuntimeError('no PDF file')
+    table = int(re.search(rb'startxref\s+(\d+)\s+%%EOF\n$', data)[1])
+    count = int(re.match(rb'xref\n0 (\d+)\s*\n', data[table:])[1])
+    entries = re.findall(rb'(\d{10}) (\d{5}) ([nf]) ?\r?\n', data[table:])
+    if len(entries) != count:
+        raise RuntimeError('its table has %d entries instead of %d' % (len(entries), count))
+    for number, (place, _, kind) in enumerate(entries):
+        if kind == b'n' and not data[int(place):].startswith(b'%d 0 obj' % number):
+            raise RuntimeError('object %d is not where the table says' % number)
+    for found in re.finditer(rb'/Length (\d+)(?: 0 R)?[^>]*>>\s*stream\n', data):
+        if b' 0 R' in found[0].split(b'/Length', 1)[1][:16]:
+            length = int(re.match(rb'\d+ 0 obj\s*(\d+)', data[int(entries[int(found[1])][0]):])[1])
+        else:
+            length = int(found[1])
+        if not re.match(rb'\s*endstream', data[found.end() + length:][:12]):
+            raise RuntimeError('a stream has another length than it says')
+    pages = len(re.findall(rb'/Type */Page\b(?!s)', data))
+    if pages != int(re.search(rb'/Count (\d+)', data)[1]):
+        raise RuntimeError('the number of pages is wrong')
+    return pages
+
+
+def pdf(work, number, path, must_open):
+    """Write a document as PDF and read it back; compare the pages with those that print."""
+    output = work / ('pages%d.PDF' % number)
+    result = run([work / 'pdf_check', path, 'pdf.epf', output], allowed=(0,) if must_open else (0, 1))
+    if result.returncode:
+        return
+    try:
+        pages = read_pdf(output.read_bytes())
+    except (RuntimeError, TypeError, IndexError) as problem:
+        raise RuntimeError('PDF of %s: %s' % (path, problem))
+    listed = run([work / 'print_check', path, 'pdf.epf']).stdout.splitlines()
+    printed = len({line.split()[0] for line in listed if line[:1].isdigit()})
+    if must_open and pages != max(1, len([line for line in listed if b' paper ' in line]) or printed):
+        raise RuntimeError('PDF of %s: %d pages instead of %d' % (path, pages, printed))
+
+
+def picture_same(work, number, path):
+    """Draw the first pages with this version and the C++ one and compare every dot."""
+    first, second = work / ('drawn%d' % number), work / ('drawn%d.old' % number)
+    run([work / 'page_picture', path, 'pdf.epf', '628', first])
+    run([work / 'page_picture_reference', path, 'printers/pdf.epf', '628', second])
+    if first.read_bytes() != second.read_bytes():
+        raise RuntimeError('%s: the drawn pages differ from the C++ version' % path)
+
+
+def damaged_fonts(work, number):
+    """Draw with damaged fonts: letters may be missing, but nothing may crash."""
+    randomizer = random.Random(number)
+    folder = work / ('fonts%d' % number)
+    folder.mkdir()
+    for font in Path('fonts').glob('*.ttf'):
+        data = bytearray(font.read_bytes())
+        for _ in range(randomizer.choice((3, 30, 3000))):
+            data[randomizer.randrange(len(data))] = randomizer.randrange(256)
+        (folder / font.name).write_bytes(data[:randomizer.randrange(len(data))] if randomizer.randrange(4) == 0 else data)
+    run([work / 'page_picture', 'demos/LETTER.DOC', 'pdf.epf', '628', '/dev/null', folder], allowed=(0, 1, 2))
+    shutil.rmtree(folder)
+
+
 def measure(work):
     """Exercise the host memory and I/O measurement with sanitizer checks."""
     run([work / 'measure', 'demos/REPORT.DOC', work / 'measured.DOC', '8'])
@@ -177,7 +243,7 @@ def main():
         os.environ['UBSAN_OPTIONS'] = 'halt_on_error=1:print_stacktrace=1'
         with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
             sources = [('src', part) for part in CORE]
-            sources += [('src', part) for part in WINDOW]
+            sources += [('src', part) for part in WINDOW + PRINT]
             objects = {}
             tasks = []
             for folder, part in sources:
@@ -191,23 +257,28 @@ def main():
             names = ['resave', 'backup_check', 'measure', 'style_key_check']
             tasks = [(link_program, (compiler, 'tests/%s.c' % name, work / name, core)) for name in names]
             tasks.append((link_program, (compiler, 'tests/breaks_check.c', work / 'breaks_check',
-                          core + [objects['src', part] for part in ('lines', 'printer')])))
+                          core + [objects['src', part] for part in ('lines', 'paper_lines', 'printer')])))
             tasks.append((link_program, (compiler, 'tests/pages_check.c', work / 'pages_check',
-                          core + [objects['src', part] for part in ('lines', 'pages', 'printer')])))
+                          core + [objects['src', part] for part in ('lines', 'paper_lines', 'pages', 'printer')])))
             tasks.append((link_program, (compiler, 'tests/sheets_check.c', work / 'sheets_check',
-                          core + [objects['src', part] for part in ('lines', 'sheets', 'printer')])))
+                          core + [objects['src', part] for part in ('lines', 'paper_lines', 'sheets', 'printer')])))
             tasks.append((link_program, (compiler, 'tests/edit_check.c', work / 'edit_check',
-                          core + [objects['src', part] for part in ('lines', 'sheets', 'lists', 'printer')])))
+                          core + [objects['src', part] for part in ('lines', 'paper_lines', 'sheets', 'lists', 'printer')])))
             tasks.append((link_program, (compiler, 'tests/window_check.c', work / 'window_check',
-                          core + [objects['src', part] for part in WINDOW])))
+                          core + [objects['src', part] for part in WINDOW + PRINT])))
             tasks.append((link_program, (compiler, 'tests/preferences_check.c', work / 'preferences_check',
                           core + [objects['src', part] for part in ('color_box', 'preferences', 'dialog', 'mouse', 'start_screen')])) )
+            printing = core + [objects['src', part] for part in ['lines', 'sheets', 'printer'] + PRINT]
+            for name in ('print_check', 'pdf_check', 'page_picture'):
+                tasks.append((link_program, (compiler, 'tests/%s.c' % name, work / name, printing)))
             reference_library = Path('var/build-cpp-050/libep_core.a')
             has_color_reference = reference_library.exists() and shutil.which('g++')
             if has_color_reference:
                 tasks.append((run, (['g++', '-std=c++20', '-Iarchive/cpp/src', *FLAGS[1:],
                                      'tests/breaks_reference.cpp', reference_library,
                                      '-o', work / 'breaks_reference'],)))
+                tasks.append((run, (['g++', '-std=c++20', '-O1', '-Iarchive/cpp/src', 'tests/page_picture_reference.cpp', reference_library,
+                                     '-o', work / 'page_picture_reference'],)))
                 tasks.append((run, (['g++', '-std=c++20', *FLAGS[1:], 'tests/colors_reference.cpp',
                                      *[objects['src', part] for part in ('color_math', 'colors', 'memory', 'color_file',
                                                                        'settings', 'view_file', 'view_settings')],
@@ -231,8 +302,16 @@ def main():
                 path = work / ('damaged%03d.DOC' % number)
                 path.write_bytes(data)
                 tasks.append((damaged_file, (work, number, path)))
+                if number % 6 == 0:
+                    tasks.append((pdf, (work, number, path, False)))
             tasks += [(text_file, (work, number, data, saved)) for number, (data, saved) in enumerate(text_cases())]
             tasks.append((measure, (work,)))
+            tasks += [(pdf, (work, 1000 + number, path, path in expected)) for number, path in enumerate(files)]
+            tasks += [(damaged_fonts, (work, number)) for number in range(12)]
+            if has_color_reference:
+                # Others differ on purpose: joined table lines, and frames as in Word.
+                for number, name in enumerate(('REPORT', 'LETTER', 'INVOICE', 'STYLES', 'NEWSLET')):
+                    tasks.append((picture_same, (work, number, 'demos/%s.DOC' % name)))
             tasks += [(saved_sum, (work, number, path, expected, options.new_sums)) for number, path in enumerate(files)]
             pairs = [('demos/HANDBOOK.DOC', 'demos/NEWSLET.DOC', '8'),
                      ('var/samples/word55/NEWS.DOC', 'var/samples/word55/OCTOBER.DOC', '32'),

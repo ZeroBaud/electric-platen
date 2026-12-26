@@ -8,19 +8,21 @@
 
 typedef struct { const char *label; int command; const char *description; const char *key; } Item;
 typedef struct { const char *label; const Item *items; int count; } Menu;
+#define ITEMS(list) list, (int)(sizeof list / sizeof *list) /* Counted here, so that no item can be left out. */
 static const Item items_0[] = {
     {"&New", COMMAND_NEW, "Starts a new, empty document", "Ctrl+N"},
     {"&Open...", COMMAND_OPEN, "Opens an existing document", "Ctrl+O"},
     {"&Save", COMMAND_SAVE, "Saves the document", "Ctrl+S"},
     {"Save &As...", COMMAND_SAVE_AS, "Saves the document under a new name", ""},
+    {"Save as P&DF...", COMMAND_PDF, "Writes the pages to a PDF file", ""},
     {"", COMMAND_NONE, "", ""},
     {"&Print...", COMMAND_NONE, "Prints the document", ""},
-    {"Print Pre&view", COMMAND_NONE, "Shows the pages as they will print", ""},
+    {"Print Pre&view", COMMAND_PREVIEW, "Shows the pages as they will print", ""},
     {"Printer Set&up...", COMMAND_PRINTER_SETUP, "Selects a printer font description", ""},
     {"", COMMAND_NONE, "", ""},
     {"E&xit", COMMAND_EXIT, "Leaves Electric Platen", "Ctrl+Q"},
 };
-#if defined(__DOS__) || defined(__MSDOS__)
+#ifdef __WATCOMC__
 #define REPLACE_KEY "Ctrl+H"
 #else
 #define REPLACE_KEY "" /* In a terminal that is Backspace. */
@@ -90,13 +92,13 @@ static const Item items_6[] = {
     {"&About Electric Platen...", COMMAND_ABOUT, "Shows the version and what Electric Platen is", "F1"},
 };
 static const Menu menus[] = {
-    {"&File", items_0, 10},
-    {"&Edit", items_1, 11},
-    {"&View", items_2, 6},
-    {"&Insert", items_3, 13},
-    {"F&ormat", items_4, 19},
-    {"&Utilities", items_5, 2},
-    {"&Help", items_6, 1},
+    {"&File", ITEMS(items_0)},
+    {"&Edit", ITEMS(items_1)},
+    {"&View", ITEMS(items_2)},
+    {"&Insert", ITEMS(items_3)},
+    {"F&ormat", ITEMS(items_4)},
+    {"&Utilities", ITEMS(items_5)},
+    {"&Help", ITEMS(items_6)},
 };
 
 /* What a command is called while it does its opposite. */

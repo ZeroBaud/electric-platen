@@ -127,3 +127,43 @@ int picture_link_name(char *name, size_t room, const char *picture, const char *
     memory_free(work);
     return result;
 }
+
+/* What is looked for in a folder. */
+typedef struct { const char *wanted; char *path; size_t room; int is_found; } PictureSearch;
+
+/* Takes the file whose name differs only in capitals and small letters. Returns 0 to stop. */
+static int take_picture(void *context, const FolderEntry *entry) {
+    PictureSearch *search = context;
+    const char *one = search->wanted, *other = entry->name;
+    if (entry->is_folder) return 1;
+    while (*one && path_letter((unsigned char)*one) == path_letter((unsigned char)*other)) { ++one; ++other; }
+    if (*one || *other || strlen(search->path) + strlen(entry->name) >= search->room) return 1;
+    strcat(search->path, entry->name);
+    search->is_found = 1;
+    return 0;
+}
+
+int picture_find(const char *name, const char *document, char *path, size_t room) {
+    PictureSearch search;
+    size_t length = 0, index, start = 0;
+    const int is_full = name[0] == '/' || name[0] == '\\' || (name[0] && name[1] == ':');
+    if (!is_full) {
+        for (index = 0; document[index]; ++index) if (document[index] == '/' || document[index] == '\\') length = index + 1;
+        if (!length && document[0] && document[1] == ':') length = 2;
+    }
+    if (length + strlen(name) >= room) return 0;
+    memcpy(path, document, length);
+    strcpy(path + length, name);
+    for (index = length; path[index]; ++index) {
+        if (path[index] == '\\') path[index] = '/';
+        if (path[index] == '/' || (index == length + 1 && path[index] == ':')) start = index + 1 - length;
+    }
+    path[length + start] = 0;
+    search.wanted = name + start;
+    search.path = path;
+    search.room = room;
+    search.is_found = 0;
+    if (!*search.wanted) return 0;
+    folder_read(*path ? path : ".", take_picture, &search);
+    return search.is_found;
+}

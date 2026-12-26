@@ -9,17 +9,17 @@
 enum { SHEET_EDGE = 2,     /* Columns between a sheet's cell 0 and its text. */
        SHEET_GAP = 4 };    /* Rows from a sheet's `height` to the next sheet: two edges and two rows between them. */
 
-/* Measurements of a section in columns and rows. */
+/* Measurements of a section in columns and rows. For paper a column can be a single twip: see sheets_begin_paper(). */
 typedef struct {
     uint32_t from, until;  /* The section's text. */
     int count, width, gap, height, whole; /* Its text columns; `whole` is as wide as all of them. */
     unsigned start;        /* SECTION_START */
     uint16_t first_number; /* SECTION_CONTINUES if it goes on. */
     int top_margin, left_margin, paper_width, paper_height, header_row, footer_row;
-    int32_t text_twips;
+    int32_t text_twips, left_twips, paper_twips; /* The width of the text, the left margin and the paper. */
     /* The page number on the sheet's edge: see NUMBER_PLACE and the others in sections.h. */
     int number_place, number_alignment, number_style;
-    int32_t number_left;
+    int32_t number_left, number_top;
 } SheetSection;
 
 enum { PIECE_HAS_TEXT = 1,  /* The cursor can stand in it. */
@@ -78,6 +78,9 @@ typedef struct {
 
 typedef struct Sheets Sheets;
 Sheets *sheets_begin(const Document *document); /* NULL without memory. */
+/* Sheets as they are printed, without hidden text. Every width and place across is in columns of `unit` twips: 1 if letters
+   have the printer's own widths (printer_breaks() must have loaded them), or else a tenth of an inch. */
+Sheets *sheets_begin_paper(const Document *document, int unit);
 void sheets_free(Sheets *sheets);
 /* A sheet, laid out if need be, or NULL behind the last one or without memory. Good until two others were asked for. */
 const Sheet *sheet_get(Sheets *sheets, unsigned index);
@@ -107,5 +110,7 @@ void sheet_span(const SheetSection *section, int overflow, int *left, int *right
 int sheets_overflow(const Sheets *sheets);
 void sheet_section(const Document *document, uint32_t place, SheetSection *section);
 const SheetSection *sheets_section(Sheets *sheets, uint32_t place); /* The same, but remembers the last one. */
+/* Writes a page number as its section wants it: 0 for digits, or large or small Roman numerals or letters. Up to 16 letters. */
+void write_page_number(char *text, unsigned number, int style);
 int widest_sheet(const Document *document);   /* The columns of the widest section, all side by side. */
 #endif

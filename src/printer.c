@@ -15,7 +15,7 @@
 
 enum { WORD_ROOM = 64, END_OF_FILE = -1, FOLDER_ROOM = 260 };
 
-typedef struct { uint8_t number; char name[PRINTER_NAME_ROOM]; uint16_t pitch, every; uint16_t *widths[4]; } PrinterFont;
+typedef struct { uint8_t number; char name[PRINTER_NAME_ROOM]; uint8_t shape; uint16_t pitch, every; uint16_t *widths[4]; } PrinterFont;
 typedef struct {
     char name[PRINTER_NAME_ROOM];
     PrinterFont *fonts;
@@ -181,11 +181,16 @@ static const char *read_every_letter(Description *description) {
 
 /* shape NUMBER mono, sans or serif */
 static const char *read_shape(Description *description) {
+    static const char *const shapes[] = {"mono", "sans", "serif"}; /* In the order of SHAPE_MONO and so on. */
     long number;
-    const char *word = description->word;
-    const int fine = next_font(description, &number) && next_word(description) &&
-                     (!strcmp(word, "mono") || !strcmp(word, "sans") || !strcmp(word, "serif"));
-    return fine ? NULL : "Invalid font shape";
+    int shape;
+    PrinterFont *font;
+    if (!next_font(description, &number) || !next_word(description)) return "Invalid font shape";
+    for (shape = 0; shape < 3 && strcmp(description->word, shapes[shape]); ++shape) {}
+    font = font_number(&description->printer, (int)number);
+    if (shape == 3 || !font) return "Invalid font shape";
+    font->shape = (uint8_t)shape;
+    return NULL;
 }
 
 /* widths NUMBER STYLE FIRST-LETTER WIDTH... */
@@ -413,11 +418,29 @@ void printer_end(void) {
 
 const char *printer_name(void) { return chosen.count ? chosen.name : "TTY"; }
 
+const char *printer_file(void) { return chosen_file; }
+
+void printer_font_folder(char *path, size_t room) {
+    size_t length = printer_folder ? strlen(printer_folder) : 0;
+    if (length) --length; /* The separator at its end. */
+    while (length && printer_folder[length - 1] != '/' && printer_folder[length - 1] != '\\' && printer_folder[length - 1] != ':') --length;
+    if (length + 6 > room) length = 0;
+    if (length) memcpy(path, printer_folder, length);
+    strcpy(path + length, "fonts");
+}
+
 int printer_font_count(void) { return chosen.count ? chosen.count : 1; }
 
 int printer_font(int place, const char **name) {
     *name = chosen.count ? chosen.fonts[place].name : "Fixed 10 cpi";
     return chosen.count ? chosen.fonts[place].number : 0;
+}
+
+/* Fonts this printer hasn't got are printed in their stand-in. */
+int printer_font_shape(int number) {
+    const PrinterFont *font = font_number(&chosen, number);
+    if (!font && chosen.count && number >= 0 && number < 64) font = font_number(&chosen, chosen.stand_ins[number]);
+    return font ? font->shape : SHAPE_MONO;
 }
 
 const char *printer_font_name(int number) {

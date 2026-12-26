@@ -142,12 +142,24 @@ Steps:
    looks come from a style keep the screen's breaks, as in the C++ version. How far the longest line runs out is known only for the lines
    seen so far, so the page can move aside when a longer one comes into view: finding it beforehand would mean reading the whole document.
    **Better than the C++ version:** after a frame ends, the lines break as printed again at once. `tests/breaks.md` tells how it is checked.
-   "Customize..." is gray in Preferences, as in the C++ version. "Preview Screen..." comes with Print Preview.
    **Asked for by the maintainer, 2026-12-25:** Preferences gets a switch to show or hide hidden text, such as the `.c.` and `.i.` marks,
    as Word 5.5 had. The C++ version always showed it. It must take the letters out of the lines, so it changes line breaks and pages.
-7. Fonts and Print Preview, as a piece that is loaded only when needed.
+7. **Built:** Print Preview and Save as PDF, as pieces that are loaded only when needed. `print_pages.c` puts the document on
+   pages as they print, with `paper_lines.c` for lines by the printer's letter widths. A page is first listed (`page_list.c`) and then
+   drawn from the list, so that the code for laying out and for drawing needn't be in memory together. `page_image.c`,
+   `letter_shapes.c` and `picture_image.c` draw the dots; `graphic_preview.c`, `text_preview.c` and `pdf_command.c` are the commands.
+   The dots are the same as the C++ version's, except where frames and tables were improved before (`make check` compares them).
+   There is no floating point; on DOS some sums use single 386 instructions (`small_math.h`).
+   **Better than the C++ version:** the preview opens before all pages are counted. Save as PDF is new: it had been left for later.
+   It writes the same file on DOS and Linux. **Asked for by the maintainer, 2026-12-26:** Preferences > Preview Screen also has a
+   quality. Quick, the usual one on DOS, puts letters at whole dots and draws pictures grainy; Fine draws as the C++ version does.
+   It is kept as `preview_quality` in `ep.ini`, and the screen as `preview_screen`.
+   On the simulated slow 386 (384 KB, 3000 cycles) a page of text takes about 4 seconds in Quick, a full page in three columns with a
+   picture 8. With the preview's code, 52 KB stay free with `REPORT.DOC` open and 44 KB with `SHOPBOOK.DOC`, 15 KB less than before it;
+   typing takes as long as before.
+   Colors go to a VGA through the BIOS: DOSBox-X's TrueType screen doesn't notice those written to the card directly.
 
-PDF, printers and Print Merge come after these, also as loaded pieces.
+Printers and Print Merge come after these, also as loaded pieces.
 
 ## Aims
 
@@ -477,7 +489,7 @@ files. A description holds:
   pictures, wherever the screen can do that. Other screens get it as text: every
   line where it will fall, attributes shown with terminal attributes.
 - **Save as PDF** treats PDF as one more printer: the same pages written to a
-  PDF file with the standard PDF fonts. Plain C++, so it works everywhere.
+  PDF file with the standard PDF fonts, so it works everywhere.
   It is also the way to reach modern printers.
 - Every job ends with a form feed and is titled `Electric Platen`, so other
   programs sharing a printer can recognise its jobs.
@@ -651,7 +663,7 @@ Next:
    the first descriptions.
 6. More printers, starting with Epson FX.
 7. Markdown.
-8. Save as PDF.
+8. Save as PDF. Built, before the printers.
 9. Comfort: word count and spelling.
 10. Later: summary information in Word files; the Windows build.
 11. Later: an installer for DOS. It asks for the folders and the usual choices, such as printer and

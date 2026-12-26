@@ -183,23 +183,6 @@ static const Sheet *next_sheet(Window *window, const Sheet *sheet) {
     return sheet_get(window->layout->sheets, sheet->index + 1);
 }
 
-/* Writes a page number as its section wants it: 0 for digits, or large or small Roman numerals or letters. */
-static void write_page_number(char *text, unsigned number, int style) {
-    static const struct { uint16_t value; char letters[3]; } numerals[] = {{1000, "m"}, {900, "cm"}, {500, "d"}, {400, "cd"}, {100, "c"},
-        {90, "xc"}, {50, "l"}, {40, "xl"}, {10, "x"}, {9, "ix"}, {5, "v"}, {4, "iv"}, {1, "i"}};
-    char *scan = text;
-    unsigned kind;
-    *text = 0;
-    if ((style == 1 || style == 2) && number && number < 4000) {
-        for (kind = 0; kind < sizeof numerals / sizeof *numerals; ++kind)
-            for (; number >= numerals[kind].value; number -= numerals[kind].value) strcat(text, numerals[kind].letters);
-    } else if ((style == 3 || style == 4) && number && number <= 260) {
-        for (kind = 0; kind <= (number - 1) / 26; ++kind) text[kind] = (char)('a' + (number - 1) % 26); /* After z comes aa. */
-        text[kind] = 0;
-    } else add_digits(text, number);
-    if (style == 1 || style == 3) for (; *scan; ++scan) if (*scan >= 'a' && *scan <= 'z') *scan = (char)(*scan - 32);
-}
-
 /* Draws the page number on the paper's edge. */
 static void paint_number(const Window *window, const Sheet *sheet, int screen_row, int left, int right) {
     const SheetSection *section = &sheet->section;
