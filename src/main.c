@@ -8,6 +8,7 @@
 #include "text_file.h"
 #include "printer.h"
 #include "settings.h"
+#include "start_screen.h"
 #include "style_files.h"
 #ifdef __WATCOMC__
 #include "dos16.h"
@@ -49,6 +50,8 @@ static const char *run(const char *program, const char *path) {
     if (problem) message = problem;
     problem = NULL;
     if (screen_open()) {
+        char choice[4];
+        if (!*path && !(settings_read("splash_screen", choice, sizeof choice) && !strcmp(choice, "off"))) start_screen_show();
         window_run(&editor, path, message);
         screen_close();
     } else problem = "Electric Platen can't use this screen.";

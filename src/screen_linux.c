@@ -281,14 +281,16 @@ void screen_show(void)
     if (opened) refresh();
 }
 
-int screen_key_waiting(void)
+int screen_key_waiting(void) { return screen_key_within(0); }
+
+int screen_key_within(int tenths)
 {
     wint_t key;
     int result;
     if (!opened) return 1;
-    nodelay(stdscr, TRUE);
+    wtimeout(stdscr, tenths * 100);
     result = wget_wch(stdscr, &key);
-    nodelay(stdscr, FALSE);
+    wtimeout(stdscr, -1);
     if (result == ERR) return 0;
     if (result == KEY_CODE_YES) ungetch((int)key); else unget_wch((wchar_t)key);
     return 1;

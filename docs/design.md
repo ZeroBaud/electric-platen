@@ -106,7 +106,9 @@ Steps:
 6. Search, bookmarks, pictures, settings and colours. **Asked for by the maintainer, 2026-12-25:**
    - Preferences gets a switch to show or hide hidden text, such as the `.c.` and `.i.` marks, as Word 5.5 had. The C++ version
      always showed it.
-   - The start-up screen comes back, as a simple box with a small typewriter.
+   - **Built:** the start-up screen, simpler than the C++ version's picture: a box with a small typewriter, as `start_screen.c`. It shows
+     for three seconds if no file is named; any key ends it and does nothing else. It says "Development version" until the C version can do
+     all that the C++ version could.
 7. Fonts and Print Preview, as a piece that is loaded only when needed.
 
 PDF, printers and Print Merge come after these, also as loaded pieces.

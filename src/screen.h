@@ -27,5 +27,6 @@ void screen_recolor(int row, int column, int count, Colors colors); /* Leaves th
 void screen_cursor(int row, int column); /* A negative row hides it. */
 void screen_show(void);  /* Makes everything written since the last time visible. */
 int screen_key_waiting(void); /* 1 if screen_key() won't have to wait. */
+int screen_key_within(int tenths); /* Waits for a key for some tenths of a second. 1 if there is one for screen_key(). */
 uint32_t screen_key(void); /* Waits for a key without keeping the processor busy. */
 #endif

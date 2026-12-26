@@ -303,6 +303,17 @@ int screen_key_waiting(void)
     return !(registers.x.flags & 0x40);
 }
 
+/* The BIOS counts 18.2 times a second at 0040:006C, so 2 in a tenth are near enough. */
+int screen_key_within(int tenths)
+{
+    const unsigned start = PEEK_WORD(0x46c);
+    while (!screen_key_waiting()) {
+        if ((unsigned)(PEEK_WORD(0x46c) - start) >= (unsigned)tenths * 2) return 0;
+        dos_idle();
+    }
+    return 1;
+}
+
 /* Asks the BIOS for a key until there is one. */
 uint32_t screen_key(void)
 {
