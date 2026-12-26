@@ -19,251 +19,67 @@ Draft view, shortened and without colours:
  Esc  Menus    F1  About    Ctrl+S  Save    Ctrl+F  Search
 ```
 
-Version 0.5.0. Editing, Word files and Print Preview work; printing does not yet.
-See [where it stands](#where-it-stands).
+**[Example documents](demos/README.md)** · **[What is planned](https://github.com/users/ZeroBaud/projects/5)**
 
-**Electric Platen is being converted to C**, because version 0.5.0, in C++, needs too much
-memory for a real DOS PC. The C version runs in 384 KB, so far only on a simulated PC. It will be
-version 0.6.0 when it can do all that 0.5.0 can. Until then 0.5.0 is the one to use, though it is
-no longer developed.
+> This is version 0.5.0, the last one in C++. It runs on Linux and can't print yet.
+> The next version is being rewritten in C to run on a real DOS PC with 384 KB of memory. It isn't finished,
+> but you can follow it on the branch [`c-version`](https://github.com/ZeroBaud/electric-platen/tree/c-version).
 
-| Branch | Holds |
+## What it does
+
+- **Opens and saves Word for DOS documents** up to Word 5.5, with their formatting, footnotes, bookmarks and style sheets.
+  Plain text files too. Word for Windows files don't work.
+- **Looks and works like Word 5.5:** pull-down menus, a ribbon with fonts and sizes, a ruler, dialog boxes and the mouse.
+- **Shows the page** in Layout view, with columns, headers and frames in place, or one plain column in Draft view.
+- **Print Preview** shows the finished pages, with pictures if your terminal can show them.
+- **Formats** letters, paragraphs, tabs, borders, columns, margins, headers and footers.
+- **Style sheets:** use Word's own `.STY` files, or make your own.
+- **Inserts** footnotes, annotations, bookmarks, page numbers, pictures, whole files, an index and a table of contents.
+- **Finds and replaces** text, and undoes and redoes your changes.
+- **23 color schemes**, or pick your own colors.
+
+It can't print yet, or open more than one document at a time.
+
+## What you need
+
+| System | Needs |
 |---|---|
-| `main` | Version 0.5.0, in C++; this page describes it |
-| [`c-version`](https://github.com/ZeroBaud/electric-platen/tree/c-version) | The C version, with every finished step; its README says what works so far |
+| Linux | A terminal of at least 80 columns by 25 rows. It works over SSH too |
+| MS-DOS | Wait for the C version: 0.5.0 needs more memory than a real PC of the time has |
+| Windows | Not ready yet |
 
-## Features
-
-- Pull-down menus, a font and size ribbon, scroll bars and dialog boxes.
-- Word wrap, page, column and section breaks, selection, undo and redo, cut, copy and paste,
-  search and replace.
-- Draft and Layout views, switched with Ctrl+L. Draft is one long column at
-  the section's width. Layout shows the page as it prints, with columns side
-  by side. Both views are editable; the choice is remembered.
-- Character formatting, including bold, italic, underline, capitals and
-  raised or lowered text. The screen uses fixed-size cells to approximate it.
-- Styles work without setting anything up: a document without a style sheet uses the built-in
-  Normal one. Saving changed styles makes a new sheet; Normal stays as it is unless you save
-  over `NORMAL.STY` yourself.
-- **Format > Attach Style Sheet** selects a `.STY` in the file browser or detaches it.
-  A missing file offers to create an empty sheet. Attachment changes undo in one step.
-- **Format > Record Style** captures the cursor's resolved formatting in a new or
-  existing style. Sheet changes have undo/redo and are kept in memory until saved;
-  Close, Open, attachment changes and Exit ask about unsaved sheets.
-- **Format > Apply Style** lists names, keys, remarks and formatting descriptions.
-  Type a style key to select it, then Enter to apply it. The status bar shows
-  the paragraph's style; click it for a list.
-- **File > Print Preview** shows the finished pages on paper. Printing itself is not built yet.
-  Choose PDF in **File > Printer Setup** to see lines break by the real letter widths of Courier,
-  Helvetica and Times. Terminals that can show pictures (Sixel; Windows Terminal 1.22 or later is
-  one) show the pages as they will look, with PCX pictures and Word's screen captures. Others show text.
-  Over ssh from Windows, tmux needs `tmux set -g allow-passthrough on`.
-  On DOS the preview uses the video card's graphics (EGA, VGA or SVGA with VESA); **View > Preferences >
-  Preview Screen** chooses the resolution and colors.
-- **View > Printed Line Breaks** breaks lines in the editor where the chosen printer will. Long
-  lines then run into the margin.
-- The ribbon shows the alignment (◄ left, ↔ center, ► right, ≡ justified); click to change it.
-- **Format > Define Styles** lists the sheet's styles and adds, changes, deletes and saves them.
-  A style that is in use can't be deleted.
-- Shows attached Word style sheets, including paragraph and character styles, while
-  keeping the document's stored style references. Finds DOS names beside the document.
-- Shows stored paragraph indents, alignment, spacing, borders and shading.
-  Tab inserts a real tab; stored tab stops are used and shown on the ruler.
-- **Tab stops on the ruler** (View > Ruler): click to set one, drag to move it, drag it off the ruler
-  to remove it, double-click for Format > Tabs. **Format > Tabs on Ruler** does the same with the keys.
-- Changes paragraph alignment, indents, spacing, page breaks, tab stops, borders and shading.
-- **Format > Header/Footer** makes selected paragraphs running text, chooses first/odd/even
-  pages and sets their distance from the page edge. Layout repeats them above and below the body.
-- **Format > Position** places any body paragraph in a frame, with text flowing around it in Layout.
-- Changes section columns, starts, numbering settings and footnote placement.
-- Changes page size and margins, for the whole document or one section.
-- **Insert > Page Numbers** numbers the pages at the top or bottom, in five styles, for the whole
-  document or one section. Layout view shows them.
-- **Insert > Picture** puts a link to a picture file in the text, as Word 5.5 does. The page
-  shows a box of its size and name; the picture itself is not drawn yet.
-- Footnotes, numbered by themselves: **Insert > Footnote** adds a number and goes to the
-  note, and **Insert > Leave Footnote** goes back. Double-clicking a number does too.
-- **Insert > Annotation** adds a numbered remark with your initials, and the date and time if you like.
-- **Insert > Index** and **Table of Contents** collect the words marked with **Index Entry** and
-  the paragraphs marked with **Heading**, with their page numbers. Run them again to update.
-- **Insert > File** puts a whole document into the one you are writing, with its formatting,
-  footnotes and sections. The last part takes the margins of the place it lands in.
-- **Insert > Bookmark** names a place or some words, lists the bookmarks in the document,
-  and goes back to them.
-- Date, page and time fields show their values. A linked picture gets a box
-  with its name; the picture itself is not shown yet.
-- Opens and saves Word for DOS files up to Word 5.5, keeping character and
-  paragraph formatting, sections, notes, bookmarks and document information.
-  These are not Word for Windows `.doc` files.
-- Reads plain text as UTF-8, or CP437 if it is not valid UTF-8; saves it as UTF-8.
-- A skippable start-up screen, display preferences and 23 colour schemes.
-
-Linux runs in a terminal, including over SSH. Use at least 80 columns by 25 rows.
-On MS-DOS, 0.5.0 needs a 386 or better with VGA, the CWSDPMI memory extender beside
-the program, and more memory than a 4 MB PC has free. It was tried only in DOSBox-X,
-never on a real PC. The C version replaces it there. There is no ready-made DOS program to download.
-Windows has not been built or tried yet.
+**Keep a copy of documents that matter to you.** If you saved Word files with version 0.3.0 or earlier, go back to
+the originals: those versions lost the place of positioned pictures and paragraphs
+([#52](https://github.com/ZeroBaud/electric-platen/issues/52)).
 
 ## Try it
 
-The [`demos`](demos/README.md) folder has documents that show these features, such as
-a newsletter in columns and a report with footnotes.
-
-## Where it stands
-
-As of December 25, 2026. The latest version is 0.5.0.
-
-| Part | State |
-|---|---|
-| Editing, search, undo, mouse, colour schemes | Working |
-| Word for DOS files, opened and saved | Working; checked against Word 5.5 itself |
-| Insert menu | Finished, in 0.3.0 |
-| Format menu | Finished, in 0.4.0 |
-| Print Preview | Working, in 0.5.0 |
-| Printing | Not started; comes with the C version |
-| Linux | The main system: built and tested there |
-| MS-DOS | Runs in DOSBox-X, but needs too much memory for a real PC of the time |
-| Windows | Not built or tried yet |
-
-**If you saved Word files with 0.3.0 or earlier:** those versions lost where positioned
-pictures and paragraphs stand on the page ([#52](https://github.com/ZeroBaud/electric-platen/issues/52)).
-0.3.1 keeps them. Go back to the original of such a file.
-
-These do not work yet:
-
-- Printing.
-- Showing pictures while editing: a named box stands in their place.
-- Footnotes at the foot of their page in Layout.
-- Linked spreadsheets.
-- More than one document open at a time.
-
-On a 386, some keys are still slower than in Word 5.5, mostly in long documents and in Layout view.
-Being as fast or faster on every key is a goal ([#28](https://github.com/ZeroBaud/electric-platen/issues/28)).
-
-Next comes the conversion to C, and after it printing, pictures, a file format of our own, and saving for today's Word.
-What is planned and in progress is on the [project board](https://github.com/users/ZeroBaud/projects/5);
-the reasons are in the [design and roadmap](docs/design.md).
-
-## Build
-
-On Linux, needs a C++20 compiler, CMake 3.20 or later and wide-character ncurses.
+There is nothing to download yet, so you build it yourself. You need a C++20 compiler, CMake 3.20 or later and
+wide-character ncurses:
 
 ```
 cmake -S . -B build
 cmake --build build
-build/ep_tests          # run the core tests
-build/ep demos/NEWSLET.DOC   # open a demo document
-ctest --test-dir build --output-on-failure  # all test programs, including Format
+build/ep demos/NEWSLET.DOC
 ```
-
-### Cross-building for DOS
-
-Use DJGPP's `i386-pc-msdosdjgpp-g++` and an already built DOS PDCurses tree:
-
-```
-cmake -S . -B var/build-dos -DCMAKE_TOOLCHAIN_FILE=cmake/djgpp.cmake -DEP_PDCURSES_DIR=/path/to/pdcurses
-cmake --build var/build-dos
-```
-
-Put `CWSDPMI.EXE` beside the DOS programs and keep the `printers` folder beside
-the editor. PDCurses and CWSDPMI are not downloaded or distributed here.
-The DOS programs include DJGPP's maths emulator, so a maths chip is not needed.
-DOS tests look for the Word samples in `samples`, or in the folder named by
-`EP_SAMPLES`.
 
 ## Use
 
-```
-build/ep                # new document
-build/ep letter.doc     # open a file
-build/ep --version
-```
+Press **Alt** and a letter to open a menu, or **F10**. **Esc** goes back.
 
-Any key skips the start-up screen. Opening a file skips it too.
-Turn it off with **View > Preferences > Show splash screen**.
-
-| Key | Does |
+| Keys | Do |
 |---|---|
-| Arrows, Home, End, PgUp, PgDn | Move |
-| Shift+arrows, Shift+Home/End | Select text |
-| Alt+letter | Open a menu (Alt+F for File) |
-| Esc or F10; Alt alone on DOS | Select the menu bar |
-| Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Q | New, Open, Save, Exit |
-| Ctrl+Z, Ctrl+Y | Undo, Redo |
-| Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A | Cut, Copy, Paste, Select All |
-| Ctrl+F, F3 | Search, Find Next |
-| F2, F4 | Drop the list of fonts or sizes; a size can also be typed |
-| Ctrl+H (DOS) | Replace; use Edit > Replace in a terminal |
-| Ctrl+L | Switch Draft and Layout |
-| Ctrl+B, Ctrl+T | Toggle bold, italic |
-| Ctrl+I (DOS) | Toggle italic; in a terminal this is Tab |
-| Ctrl+U, Ctrl+D, Ctrl+K | Toggle underline, double underline, strikethrough |
-| F1 | About |
+| Shift + arrows | Select text |
+| Ctrl+B, Ctrl+U, Ctrl+T | Bold, underline, italic |
+| Ctrl+X, Ctrl+C, Ctrl+V | Cut, copy, paste |
+| Ctrl+Z, Ctrl+Y | Undo, redo |
+| Ctrl+F, F3 | Search, find next |
+| Ctrl+L | Switch between Draft and Layout view |
+| Ctrl+O, Ctrl+S, Ctrl+Q | Open, save, exit |
 
-The mouse places the cursor with a click, selects by dragging, selects a word
-with a double-click, and scrolls with the wheel. Shift+click extends a selection
-when the terminal passes it through. Menus, ribbon controls, dialog controls,
-file lists and scroll bars also accept the mouse. The red title-row x closes the
-document, asking about unsaved changes, and starts an empty one.
-**View > Preferences > Mouse** switches capture off immediately and is remembered.
-Use Shift+drag for the terminal's own copying (or turn Mouse off).
-
-Menus show the active shortcuts; grey commands are not available yet.
-In dialog boxes, Tab and Shift+Tab move between controls, Space changes a
-choice, Enter accepts and Esc cancels. Enter presses the focused button, or
-OK when a field has the focus. Alt with an underlined letter selects a control.
-
-**Save** keeps the file's format. **Save As** offers Word document or plain text;
-DOC and TXT endings select the format. New documents start as Word documents.
-Save as Word to keep formatting. The program asks before exporting a Word
-file as plain text or replacing characters its code page cannot hold.
-Content it cannot save safely is listed on opening and blocks Word saving.
-
-Use **Format > Character** (Alt+O, C) to format selected text or the next text
-you type. Only fields you change affect the selection.
-**Format > Paragraph** (Alt+O, P) sets alignment, indents, spacing and what stays
-together on a page, for every paragraph the selection touches. Sizes can be typed in
-inches, `cm`, `pt` or `lines`. A field that is empty differs between the paragraphs, and
-stays as it is unless you fill it in. When the named style sheet is available, direct changes keep the style number
-and store the complete effective formatting. Missing sheets use the existing fallback.
-**Format > Tabs** (Alt+O, T) sets, moves and clears tab stops: left, center, right or on
-the decimal point, with dots, dashes or a line in the gap.
-**Format > Borders** (Alt+O, B) draws a box or single sides around paragraphs, and shades them.
-**Format > Margins** (Alt+O, M) sets the paper (Letter, Legal, A4 or your own size) and the
-margins of every section the selection touches.
-**Format > Header/Footer** (Alt+O, H) makes every touched paragraph Body text, Header or Footer.
-Choose First, Odd and Even pages independently, and whether it lines up with the left margin or the
-edge of the paper. Distance is from the top for a header and from
-the bottom for a footer; it belongs to the section. Draft marks the sources with H/F in the window gutter when borders are shown.
-Layout repeats them at rounded screen-cell positions, outside the body flow; use Draft to edit a
-source hidden by its current page choice. Headers span all columns.
-**Format > Position** (Alt+O, O) sets horizontal and vertical place and their reference frames,
-paragraph width and distance from text. Choose a named place or type inches, cm or pt.
-Mixed blanks preserve each paragraph's own setting. In line returns it to body flow.
-Layout shows fixed-cell frames and flows text around their rectangles; Draft keeps source order.
-Inside and Outside change sides between odd and even pages. See the
-[format coverage](docs/reference/word-doc-format/COVERAGE.md#format-position) for screen limits.
-**Format > Section** sets columns and spacing, where sections start, numbering and footnote placement.
-Numbering settings and footnote placement are saved but not shown on screen yet.
-**File > Printer Setup** chooses a font description, not a working printer.
-See [Fonts](docs/design.md#fonts).
-
-**View** switches Layout, Ruler, Ribbon and Status Bar. **Preferences** controls
-non-printing symbols, screen borders, menus, scroll bars and the start-up screen.
-Showing tabs, spaces and paragraph marks does not change the document.
-
-In **Preferences > Colors**, choose one of 23 schemes, or change individual
-screen parts. Platen is the default; Classic Blue, Black and Black and White
-are among the other choices. Changes preview on the screen; Cancel restores
-the previous colours. Reset this part restores that part from the chosen scheme.
-Colors saves with its own OK, even if you then cancel Preferences.
-On DOS VGA, each scheme loads its own 16 colours; the old colours return on exit.
-
-Display choices are saved in `ep.ini`: on Linux in
-`$XDG_CONFIG_HOME/electric-platen/ep.ini`, or `~/.config/electric-platen/ep.ini`;
-on DOS beside the program. Draft is the default view. The ribbon, status bar
-and tab marks start on; the ruler, spaces and paragraph marks start off.
-The printer chosen in File > Printer Setup is remembered there too.
+Your choices in **View** and **Preferences** are kept in `~/.config/electric-platen/ep.ini`.
+The [full guide to 0.5.0](https://github.com/ZeroBaud/electric-platen/blob/1bc2865f0c049981d00aab5a4896d27688925f2b/README.md#use)
+explains every key and dialog box.
 
 ## Credits
 
@@ -295,4 +111,7 @@ Electric Platen is not made by or connected with Microsoft and contains no
 Microsoft code. Some tests use Microsoft's Word 5.5 sample documents, which
 are not included: see [tests/samples/word55/README.md](tests/samples/word55/README.md).
 
-How it works and what's planned: [docs/design.md](docs/design.md).
+## For developers
+
+How it works, and why: [docs/design.md](docs/design.md). `ctest --test-dir build --output-on-failure` runs the tests.
+New work happens on the branch `c-version`, not here.
