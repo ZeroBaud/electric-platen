@@ -106,6 +106,7 @@ static int compare_truth(void) {
                     pages_enter_row(&truth, &line, part, &wanted);
                     pages_leave_row(&truth, &line, part, &wanted);
                 }
+                while (!pages_find(&kept, &line, target, &actual) && !kept.is_settled) pages_count(&kept, 1 + (int)random_below(40));
                 if (!pages_find(&kept, &line, target, &actual)) { okay = 0; break; }
                 if (actual.page != wanted.page || actual.used != wanted.used) {
                     okay = difference(place, target, actual, wanted); break;

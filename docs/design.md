@@ -79,6 +79,12 @@ Steps:
    Then the storage was changed to the one above. `EP.EXE` is 315 KB, of which only part is in memory at a time. On a PC with 384 KB, about 80 KB stay free with the
    165 pages of `demos/SHOPBOOK.DOC` open. On a slow 386 in DOSBox-X a letter takes 20 to 30 ms, Enter and Page Down 40 to 90, Page Up 90 to 160; Word 5.5 takes
    10 to 20, 20 to 105 and 50 to 100. Saving 70,000 paragraphs takes both about 100 seconds.
+   **Speed work since:** a key no longer waits for pages that are counted in the background. Draft counts one line at a time, Layout stops
+   in the middle of a page when a key comes, and a page number far ahead is filled in later. A typed letter keeps every row it doesn't
+   change, also beside positioned paragraphs. `scan.h` goes through words and looks for paragraph ends in assembly language on DOS, about one
+   and a half times as fast as C; `scan.c` says the same in C for other systems. On the slow 386, before, now and in Word 5.5: a letter on the
+   title page of `demos/SHOPBOOK.DOC` right after opening it 100, 60 and 50 ms in Draft, and 390 and 120 ms in Layout; the slowest Page Up from
+   its end 2,080, 550 and 210 ms; a letter in `demos/HANDBOOK.DOC` 30, 20 and 20 ms.
    **Built since:** Format Tabs, Tabs on Ruler, Borders, Section, Margins, Header/Footer and Position. They give the same
    files as the C++ version. A layout changed on the very last paragraph adds an empty paragraph after it, as in Word 5.5,
    because the file can't hold it otherwise; the C++ version lost it.

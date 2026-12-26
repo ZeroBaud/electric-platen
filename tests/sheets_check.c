@@ -4,6 +4,7 @@
 #include "../src/edit.h"
 #include "../src/sheets.h"
 #include "../src/sections.h"
+#include "../src/paragraph_extras.h"
 #include "../src/memory.h"
 #include "../src/store.h"
 #include "../src/style_files.h"
@@ -43,6 +44,21 @@ static int random_format(uint32_t cursor, uint32_t to) {
     return edit_format_paragraphs(&editor, cursor, cursor, to, values);
 }
 
+/* Gives a paragraph a frame for text to run around, or puts it back into the text. */
+static int random_frame(uint32_t cursor) {
+    static const int across[] = {0, -80, -81, -82, 1440}, down[] = {-71, -72, -73, 0};
+    FormatChange change;
+    const int is_framed = random_below(4) != 0, row = (int)random_below(8);
+    change.kind = CHANGE_POSITION;
+    change.values[POSITION_ACROSS] = is_framed ? across[random_below(5)] : -80;
+    change.values[POSITION_ACROSS_FROM] = is_framed ? (int)random_below(3) : 0;
+    change.values[POSITION_DOWN] = !is_framed ? -70 : row < 4 ? down[row] : 240 * (int)random_below(40);
+    change.values[POSITION_DOWN_FROM] = is_framed ? (int)random_below(2) : 0;
+    change.values[POSITION_WIDTH] = is_framed ? 1440 * (1 + (int)random_below(3)) : -90;
+    change.values[POSITION_DISTANCE] = 120 * (int)random_below(3);
+    return edit_change_paragraphs(&editor, cursor, cursor, cursor, &change, 1);
+}
+
 /* Makes one random change. */
 static int random_edit(uint32_t *cursor) {
     const unsigned action = random_below(100);
@@ -59,7 +75,7 @@ static int random_edit(uint32_t *cursor) {
         const int result = edit_copy(&editor, *cursor, to);
         return result == EDIT_DONE ? edit_paste(&editor, cursor, *cursor, *cursor) : result;
     }
-    return random_format(*cursor, to);
+    return random_below(3) ? random_format(*cursor, to) : random_frame(*cursor);
 }
 
 /* Prints one row of a sheet. */
@@ -111,6 +127,31 @@ static int compare(Sheets *kept) {
     return (int)okay;
 }
 
+/* Stops the counting of sheets now and then, as a key does. */
+static int sometimes(void) { return !random_below(40); }
+
+/* Follows the last edit, and prepares for the next one as the window does before a key. */
+static void follow(Sheets *sheets, uint32_t cursor, int is_prepared) {
+    uint32_t from, behind;
+    const SheetPiece *piece;
+    const Sheet *sheet;
+    if (edit_changes(&editor, &from, &behind)) sheets_edited(sheets, from, behind);
+    if (is_prepared && (sheet = sheet_with(sheets, cursor, &piece)) != NULL) sheets_expect_edit(sheets, sheet->index, cursor);
+}
+
+/* Types and erases a few letters in one place, as people do: most of them move no line, and then no sheet is laid out again. */
+static void type_some(Sheets *sheets, uint32_t *cursor) {
+    int letters = 1 + (int)random_below(12);
+    *cursor = random_place(0, editor.document.length + 1);
+    edit_cursor_moved(&editor);
+    follow(sheets, *cursor, 1);
+    while (letters--) {
+        if (random_below(4)) edit_letter(&editor, cursor, random_below(8) ? 'a' + random_below(26) : ' ');
+        else edit_backspace(&editor, cursor);
+        follow(sheets, *cursor, 1);
+    }
+}
+
 int main(int count, char **arguments) {
     static Document document;
     const char *problem = NULL;
@@ -129,16 +170,14 @@ int main(int count, char **arguments) {
     }
     sheets = sheets_begin(&editor.document);
     for (step = 1; step <= steps && okay; ++step) {
-        uint32_t from, behind;
-        const SheetPiece *piece;
         random_edit(&cursor);
-        if (edit_changes(&editor, &from, &behind)) sheets_edited(sheets, from, behind);
-        if (random_below(4)) { /* As the window does before the next key. */
-            const Sheet *sheet = sheet_with(sheets, cursor, &piece);
-            if (sheet) sheets_expect_edit(sheets, sheet->index, cursor);
+        follow(sheets, cursor, random_below(4) != 0);
+        if (step % 5 == 0 && random_below(3)) {
+            okay = compare(sheets);
+            type_some(sheets, &cursor);
         }
-        for (count = (int)random_below(4); count; --count) sheets_settle(sheets);
-        if (step % 5 == 0) okay = compare(sheets);
+        for (count = (int)random_below(4); count; --count) sheets_settle(sheets, random_below(2) ? sometimes : NULL);
+        if (okay && step % 5 == 0) okay = compare(sheets);
     }
     if (!okay) printf("step %u seed %u\n", step - 1, seed);
     sheets_free(sheets);

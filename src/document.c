@@ -1,6 +1,7 @@
 /* The list of pieces a document is made of, and finding text and formats through it.
  * The pieces stand in pages of the scratch file; only a short record for each page stays in memory. */
 #include "document.h"
+#include "scan.h"
 #include "memory.h"
 #include "store.h"
 #include <string.h>
@@ -538,12 +539,13 @@ static uint32_t byte_before(TextReader *reader, uint32_t place, uint32_t lowest)
 static uint32_t byte_from(TextReader *reader, uint32_t place) {
     while (go_to(reader, place)) {
         const uint32_t offset = place - reader->piece_start;
-        size_t available, count;
+        size_t available;
+        unsigned count;
         const uint8_t *view = store_view((int)reader->piece.source, reader->piece.place + offset, &available);
         if (!view) break;
         if (available > reader->piece.length - offset) available = (size_t)(reader->piece.length - offset);
-        for (count = 0; count < available; ++count)
-            if (view[count] == LETTER_LF || view[count] == LETTER_BREAK) return place + (uint32_t)count;
+        count = scan_to_mark(view, (unsigned)available);
+        if (count < available) return place + count;
         place += (uint32_t)available;
     }
     return reader->document->length;
@@ -554,7 +556,8 @@ static void find_paragraph(TextReader *reader, uint32_t place) {
     const uint32_t length = reader->document->length;
     uint32_t mark;
     if (reader->found_next > reader->found_start && place >= reader->found_start && place < reader->found_next) return;
-    if (reader->found_next != place || !reader->found_next) {
+    /* The end of the text follows the last paragraph, but starts another one only behind a mark. */
+    if (reader->found_next != place || !reader->found_next || (place == length && !is_behind_mark(reader, place))) {
         for (mark = byte_before(reader, place, 0); mark != NO_ROOM && !is_behind_mark(reader, mark + 1); mark = byte_before(reader, mark, 0)) {}
         reader->found_start = mark == NO_ROOM ? 0 : mark + 1;
     } else reader->found_start = place; /* The next one in order; no need to look back. */
@@ -595,11 +598,15 @@ static int find_mark(TextReader *reader, uint32_t place, unsigned *format) {
     const uint32_t start = reader->piece_start;
     uint32_t from, until;
     if (piece.source == SCRATCH) {
-        for (; place < start + piece.length; ++place) {
-            const int byte = text_byte(reader, place);
-            if (byte < 0) return -1;
-            if (byte != LETTER_BREAK && byte != LETTER_LF) continue;
-            if (is_behind_mark(reader, place + 1)) { *format = piece.paragraphs; return 1; }
+        while (place < start + piece.length) {
+            unsigned count, before;
+            const uint8_t *bytes = text_run(reader, place, &count);
+            if (!bytes) return -1;
+            before = scan_to_mark(bytes, count);
+            place += before;
+            if (before == count) continue; /* The bytes at hand can go on into the next piece, which the loop then ends. */
+            if (place >= start + piece.length) break;
+            if (is_behind_mark(reader, ++place)) { *format = piece.paragraphs; return 1; }
         }
         return 0;
     }

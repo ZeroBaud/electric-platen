@@ -20,6 +20,7 @@ typedef struct {
     uint32_t selected_from, selected_to;
     int selected_mark;    /* 1 if the paragraph mark at its end is selected. */
     int is_known;         /* 1 while `line` is right. */
+    int is_typed_in;      /* 1 if `line` only lacks a letter that was just typed or erased in it. */
     int painted_at;       /* Which row of the screen shows it, or -1. */
     int is_empty;         /* 1 below the end of the text. */
 } Row;
@@ -36,6 +37,7 @@ typedef struct {
     int top_is_rule;      /* 1 to show the page rule above that row too. */
     Pages pages;
     PagePoint below;      /* What the page count is behind the last visible row. */
+    int is_typing;        /* 1 between a typed letter and the next drawing. */
     int pages_known;      /* 0 while the pages of the visible rows are still being counted. */
     uint32_t cursor, anchor;
     int is_selecting;     /* 1 while the text from `anchor` to `cursor` is selected. */

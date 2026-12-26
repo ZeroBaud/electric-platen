@@ -8,7 +8,7 @@
 
 enum { TWIPS_PER_COLUMN = 144, TWIPS_PER_ROW = 240 };
 enum { FIRST_ROW = -32767 };       /* A FlowPlace that starts with its line's first row, whichever that is. */
-enum { SHEETS_KEPT = 2, LINES_KEPT = 256, MOST_FRAMES = 16, MOST_POINTS = 1024, MOST_WIDTH = 10000 };
+enum { SHEETS_KEPT = 3, LINES_KEPT = 256, MOST_FRAMES = 16, MOST_POINTS = 1024, MOST_WIDTH = 10000 };
 enum { MOST_FRAME_ROWS = 2000, MOST_PAGE_ROWS = 600 };
 #define NOWHERE 0xFFFFFFFFul       /* Behind the document's last line. */
 
@@ -42,6 +42,10 @@ typedef struct { uint32_t start; uint8_t kind; } Mark;
 struct Sheets {
     LineBreaker breaker;
     FlowLine *lines;               /* Those found last, each at a place that depends on its start. */
+    FlowLine *other_lines;         /* As many for the sheets that are only counted: they must not drive out those that are looked at. Or NULL. */
+    int other_digits, are_others_old; /* What goes with them; and 1 if the text has changed since. */
+    int (*must_stop)(void);        /* While sheets are counted: 1 if there is something else to do. */
+    int is_stopped;                /* Then all that follows is worthless, and comes to an end soon. */
     SheetPoint *points;            /* Of every `every`th sheet. */
     size_t point_room, stored;     /* `stored` counts points from before an edit too. */
     unsigned known, every;         /* The number of sheets whose start is known and right. */
@@ -50,7 +54,8 @@ struct Sheets {
     uint32_t seen;                 /* How far the text was looked at for the sheet being laid out and those before. */
     unsigned section_ends, notes;  /* The number of its section breaks and footnotes. */
     int is_settled, has_failed, digits;
-    uint32_t narrow_from, narrow_until; /* As in Sheet, for the one being laid out. */
+    uint32_t narrow_from, narrow_until; /* As in Sheet, for the one being laid out, */
+    Sheet *composed;               /* which is this, or NULL. */
     Mark *marks;                   /* In the order of the text, up to `marked`. */
     size_t mark_count, mark_room;
     uint32_t marked;
@@ -229,16 +234,47 @@ static uint32_t line_reach(const FlowLine *line) {
     return line->next == NOWHERE ? NOWHERE : line->next + (printer_breaks_active() ? 8u : 2u) * (uint32_t)line->width + 2;
 }
 
+/* Notes that the layout of a sheet with frames depends on a line. */
+static void note_tried(Sheet *sheet, const FlowLine *line) {
+    TriedLine *tried;
+    int number;
+    if (sheet->tried_count > MOST_TRIED) return;
+    for (number = sheet->tried_count - 1; number >= 0; --number)
+        if (sheet->tried[number].start == line->start && sheet->tried[number].wanted == line->wanted) return;
+    if (sheet->tried_count++ == MOST_TRIED) return;
+    tried = &sheet->tried[sheet->tried_count - 1];
+    tried->start = line->start;
+    tried->reach = line_reach(line);
+    tried->wanted = line->wanted;
+}
+
+/* Stands for any line once counting is stopped: the last one of the document, so that nothing goes on. */
+static FlowLine no_line(uint32_t start) {
+    FlowLine line;
+    memset(&line, 0, sizeof line);
+    line.start = start;
+    line.next = NOWHERE;
+    line.width = 1;
+    line.flags = IS_LAST | IS_FINAL;
+    return line;
+}
+
 /* Finds a line; `wanted` is a width or 0. */
 static FlowLine line_at(Sheets *sheets, uint32_t start, int wanted) {
     FlowLine *line = &sheets->lines[line_slot(start, wanted)];
     if (line->start != start || line->wanted != wanted) {
-        const TextLine text = break_line(sheets, start, wanted);
-        note_line(sheets, line, &text, wanted);
+        if (sheets->must_stop && !sheets->is_stopped) sheets->is_stopped = sheets->must_stop();
+        if (sheets->is_stopped) return no_line(start);
+        {
+            const TextLine text = break_line(sheets, start, wanted);
+            note_line(sheets, line, &text, wanted);
+        }
     }
     if (line_reach(line) > sheets->seen) sheets->seen = line_reach(line);
     if (wanted && start < sheets->narrow_from) sheets->narrow_from = start;
     if (wanted && line_reach(line) > sheets->narrow_until) sheets->narrow_until = line_reach(line);
+    /* A line in its own width matters here only if it follows one in another width, or else it is on the sheet itself. */
+    if (sheets->composed && start >= sheets->narrow_from && start <= sheets->narrow_until) note_tried(sheets->composed, line);
     return *line;
 }
 
@@ -962,6 +998,7 @@ static void compose_sheet(Sheets *sheets, Sheet *sheet, unsigned index, SheetPoi
     sheets->seen = point.seen;
     sheets->narrow_from = NOWHERE;
     sheets->narrow_until = 0;
+    sheet->tried_count = 0;
     sheet->index = index;
     sheet->top = point.top;
     sheet->count = 0;
@@ -1020,7 +1057,10 @@ static Sheet *new_sheet(Sheets *sheets, unsigned index, SheetPoint point) {
         if (!sheets->kept[number].is_known || (sheet->is_known && sheets->kept[number].used < sheet->used)) sheet = &sheets->kept[number];
     sheet->is_known = 1;
     sheet->used = ++sheets->clock;
+    sheets->composed = sheet;
     compose_sheet(sheets, sheet, index, point);
+    sheets->composed = NULL;
+    if (sheets->is_stopped) sheet->is_known = 0;
     return sheet;
 }
 
@@ -1101,6 +1141,7 @@ const Sheet *sheet_get(Sheets *sheets, unsigned index) {
     if (!sheet) sheet = kept_sheet(sheets, number);
     if (!sheet) sheet = new_sheet(sheets, number, sheets->points[number / sheets->every]);
     for (;;) {
+        if (sheets->is_stopped) return NULL;
         learn_from(sheets, sheet);
         if (number == index) break;
         if (sheet->after.first.start == NOWHERE) return NULL;
@@ -1111,8 +1152,35 @@ const Sheet *sheet_get(Sheets *sheets, unsigned index) {
     return sheet;
 }
 
-int sheets_settle(Sheets *sheets) {
-    if (!sheets->is_settled) sheet_get(sheets, sheets->known - 1);
+/* Changes to the other list of lines, or back. */
+static void change_lines(Sheets *sheets) {
+    FlowLine *const lines = sheets->lines;
+    const int digits = sheets->digits;
+    if (!sheets->other_lines) return;
+    sheets->lines = sheets->other_lines;
+    sheets->digits = sheets->other_digits;
+    sheets->other_lines = lines;
+    sheets->other_digits = digits;
+}
+
+int sheets_settle(Sheets *sheets, int (*must_stop)(void)) {
+    if (sheets->is_settled) return 1;
+    if (!sheets->other_lines) {
+        sheets->other_lines = memory_resize(NULL, LINES_KEPT * sizeof *sheets->lines);
+        sheets->are_others_old = 1;
+    }
+    change_lines(sheets);
+    if (sheets->are_others_old && sheets->other_lines) forget_lines(sheets);
+    sheets->are_others_old = 0;
+    sheets->must_stop = must_stop;
+    sheet_get(sheets, sheets->known - 1);
+    sheets->must_stop = NULL;
+    sheets->is_stopped = 0;
+    change_lines(sheets);
+    if (sheets->is_settled) {
+        memory_free(sheets->other_lines);
+        sheets->other_lines = NULL;
+    }
     return sheets->is_settled;
 }
 
@@ -1208,6 +1276,13 @@ static int has_mark(const Sheets *sheets, uint32_t from, uint32_t to) {
     return number < sheets->mark_count && sheets->marks[number].start <= to;
 }
 
+/* 1 if there is a header or footer in a stretch of the text: other sheets show it too. */
+static int has_running(const Sheets *sheets, uint32_t from, uint32_t to) {
+    size_t number = first_mark(sheets, from);
+    for (; number < sheets->mark_count && sheets->marks[number].start <= to; ++number) if (!(sheets->marks[number].kind & MARK_POSITIONED)) return 1;
+    return 0;
+}
+
 /* Counts the footnotes. */
 static unsigned count_notes(const Document *document) {
     size_t number;
@@ -1249,6 +1324,7 @@ void sheets_free(Sheets *sheets) {
     if (!sheets) return;
     for (number = 0; number < SHEETS_KEPT; ++number) memory_free(sheets->kept[number].pieces);
     memory_free(sheets->lines);
+    memory_free(sheets->other_lines);
     memory_free(sheets->points);
     memory_free(sheets->marks);
     memory_free(sheets);
@@ -1350,21 +1426,44 @@ static uint32_t next_start(const Sheet *sheet, size_t number) {
     return sheet->after.first.start;
 }
 
-/* 1 if text is among lines that were tried in several widths: those aren't followed through an edit. */
-static int is_beside_frame(const Sheet *sheet, uint32_t from, uint32_t to) { return from <= sheet->narrow_until && to >= sheet->narrow_from; }
+/* 1 if text is among lines that were tried in several widths, and those were too many to follow them through an edit. */
+static int is_beside_frame(const Sheet *sheet, uint32_t from, uint32_t to) {
+    return sheet->tried_count > MOST_TRIED && from <= sheet->narrow_until && to >= sheet->narrow_from;
+}
 
-static const FlowLine *kept_line(const Sheets *sheets, uint32_t start) {
-    const FlowLine *line = &sheets->lines[line_slot(start, 0)];
-    return line->start == start && !line->wanted ? line : NULL;
+static const FlowLine *kept_line(const Sheets *sheets, uint32_t start, int wanted) {
+    const FlowLine *line = &sheets->lines[line_slot(start, wanted)];
+    return line->start == start && line->wanted == wanted ? line : NULL;
+}
+
+/* 1 if an edit at a place can change a line that was tried. */
+static int is_tried_near(const TriedLine *tried, uint32_t place) { return tried->start <= place && tried->reach >= place; }
+
+/* 1 if all lines that were tried around an edited stretch are kept, and none of them starts within it. */
+static int has_tried_lines(const Sheets *sheets, const Sheet *sheet, uint32_t from, uint32_t old_end) {
+    int number;
+    for (number = 0; number < sheet->tried_count && number < MOST_TRIED; ++number) {
+        const TriedLine *tried = &sheet->tried[number];
+        if (tried->start > from && tried->start < old_end) return 0;
+        if (is_tried_near(tried, from) && !kept_line(sheets, tried->start, tried->wanted)) return 0;
+    }
+    return 1;
 }
 
 void sheets_expect_edit(Sheets *sheets, unsigned index, uint32_t place) {
     const Sheet *sheet = kept_sheet(sheets, index);
     size_t number;
+    int tried;
     if (!sheet || is_beside_frame(sheet, place, place)) return;
+    for (tried = 0; tried < sheet->tried_count && tried < MOST_TRIED; ++tried) {
+        const TriedLine *line = &sheet->tried[tried];
+        if (!is_tried_near(line, place) || kept_line(sheets, line->start, line->wanted)) continue;
+        follow_digits(sheets, sheet->number);
+        line_at(sheets, line->start, line->wanted);
+    }
     for (number = 0; number < sheet->count; ++number) {
         const SheetPiece *piece = &sheet->pieces[number];
-        if (piece->part || (piece->flags & PIECE_IS_COPY) || piece->start > place || kept_line(sheets, piece->start)) continue;
+        if (piece->part || (piece->flags & PIECE_IS_COPY) || piece->start > place || kept_line(sheets, piece->start, 0)) continue;
         if (is_near(piece, next_start(sheet, number), place)) {
             follow_digits(sheets, sheet->number);
             line_at(sheets, piece->start, 0);
@@ -1386,15 +1485,15 @@ static const Sheet *edited_sheet(const Sheets *sheets, uint32_t from, uint32_t o
     for (number = 0; sheet && number < sheet->count; ++number) {
         const SheetPiece *piece = &sheet->pieces[number];
         if (piece->start > from && piece->start < old_end) return NULL;
-        if (!piece->part && !(piece->flags & PIECE_IS_COPY) && is_near(piece, next_start(sheet, number), from) && !kept_line(sheets, piece->start)) return NULL;
+        if (!piece->part && !(piece->flags & PIECE_IS_COPY) && piece->start <= from && is_near(piece, next_start(sheet, number), from) && !kept_line(sheets, piece->start, 0)) return NULL;
     }
-    return sheet;
+    return sheet && has_tried_lines(sheets, sheet, from, old_end) ? sheet : NULL;
 }
 
 /* Moves all that is known of the text behind an edit. */
 static void move_places(Sheets *sheets, uint32_t from, uint32_t added) {
     size_t number;
-    int kept;
+    int kept, tried;
     for (number = 0; number < sheets->stored; ++number) {
         SheetPoint *point = &sheets->points[number];
         point->first.start = moved_place(point->first.start, from, added);
@@ -1412,6 +1511,10 @@ static void move_places(Sheets *sheets, uint32_t from, uint32_t added) {
         sheet->narrow_from = moved_place(sheet->narrow_from, from, added);
         sheet->narrow_until = moved_place(sheet->narrow_until, from, added);
         for (number = 0; number < sheet->count; ++number) sheet->pieces[number].start = moved_place(sheet->pieces[number].start, from, added);
+        for (tried = 0; tried < sheet->tried_count && tried < MOST_TRIED; ++tried) {
+            sheet->tried[tried].start = moved_place(sheet->tried[tried].start, from, added);
+            sheet->tried[tried].reach = moved_place(sheet->tried[tried].reach, from, added);
+        }
     }
 }
 
@@ -1420,20 +1523,20 @@ static void move_places(Sheets *sheets, uint32_t from, uint32_t added) {
    lines were moved, and else 0. */
 enum { LINES_MOVED = 1, ALL_MOVED };
 static int move_only(Sheets *sheets, uint32_t from, uint32_t old_end, uint32_t added, uint32_t behind) {
-    enum { MOST_CHANGED = 8 };
+    enum { MOST_CHANGED = 24 };
     TextReader *text = &sheets->breaker.text;
     const uint32_t start = paragraph_start(text, from);
     const unsigned format = format_of_paragraph(text, start);
     const int is_more = (int32_t)added > 0;
     FlowLine changed[MOST_CHANGED];
     int count = 0, number;
-    if (!edited_sheet(sheets, from, old_end) || has_mark(sheets, start, old_end)) return 0;
+    if (!edited_sheet(sheets, from, old_end) || has_running(sheets, start, old_end)) return 0;
     if (!behind && from <= start) return 0; /* The last paragraph can get its first letter, or lose it. */
     for (number = 0; number < LINES_KEPT; ++number) {
         const FlowLine *line = &sheets->lines[number];
         if (line->start == NOWHERE || line->start >= larger_place(old_end, from + 1) || is_untouched(line, start, format, from)) continue;
         if (line->start > from || count == MOST_CHANGED) return 0;
-        if (!line->wanted) changed[count++] = *line;
+        changed[count++] = *line;
     }
     for (number = 0; number < LINES_KEPT; ++number) { /* As in renew_lines(). */
         const int slot = is_more ? LINES_KEPT - 1 - number : number;
@@ -1448,7 +1551,7 @@ static int move_only(Sheets *sheets, uint32_t from, uint32_t old_end, uint32_t a
     }
     for (number = 0; number < LINES_KEPT; ++number) sheets->lines[number].flags &= (uint16_t)~IS_MOVED;
     for (number = 0; number < count; ++number) {
-        const FlowLine *old = &changed[number], line = line_at(sheets, old->start, 0);
+        const FlowLine *old = &changed[number], line = line_at(sheets, old->start, old->wanted);
         if (line.next != moved_place(old->next, from, added) || line.width != old->width || line.below != old->below || line.above != old->above ||
             line.outside != old->outside || line.format != old->format || line.flags != old->flags) return LINES_MOVED;
     }
@@ -1465,6 +1568,7 @@ void sheets_edited(Sheets *sheets, uint32_t from, uint32_t behind) {
     unsigned index;
     int is_changed = 1, changes_section, is_line_moved = 0;
     begin_lines(sheets, document);
+    sheets->are_others_old = 1;
     if (section_ends == sheets->section_ends && notes == sheets->notes) {
         const int result = move_only(sheets, from, old_end, added, behind);
         if (result == ALL_MOVED) return;

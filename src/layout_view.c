@@ -32,6 +32,9 @@ struct LayoutView {
     uint32_t length;           /* Of the text when the rows were drawn. */
 };
 
+/* 1 if a row shows some of the text, and not only space or a frame. */
+static int shows_letters(const Tile *tile) { return tile->kind == ROW_TEXT || tile->kind == ROW_PICTURE; }
+
 /* The rows from a sheet's upper edge to the next one's. */
 static uint32_t rows_of(const Sheet *sheet) { return (uint32_t)(sheet->height + SHEET_GAP); }
 static int is_last(const Sheet *sheet) { return sheet->after.first.start == 0xFFFFFFFFul; }
@@ -103,7 +106,9 @@ void layout_edited(Window *window, uint32_t from, uint32_t behind, int is_typing
     size_t number;
     for (number = 0; number < layout->drawn_count; ++number) {
         Tile *tile = &layout->drawn[number];
-        if (!is_typing || (tile->next >= from && tile->start <= old_end)) tile->kind = 255; /* No row is like this. */
+        const int is_touched = tile->next >= from && tile->start <= old_end;
+        if (is_typing && is_touched && !shows_letters(tile) && tile->start <= from) continue; /* The space above and below a line stays. */
+        if (!is_typing || is_touched) tile->kind = 255; /* No row is like this. */
         else if (tile->start > old_end) { tile->start += added; tile->next += added; }
     }
     layout->length = length;
@@ -315,9 +320,9 @@ static void add_tiles(Window *window, const Sheet *sheet, uint32_t from, uint32_
     }
 }
 
-/* 1 if two rows look the same and stand in the same place. */
+/* 1 if two rows look the same and stand in the same place. Where a line ends matters only for its letters. */
 static int is_same_tile(const Tile *one, const Tile *other) {
-    return one->start == other->start && one->next == other->next && one->part == other->part && one->row == other->row &&
+    return one->start == other->start && (one->next == other->next || !shows_letters(one)) && one->part == other->part && one->row == other->row &&
         one->left == other->left && one->width == other->width && one->format == other->format && one->page == other->page &&
         one->kind == other->kind && one->flags == other->flags &&
         one->selected_from == other->selected_from && one->selected_to == other->selected_to;
@@ -625,7 +630,7 @@ uint32_t layout_place_under_mouse(Window *window) {
 }
 
 int layout_count(Window *window) {
-    const int is_done = sheets_settle(window->layout->sheets);
+    const int is_done = sheets_settle(window->layout->sheets, screen_key_waiting);
     sheets_expect_edit(window->layout->sheets, window->layout->cursor_sheet, window->cursor);
     return is_done;
 }
