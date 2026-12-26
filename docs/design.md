@@ -27,6 +27,8 @@ version works the same way.
 - **Undo** is a chain of records in the scratch file: what was where before. Its only limit is the disk.
 - **Lines** for the screen are worked out when needed. In a very long paragraph they are counted from a place shortly before,
   not from its start, so they may break a little differently after a jump.
+- **Page numbers in the text** take as many columns as they have digits. The page count (`pages.c`) keeps where the pages 10, 100,
+  1,000 and 10,000 start, and line breaking looks there. After an edit these places move along until the count has been there again.
 - **Links** (footnotes, bookmarks, section ends) are places in the text and move with it. Deleting a footnote's number deletes
   the footnote.
 - **Cut, copy and paste** bring footnotes along, and bookmarks if both their ends were cut and the document
@@ -89,13 +91,22 @@ Steps:
    **Agreed difference:** Format Character of a selection that isn't all alike shows `[-]`, or an empty field, for what is mixed; the C++
    version showed the first letter's setting. In every box a mixed check box goes from `[-]` to On, Off and back to `[-]`, which
    leaves the text as it is. Word 5.5 shows `[-]` too, but then for every check box.
-   Next, before several open documents: the whole Insert menu, then Layout view.
+   Also Index Entry, Index, Heading and Table of Contents. `entries.c` finds and makes the marks, `lists.c` makes the lists, `list_boxes.c`
+   asks. A list can be longer than memory: its text and the entries are in the scratch file, and an index is sorted there. As a list can
+   move the pages it names, it is made again until the numbers stay the same, at most five times. **Differences from the C++ version:** if an
+   old list has lost its last line, a new one is made, where the C++ version could replace the text up to the next list's end. The very last
+   paragraph keeps its own look when a list is added at the end. Until Layout view is built, the numbers are those of Draft view's pages,
+   also where text stands in columns.
+   Next, before several open documents: Layout view.
 4. Pages, sections, columns, headers and footnotes. **Built:** page numbers, page rules in Draft view, and paragraphs that stay together.
 5. **Built:** style sheets, with Attach, Apply, Record and Define Styles. `style_sheet.c` reads and writes them, `styles.c` keeps the
    versions that undo may need, `style_files.c` knows the files, and the boxes are in `style_commands.c`, `style_boxes.c` and `style_forms.c`.
    **Better than the C++ version:** a section whose looks come from a style can be changed directly, as paragraphs can; the C++ version
    refused. Enter carries bold and the like on to the next paragraph.
-6. Search, bookmarks, pictures, settings and colours.
+6. Search, bookmarks, pictures, settings and colours. **Asked for by the maintainer, 2026-12-25:**
+   - Preferences gets a switch to show or hide hidden text, such as the `.c.` and `.i.` marks, as Word 5.5 had. The C++ version
+     always showed it.
+   - The start-up screen comes back, as a simple box with a small typewriter.
 7. Fonts and Print Preview, as a piece that is loaded only when needed.
 
 PDF, printers and Print Merge come after these, also as loaded pieces.
@@ -874,6 +885,8 @@ Attachment names now always store DOS backslashes, including on Unix hosts.
 
 ### Recording styles and saving sheets
 
+A key is refused if another style has it, or if one of the two is a single letter that the other starts with, such as N and
+NO: real Word 5.5 mixes up the styles of such a sheet (the C++ version allowed it). Sheets that have such keys still open.
 Record Style offers key, kind, remark and a fixed Word name, initially the next
 free known ordinary style in that kind. Kind changes refresh that offer. Existing
 names require replacement confirmation. Recording captures resolved cursor letters,

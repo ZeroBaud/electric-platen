@@ -308,7 +308,7 @@ static int run_form(const Backdrop *backdrop, const char *title, BoxField *field
         FormPlace place = form_place(fields, count, state.focus, choices, extra);
         uint32_t key;
         int action, old_focus;
-        char previous[97];
+        char previous[sizeof fields[0].value];
         draw_form(title, fields, count, note, &state, place, choices, labels, button_count);
         key = screen_key();
         action = dialog_action(key, !choices && state.focus < count, state.focus >= count);

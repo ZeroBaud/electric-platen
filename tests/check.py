@@ -12,8 +12,8 @@ import subprocess
 import tempfile
 import time
 
-CORE = 'utf8 memory store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files settings folder_linux edit insert picture_file'.split()
-WINDOW = 'dialog drop_list file_commands lines pages menu box form_fields printer font_lists format_box paragraph_boxes section_boxes ruler_tabs insert_boxes insert_commands style_commands style_boxes style_forms colors bars page_paint window'.split()
+CORE = 'utf8 memory store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files settings folder_linux edit insert picture_file entries'.split()
+WINDOW = 'dialog drop_list file_commands lines pages lists menu box form_fields printer font_lists format_box paragraph_boxes section_boxes ruler_tabs insert_boxes list_boxes insert_commands style_commands style_boxes style_forms colors bars page_paint window'.split()
 FLAGS = '-std=c99 -D_XOPEN_SOURCE=700 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-pie -no-pie'.split()
 
 
@@ -124,9 +124,9 @@ def measure(work):
     run([work / 'measure', 'demos/REPORT.DOC', work / 'measured.DOC', '8'])
 
 
-def window_check(work, path, seed):
+def window_check(work, path, seed, *keys):
     """Run the random-key screen check, whose status includes its own assertions."""
-    run([work / 'window_check', path, seed])
+    run([work / 'window_check', path, seed, *keys])
 
 
 def main():
@@ -167,10 +167,12 @@ def main():
             if failed:
                 return 1
             core = [objects['src', part] for part in CORE]
-            names = ['resave', 'edit_check', 'backup_check', 'measure']
+            names = ['resave', 'backup_check', 'measure', 'style_key_check']
             tasks = [(link_program, (compiler, 'tests/%s.c' % name, work / name, core)) for name in names]
             tasks.append((link_program, (compiler, 'tests/pages_check.c', work / 'pages_check',
                           core + [objects['src', part] for part in ('lines', 'pages')])))
+            tasks.append((link_program, (compiler, 'tests/edit_check.c', work / 'edit_check',
+                          core + [objects['src', part] for part in ('lines', 'pages', 'lists')])))
             tasks.append((link_program, (compiler, 'tests/window_check.c', work / 'window_check',
                           core + [objects['src', part] for part in WINDOW])))
             _, failed = pool_run(pool, tasks)
@@ -209,6 +211,11 @@ def main():
                 if Path(path).exists():
                     for seed in ('1', '2'):
                         tasks.append((expect_same, (work / 'pages_check', [path, seed])))
+            # The long document has page numbers of one to three digits.
+            for seed in ('1', '2', '3'):
+                tasks.append((expect_same, (work / 'pages_check', ['demos/SHOPBOOK.DOC', seed, '300'])))
+                tasks.append((window_check, (work, 'demos/SHOPBOOK.DOC', seed, '700')))
+            tasks.append((expect_same, (work / 'style_key_check', [])))
             second = 'var/samples/word55/NEWS.DOC' if Path('var/samples/word55/NEWS.DOC').exists() else 'demos/NEWSLET.DOC'
             for room in (0, 5, 20, 40, 60):
                 tasks.append((expect_same, (work / 'edit_check', ['demos/REPORT.DOC', second, str(room), '6', 'full'], room)))

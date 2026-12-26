@@ -1,5 +1,6 @@
 /* Finds, attaches, changes and saves the style sheets of a document. */
 #include "style_files.h"
+#include "style_parts.h"
 #include "file_box.h"
 #include "codepage.h"
 #include "folder.h"
@@ -370,14 +371,15 @@ static const char *change_sheet(Editor *editor, uint32_t cursor, const Style *st
 
 const char *style_put(Editor *editor, uint32_t cursor, const Style *style) {
     const StyleSheet *sheet = styles_sheet(editor->document.shown_sheet);
-    const Style *existing = style_find(sheet, style->code), *other = style_find_key(sheet, style->key);
+    const Style *existing = style_find(sheet, style->code);
+    const char *problem;
     char name[STYLE_NAME_ROOM];
     const char *letter;
     if (!sheet || !editor->style_file) return no_sheet;
     style_name(style->code, name);
     if (style->code >= STYLE_CODES || (!existing && !*name)) return "Choose a known Word style name.";
     for (letter = style->key; *letter; ++letter) if (*letter < 33 || *letter > 126) return "Use printable keys without spaces.";
-    if (other && other->code != style->code && (!existing || !same_name(existing->key, style->key))) return "Another style already uses this key.";
+    if ((!existing || !style_same_key(existing->key, style->key)) && (problem = style_key_problem(sheet, style)) != NULL) return problem;
     if (existing && style_same(existing, style)) return NULL;
     return change_sheet(editor, cursor, style, style->code);
 }

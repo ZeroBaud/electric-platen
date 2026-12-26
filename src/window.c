@@ -23,12 +23,22 @@ static Window *asking_window; /* The one that asks for a missing disk. */
 static void begin_lines(Window *window, int is_typing) {
     uint32_t from, behind;
     lines_begin(&window->breaker, &window->editor->document);
+    window->breaker.long_pages = window->pages.long_pages;
     if (edit_changes(window->editor, &from, &behind)) pages_edited(&window->pages, from, behind, is_typing);
 }
 
 static void forget_rows(Window *window) {
     int number;
     for (number = 0; number < window->row_count; ++number) window->rows[number].is_known = 0;
+}
+
+/* Finds the lines again if page numbers got more or fewer digits. */
+static void follow_page_numbers(Window *window) {
+    if (!window->pages.has_moved) return;
+    window->pages.has_moved = 0;
+    window->breaker.is_same_paragraph = 0;
+    forget_rows(window);
+    window->top = line_containing(&window->breaker, window->top);
 }
 
 /* 1 if a row comes before another place in the text, counted in rows too. */
@@ -315,8 +325,11 @@ static void show_cursor_column(Window *window, int column) {
 
 /* Puts everything on the screen, and the cursor in its place. */
 static void draw_window(Window *window) {
-    int column;
-    show_cursor_line(window);
+    int column, tries = 0;
+    do { /* Finding the lines can count pages, and that can change the lines. */
+        follow_page_numbers(window);
+        show_cursor_line(window);
+    } while (window->pages.has_moved && ++tries < 4);
     column = column_of(window, &window->rows[window->cursor_row].line, window->cursor);
     show_cursor_column(window, column);
     paint_ribbon(window);
@@ -726,9 +739,10 @@ static void use_printer_box(Window *window) {
 /* Opens the menus. Returns the key that does the same as the chosen command, or KEY_NONE. */
 static uint32_t use_menu(Window *window, uint32_t key) {
     static const uint8_t keys[COMMANDS] = {0, 19, 17, 26, 25, 0, 0, 24, 3, 22, 1, 0, 0, 0, 14, 15, 0};
-    int usable[COMMANDS] = {0, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}, command;
+    int usable[COMMANDS], command;
     const int note = note_around(window->editor, window->cursor);
     uint32_t from, to;
+    for (command = 0; command < COMMANDS; ++command) usable[command] = command != COMMAND_NONE;
     usable[COMMAND_CUT] = usable[COMMAND_COPY] = selection_range(window, &from, &to);
     usable[COMMAND_UNDO] = window->editor->done != NO_CHANGE;
     usable[COMMAND_REDO] = window->editor->redo != NO_CHANGE;
@@ -750,7 +764,7 @@ static uint32_t use_menu(Window *window, uint32_t key) {
     if (command == COMMAND_SAVE_AS) save_command(window, 1);
     if (command == COMMAND_FONT || command == COMMAND_FONT_SIZE) use_font_list(window, command == COMMAND_FONT ? FONT_NUMBER : SIZE_HALF_POINTS);
     if (command == COMMAND_PRINTER_SETUP) use_printer_box(window);
-    if (command >= COMMAND_BREAK && command <= COMMAND_PICTURE) insert_command(window, command);
+    if (command >= COMMAND_BREAK && command <= COMMAND_CONTENTS) insert_command(window, command);
     if (command == COMMAND_RULER_TABS) set_ruler_tabs(window, from, to);
     if (command >= COMMAND_DEFINE_STYLES && command <= COMMAND_ATTACH_STYLES) {
         if (command == COMMAND_ATTACH_STYLES) attach_styles_command(window);
@@ -793,9 +807,9 @@ static void count_while_idle(Window *window) {
     if (window->pages.is_settled) return;
     while (!window->pages.is_settled && !screen_key_waiting()) {
         pages_count(&window->pages, LINES_AT_ONCE);
-        if (!window->pages_known && window->pages.reached.place > window->top) draw_window(window);
+        if ((!window->pages_known || window->pages.has_moved) && window->pages.reached.place > window->top) draw_window(window);
     }
-    if (window->pages.is_settled && (total != window->pages.total || !window->pages_known)) draw_window(window);
+    if (window->pages.is_settled && (total != window->pages.total || !window->pages_known || window->pages.has_moved)) draw_window(window);
 }
 
 /* Says that the screen is too small, until a key is pressed. */

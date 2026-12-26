@@ -28,6 +28,12 @@ typedef struct {
     int old_is_settled;
     PagePoint asked;                 /* The point asked for last, usually the first visible line. */
     unsigned total;                  /* The last known number of pages, or 0. */
+    /* Page numbers in the text: where the pages 10, 100, 1000 and 10000 start, or 0xFFFFFFFF. Behind the count these
+       places are what they were before the last edits, until the count gets there. */
+    uint32_t long_pages[LONG_PAGES];
+    int has_fields;                  /* 1 if there are such numbers. */
+    int is_unsure;                   /* 1 if the places weren't kept right, since there were none. */
+    int has_moved;                   /* Set to 1 if lines with page numbers may break elsewhere now. */
 } Pages;
 
 void pages_begin(Pages *pages, const Document *document); /* Forgets everything. The first time, all must be 0. */

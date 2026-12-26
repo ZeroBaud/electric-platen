@@ -88,7 +88,7 @@ void explain(Window *window, int result); /* Says why something couldn't be done
 void follow_insertion(Window *window, uint32_t old_length); /* Shows an edit that was more than a letter. */
 
 /* insert_commands.c */
-void insert_command(Window *window, int command); /* COMMAND_BREAK to COMMAND_PICTURE. */
+void insert_command(Window *window, int command); /* COMMAND_BREAK to COMMAND_CONTENTS. */
 
 /* style_commands.c */
 int may_leave_styles(Window *window);  /* Asks about style sheets with unsaved changes; 0 to stay. */

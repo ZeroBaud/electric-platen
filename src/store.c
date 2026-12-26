@@ -304,6 +304,10 @@ uint32_t store_add(const void *bytes, size_t length) {
     return place;
 }
 
+void store_add_together(void) {
+    if (add_limit != scratch_end) add_place = add_limit = scratch_end;
+}
+
 uint32_t store_reserve(uint32_t length) {
     return more_pages((size_t)((length + STORE_PAGE - 1) / STORE_PAGE));
 }

@@ -10,6 +10,7 @@ enum { READ_AHEAD = 400 };     /* Where a line ends depends on no more letters t
 enum { MOST_KEPT = 600 };      /* Paragraphs in a row that stay together. */
 enum { ODD_PAGE = 3, EVEN_PAGE = 4 };
 #define NOT_NEAR 0xFFFFFFFFul
+#define NEVER 0xFFFFFFFFul
 
 static const Document *document_of(const Pages *pages) { return pages->breaker.text.document; }
 
@@ -36,6 +37,20 @@ static void note_document(Pages *pages) {
     pages->section_ends = count_section_ends(document);
 }
 
+/* Forgets where the page numbers get more digits. */
+static void forget_long_pages(Pages *pages) {
+    int number;
+    for (number = 0; number < LONG_PAGES; ++number) pages->long_pages[number] = NEVER;
+    pages->is_unsure = 0;
+}
+
+/* Begins breaking lines, with the right room for page numbers. */
+static void begin_breakers(Pages *pages, const Document *document) {
+    lines_begin(&pages->breaker, document);
+    lines_begin(&pages->look_ahead, document);
+    pages->breaker.long_pages = pages->look_ahead.long_pages = pages->long_pages;
+}
+
 void pages_begin(Pages *pages, const Document *document) {
     PagePoint *points = pages->points;
     if (!points) points = memory_resize(NULL, MOST_POINTS * sizeof *points);
@@ -44,8 +59,8 @@ void pages_begin(Pages *pages, const Document *document) {
     pages->room = pages->old = points ? MOST_POINTS : 0; /* It also works without a list, only slower. */
     pages->spacing = FIRST_SPACING;
     pages->reached = pages->asked = first_point();
-    lines_begin(&pages->breaker, document);
-    lines_begin(&pages->look_ahead, document);
+    forget_long_pages(pages);
+    begin_breakers(pages, document);
     note_document(pages);
 }
 
@@ -111,17 +126,67 @@ void pages_leave_row(Pages *pages, const TextLine *line, int part, PagePoint *po
     point->used = 0;
 }
 
-/* Moves the count over a whole line. */
-static void pass_line(Pages *pages, const TextLine *line, PagePoint *point) {
+/* Moves the count over a whole line. Returns the page with its text. */
+static unsigned pass_line(Pages *pages, const TextLine *line, PagePoint *point) {
     const int first = -rows_above(line), last = rows_below(line);
+    unsigned page = point->page;
     int part;
     if (!line->keeps && !line->break_kind && !line->has_notes_rule && (int)point->used + last - first < line->page_height)
         point->used = (uint16_t)(point->used + last - first + 1);
     else for (part = first; part <= last; ++part) {
         pages_enter_row(pages, line, part, point);
+        if (!part) page = point->page;
         pages_leave_row(pages, line, part, point);
     }
     point->place = line->next;
+    return page;
+}
+
+/* Corrects where page numbers get more digits, now that a line's page is known. Returns 1 if anything was wrong. */
+static int correct_long_pages(Pages *pages, const TextLine *line, unsigned page) {
+    unsigned first = 10;
+    int number, is_changed = 0;
+    for (number = 0; number < LONG_PAGES; ++number, first *= 10) {
+        uint32_t *place = &pages->long_pages[number];
+        if (page >= first) {
+            if (*place <= line->start) continue;
+            *place = line->start;
+        } else {
+            if (*place == NEVER || (*place >= line->next && !line->final)) continue;
+            *place = NEVER;
+        }
+        is_changed = 1;
+    }
+    return is_changed;
+}
+
+/* Breaks the line at the count's place and moves the count over it. Returns 1 if it is the document's last. */
+static int count_over(Pages *pages, PagePoint *point) {
+    enum { MOST_TRIES = 3 }; /* The line may break elsewhere if its page number gets another digit. */
+    const PagePoint before = *point;
+    TextLine line;
+    int tries;
+    for (tries = 0; tries < MOST_TRIES; ++tries) {
+        *point = before;
+        line = line_from(&pages->breaker, before.place);
+        if (!correct_long_pages(pages, &line, pass_line(pages, &line, point))) break;
+        if (pages->has_fields) pages->has_moved = 1;
+    }
+    return line.final;
+}
+
+/* Takes notice of the first page number in the text. Returns 1 if all must be counted again for it. */
+static int notice_fields(Pages *pages) {
+    if (pages->has_fields || !pages->breaker.has_page_field) return 0;
+    pages->has_fields = 1;
+    if (pages->long_pages[0] != NEVER) pages->has_moved = 1;
+    if (!pages->is_unsure) return 0;
+    pages->known = pages->lines_since = 0;
+    pages->old = pages->room;
+    pages->is_settled = 0;
+    pages->reached = pages->asked = first_point();
+    forget_long_pages(pages);
+    return 1;
 }
 
 /* ---- The list ---- */
@@ -154,6 +219,10 @@ static int meet_old_points(Pages *pages) {
         pages->points[pages->old].used != pages->reached.used) return 0;
     moved = pages->reached.page - (unsigned)pages->points[pages->old].page;
     if (moved && counts_odd_pages(document_of(pages))) return 0;
+    if (moved && (pages->old_reached.page >= 10 || (uint16_t)(pages->old_reached.page + moved) >= 10)) {
+        if (pages->has_fields) return 0; /* Other numbers get another digit now. */
+        pages->is_unsure = 1;
+    }
     count = pages->room - pages->old;
     memmove(pages->points + pages->known, pages->points + pages->old, count * sizeof *pages->points);
     for (number = pages->known; number < pages->known + count; ++number)
@@ -170,7 +239,7 @@ static int meet_old_points(Pages *pages) {
 
 /* Counts one line more. */
 static void count_line(Pages *pages) {
-    TextLine line;
+    int is_last;
     if (meet_old_points(pages)) return;
     if (pages->lines_since >= pages->spacing && pages->room) {
         if (pages->known == pages->old) thin_out(pages);
@@ -178,9 +247,8 @@ static void count_line(Pages *pages) {
         pages->lines_since = 0;
     }
     ++pages->lines_since;
-    line = line_from(&pages->breaker, pages->reached.place);
-    pass_line(pages, &line, &pages->reached);
-    if (!line.final) return;
+    is_last = count_over(pages, &pages->reached);
+    if (notice_fields(pages) || !is_last) return;
     pages->is_settled = 1;
     pages->total = pages->reached.page;
     pages->old = pages->room;
@@ -217,9 +285,8 @@ int pages_find(Pages *pages, const TextLine *line, int part, PagePoint *point) {
     *point = point_before(pages, place);
     if (!pages->is_settled && lines < 0) return 0;
     while (point->place < place) {
-        const TextLine before = line_from(&pages->breaker, point->place);
-        if (before.final || before.next > place) break;
-        pass_line(pages, &before, point);
+        const PagePoint before = *point;
+        if (count_over(pages, point) || point->place > place) { *point = before; break; }
     }
     pages->asked = *point;
     for (row = -rows_above(line); row < part; ++row) {
@@ -302,13 +369,25 @@ static void shorten_old_points(Pages *pages, uint32_t place) {
     pages->old = pages->room - count;
 }
 
+/* Moves the places where page numbers get more digits along with the text. */
+static void move_long_pages(Pages *pages, uint32_t from, uint32_t to, uint32_t added) {
+    int number;
+    for (number = 0; number < LONG_PAGES; ++number) {
+        uint32_t *place = &pages->long_pages[number];
+        if (*place == NEVER) continue;
+        if (*place >= to) *place += added;
+        else if (*place > from) *place = from;
+    }
+}
+
 void pages_edited(Pages *pages, uint32_t from, uint32_t behind, int is_typing) {
     const Document *document = document_of(pages);
     const uint32_t added = document->length - pages->length, old_end = pages->length - behind;
     uint32_t until;
     int is_asked_right;
-    lines_begin(&pages->breaker, document);
-    lines_begin(&pages->look_ahead, document);
+    notice_fields(pages);
+    move_long_pages(pages, from, old_end, added);
+    begin_breakers(pages, document);
     until = unchanged_until(pages, from, is_typing);
     if (sections_changed(pages, from, document->length - behind)) {
         const uint32_t start = start_of_section(document, from);

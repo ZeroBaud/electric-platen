@@ -14,7 +14,7 @@ enum { FOOTNOTE_NUMBER = 5, ANNOTATION_NUMBER = 4, SPECIAL_MARK_BYTE = 3, SPECIA
 /* ---- Small helpers ---- */
 
 /* A stretch of new text as a piece. Returns 0 without room. */
-static int make_piece(Piece *piece, const void *bytes, size_t length, unsigned letters, unsigned paragraphs) {
+int make_piece(Piece *piece, const void *bytes, size_t length, unsigned letters, unsigned paragraphs) {
     memset(piece, 0, sizeof *piece);
     if (!length) return 1;
     piece->place = store_add(bytes, length);
@@ -35,7 +35,7 @@ static int store_list(Piece *pieces, size_t count, StoredList *list) {
 }
 
 /* Turns UTF-8 into the document's code page. Returns the length, or -1 if a letter is missing there or it is too long. */
-static int to_code_page(const Document *document, const char *text, uint8_t *bytes, size_t room) {
+int to_code_page(const Document *document, const char *text, uint8_t *bytes, size_t room) {
     size_t length = 0;
     while (*text) {
         size_t size;
@@ -530,7 +530,7 @@ static int picture_text(const Document *document, const char *name, const char *
 }
 
 /* A format that differs from the usual one in a single property, or -1. */
-static int single_format(int table, int property, int value) {
+int single_format(int table, int property, int value) {
     FormatChange change;
     int number;
     change.kind = CHANGE_VALUES;

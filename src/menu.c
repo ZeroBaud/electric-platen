@@ -50,10 +50,10 @@ static const Item items_3[] = {
     {"&Annotation...", COMMAND_ANNOTATION, "Adds a remark with your mark on it", ""},
     {"&Picture...", COMMAND_PICTURE, "Puts a link to a picture here", ""},
     {"", COMMAND_NONE, "", ""},
-    {"Inde&x Entry...", COMMAND_NONE, "Marks words to be listed in the index", ""},
-    {"&Index...", COMMAND_NONE, "Makes or updates the index from the marked words", ""},
-    {"&Heading...", COMMAND_NONE, "Marks a paragraph for the table of contents", ""},
-    {"Table of &Contents...", COMMAND_NONE, "Makes or updates the list of headings", ""},
+    {"Inde&x Entry...", COMMAND_INDEX_ENTRY, "Marks words to be listed in the index", ""},
+    {"&Index...", COMMAND_INDEX, "Makes or updates the index from the marked words", ""},
+    {"&Heading...", COMMAND_HEADING, "Marks a paragraph for the table of contents", ""},
+    {"Table of &Contents...", COMMAND_CONTENTS, "Makes or updates the list of headings", ""},
 };
 static const Item items_4[] = {
     {"&Character...", COMMAND_CHARACTER, "Font, size, bold, italic, underline", ""},

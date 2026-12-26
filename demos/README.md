@@ -13,11 +13,13 @@ for this project. The names are short so they work on MS-DOS too.
 | `NEWSLET.DOC` | Sections, three columns and a linked picture; press Ctrl+L for Layout |
 | `HANDBOOK.DOC` | A table of contents, an index, and the marks they are made from |
 | `REPORT.DOC` | Footnotes, an annotation, a bookmark, page breaks, a header and a footer |
+| `SHOPBOOK.DOC` | The long one, 165 pages: contents, index, 141 notes, 22 tables, 21 linked pictures, columns, a wide page and its own `SHOPBOOK.STY` |
 
 `REPORT.DOC` now repeats its header on later pages and its footer on every page in Layout.
 Draft marks their source paragraphs with H/F; Format > Header/Footer edits them.
 
-`TYPEWRTR.SCR` is the newsletter's picture. For now a box marks its place.
+`TYPEWRTR.SCR` is the newsletter's picture. For now a box marks its place. `SHOPBOOK.DOC` uses it too,
+with `SPOOL.SCR` and `CHART.SCR`. Its text is made up, to test long and complicated documents.
 
 ```
 build/ep demos/NEWSLET.DOC

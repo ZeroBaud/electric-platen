@@ -1,6 +1,7 @@
 /* What the commands of the Insert menu do with the window: they open a box, change the document and show the result. */
 #include "file_box.h"
 #include "insert_boxes.h"
+#include "list_boxes.h"
 #include "window_parts.h"
 #include <string.h>
 #include <time.h>
@@ -142,6 +143,29 @@ static void file_command(Window *window, int is_picture, uint32_t from, uint32_t
     memory_free(path);
 }
 
+/* Insert > Index Entry. The selection stays on the same words. */
+static void index_entry_command(Window *window, uint32_t from, uint32_t to) {
+    const Backdrop backdrop = window_backdrop(window);
+    const uint32_t old_length = window->editor->document.length, anchor = window->anchor;
+    const int was_selecting = window->is_selecting;
+    uint32_t moved = 0;
+    const int result = index_entry_box(&backdrop, window->editor, &window->cursor, from, to, &moved);
+    show_insertion(window, result, old_length);
+    if (result != EDIT_DONE || !was_selecting) return;
+    window->anchor = anchor + moved;
+    window->is_selecting = 1;
+}
+
+/* Insert > Index and Table of Contents. */
+static void list_command(Window *window, int kind) {
+    const Backdrop backdrop = window_backdrop(window);
+    const uint32_t old_length = window->editor->document.length;
+    ListLook look;
+    if (!list_box(&backdrop, window->editor, kind, &look)) return;
+    redraw_all(window);
+    show_insertion(window, make_list(window->editor, &window->cursor, kind, &look, &window->pages), old_length);
+}
+
 void insert_command(Window *window, int command) {
     const Backdrop backdrop = window_backdrop(window);
     uint32_t from, to;
@@ -152,6 +176,14 @@ void insert_command(Window *window, int command) {
     case COMMAND_ANNOTATION: note_command(window, 1, to); break;
     case COMMAND_INSERT_FILE: file_command(window, 0, from, to); break;
     case COMMAND_PICTURE: file_command(window, 1, from, to); break;
+    case COMMAND_INDEX_ENTRY: index_entry_command(window, from, to); break;
+    case COMMAND_INDEX: list_command(window, LIST_INDEX); break;
+    case COMMAND_CONTENTS: list_command(window, LIST_CONTENTS); break;
+    case COMMAND_HEADING: {
+        const uint32_t old_length = window->editor->document.length;
+        show_insertion(window, heading_box(&backdrop, window->editor, &window->cursor, from, to), old_length);
+        break;
+    }
     case COMMAND_BOOKMARK: bookmark_command(window, from, to); break;
     case COMMAND_PAGE_NUMBERS: explain(window, page_numbers_box(&backdrop, window->editor, window->cursor, from, to)); break;
     }

@@ -8,7 +8,7 @@ typedef struct {
     const char *heading;        /* Starts a group, or NULL. */
     enum { FIELD_CHOICE, FIELD_CHECK, FIELD_TEXT } kind;
     const char *const *choices; /* Ends with NULL; NULL for a check box. */
-    char value[97];             /* 24 UTF-8 letters and a terminator; empty mixed values make no request. */
+    char value[181];            /* 60 DOS letters in UTF-8 plus a terminator; typing normally stops at 24. */
     int changed;
     int was_mixed;              /* The form sets this: the selected text didn't agree, so a check box has a third state. */
     int drops_list;             /* Position choices cycle; only Font and Size drop in Character. */

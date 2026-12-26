@@ -49,6 +49,23 @@ size_t style_key_length(const Style *style) {
     return length;
 }
 
+/* Word 5.5 mixes up the styles of a sheet that has both a key of one letter and another key starting with it, such as
+   N and NO: seen on 2026-12-25, the first style's number overwrote part of another style's formatting. */
+const char *style_key_problem(const StyleSheet *sheet, const Style *style) {
+    const size_t length = style_key_length(style);
+    int number;
+    if (!sheet || !length) return NULL;
+    for (number = 0; number < sheet->count; ++number) {
+        const Style *other = sheet->styles + number;
+        const size_t other_length = style_key_length(other);
+        if (other->code == style->code || !other_length) continue;
+        if (style_same_key(other->key, style->key)) return "Another style already uses this key.";
+        if (length != other_length && folded((unsigned char)*other->key) == folded((unsigned char)*style->key))
+            return "Word can't use two keys if one starts with the other.";
+    }
+    return NULL;
+}
+
 /* Compares definitions, ignoring structure padding and unused remark bytes. */
 int style_same(const Style *first, const Style *second) {
     return first->code == second->code && style_key_length(first) == style_key_length(second) && !memcmp(first->key, second->key, style_key_length(first)) &&

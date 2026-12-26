@@ -439,6 +439,28 @@ static int undo_change(Editor *editor) {
     return 1;
 }
 
+void join_last_change(Editor *editor) {
+    editor->current.with_previous = 1;
+    store_current(editor);
+}
+
+int take_back_change(Editor *editor) {
+    if (!undo_change(editor)) return 0;
+    editor->redo = NO_CHANGE;
+    editor->step_open = 0;
+    return 1;
+}
+
+void take_back_step(Editor *editor, uint32_t *cursor) {
+    edit_undo(editor, cursor);
+    editor->redo = NO_CHANGE;
+}
+
+void set_step_cursor(Editor *editor, uint32_t cursor) {
+    editor->current.cursor_after = cursor;
+    store_current(editor);
+}
+
 /* Replaces a stretch of the document and records it, or changes nothing. */
 static int apply(Editor *editor, const Replacement *edit, uint32_t cursor_before, uint32_t cursor_after, unsigned kind, int with_previous) {
     Document *document = &editor->document;

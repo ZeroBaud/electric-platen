@@ -268,7 +268,7 @@ const char *field_value(LineBreaker *breaker, uint32_t place, int letter) {
     if (letter < FIELD_PAGE || letter > FIELD_NOTE) return NULL;
     bytes = letters_shown_at(breaker, place, &length);
     if (length <= 3 || !(bytes[3] & 0x40)) return NULL;
-    if (letter == FIELD_PAGE) { /* Lines are broken as if the number had one digit. */
+    if (letter == FIELD_PAGE) {
         *breaker->field = 0;
         add_digits(breaker->field, breaker->page ? breaker->page : 1);
     } else if (letter == FIELD_DATE || letter == FIELD_TIME) write_clock(breaker->field, letter == FIELD_DATE);
@@ -279,11 +279,20 @@ const char *field_value(LineBreaker *breaker, uint32_t place, int letter) {
     return breaker->field;
 }
 
+/* The digits of the page number that is shown at a place. */
+static int page_columns(LineBreaker *breaker, uint32_t place) {
+    int digits = 1;
+    breaker->has_page_field = 1;
+    if (breaker->long_pages) while (digits <= LONG_PAGES && breaker->long_pages[digits - 1] <= place) ++digits;
+    return digits;
+}
+
 /* The columns a letter takes that isn't a tab. */
 static int letter_columns(LineBreaker *breaker, uint32_t place, int letter) {
     const char *value;
-    if (letter > FIELD_NOTE || letter == FIELD_PAGE) return 1;
+    if (letter > FIELD_NOTE) return 1;
     value = field_value(breaker, place, letter);
+    if (value && letter == FIELD_PAGE) return page_columns(breaker, place);
     return value ? (int)strlen(value) : 1;
 }
 

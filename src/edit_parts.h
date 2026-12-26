@@ -46,4 +46,13 @@ void read_section(const Document *document, size_t link, uint8_t *section);
 /* Puts links, and a format for the last section, in the place of others. The text stays. */
 typedef struct { uint32_t from; size_t first, removed, added; const Link *links; uint16_t final_section; } LinkChange;
 int change_links(Editor *editor, uint32_t cursor, const LinkChange *wanted, unsigned kind, int with_previous);
+void join_last_change(Editor *editor);   /* Makes it one undo step with the change before it. */
+int take_back_change(Editor *editor);    /* As if the last change, or part of a step, had never been. 0 without room. */
+void take_back_step(Editor *editor, uint32_t *cursor); /* The same for a whole step. */
+void set_step_cursor(Editor *editor, uint32_t cursor); /* Where Redo puts the cursor. */
+
+/* insert.c, for entries.c and lists.c too. */
+int make_piece(Piece *piece, const void *bytes, size_t length, unsigned letters, unsigned paragraphs);
+int to_code_page(const Document *document, const char *text, uint8_t *bytes, size_t room);
+int single_format(int table, int property, int value);
 #endif

@@ -42,6 +42,8 @@ typedef struct {
     int picture_rows, picture_width;   /* The box that stands for a picture, or 0. */
 } TextLine;
 
+enum { LONG_PAGES = 4 };
+
 /* Good until the document changes; then begin again. */
 typedef struct {
     TextReader text;
@@ -55,6 +57,10 @@ typedef struct {
     int section_width, section_height;
     int tab_columns;         /* Between the usual tab stops. */
     unsigned page;           /* The number that a page's field shows, or 0 while lines are measured. */
+    /* Where the pages 10, 100, 1000 and 10000 start, from the page count, or NULL: behind each of these places a page's
+       number has one digit more. */
+    const uint32_t *long_pages;
+    int has_page_field;      /* 1 once a line with a page's number was found. */
     char field[20];          /* The value of the field asked for last. */
 } LineBreaker;
 

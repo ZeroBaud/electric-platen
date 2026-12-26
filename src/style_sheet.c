@@ -644,9 +644,7 @@ StyleSheet *style_sheet_change(const StyleSheet *sheet, const Style *style, int 
             *problem = "Use printable keys without spaces."; return NULL;
         }
         if (length && (!existing || !style_same_key(existing->key, style->key)))
-            for (number = 0; number < sheet->count; ++number) if (sheet->styles[number].code != code && style_same_key(sheet->styles[number].key, style->key)) {
-                *problem = "Another style already uses this key."; return NULL;
-            }
+            if ((*problem = style_key_problem(sheet, style)) != NULL) return NULL;
     } else if (!existing) { *problem = "Choose a style to delete."; return NULL; }
     count = sheet->count + (style ? !existing : -1);
     if (count > MOST_STYLES) { *problem = "The style sheet has more than 1000 records."; return NULL; }

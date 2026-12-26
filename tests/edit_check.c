@@ -4,6 +4,7 @@
  * With "full" the disk is expected to be full now and then: an edit may be refused, but must then change nothing. */
 #include "../src/codepage.h"
 #include "../src/edit.h"
+#include "../src/entries.h"
 #include "../src/insert.h"
 #include "../src/memory.h"
 #include "../src/settings.h"
@@ -109,7 +110,7 @@ static const char *random_format(Editor *editor, uint32_t cursor) {
     for (number = 0; number < MOST_PROPERTIES; ++number) values[number] = MIXED;
     if (letters) values[property] = property == SIZE_HALF_POINTS ? 1 + (int)random_below(255) :
         property == RAISED_HALF_POINTS ? (int)random_below(256) - 128 : (int)random_below(2);
-    else values[property] = property >= INDENT_LEFT && property <= SPACE_AFTER ? 300 * (int)random_below(8) : 1; /* Few different ones, as below. */
+    else values[property] = property >= INDENT_LEFT && property <= SPACE_AFTER ? 300 * (int)random_below(5) : 1; /* Few different ones, as below. */
     if (letters) edit_letter_values(editor, from, to, before); else edit_paragraph_values(editor, from, to, before);
     result = letters ? edit_format_letters(editor, cursor, from, to, values) : edit_format_paragraphs(editor, cursor, from, to, values);
     if (result == EDIT_STYLED) return NULL;
@@ -287,6 +288,54 @@ static int delete_near_link(Editor *editor, uint32_t *cursor) {
     return result;
 }
 
+/* Marks words or headings, or makes a list. Making the same list again must change nothing. */
+static const char *random_list(Editor *editor, uint32_t *cursor) {
+    static const char *const words[] = {"Apple", "apple", "Pear: green", "Zoo; big", "banana"};
+    const uint32_t before = document_sum(&editor->document, 1);
+    const unsigned action = random_below(8);
+    const int kind = (int)random_below(2);
+    const char *problem = NULL;
+    uint32_t from, to, moved, made;
+    ListLook look;
+    Pages pages;
+    int result, has_list;
+    random_stretch(editor, *cursor, &from, &to);
+    if (action == 0) { /* A mark typed by hand, which may be empty or never end. */
+        static const char *const typed[] = {".i.;", ".i.: ;", ".c.;", ".c.::;", ".i.\"open", ".c.\"", ".i.a:;", ".i..i.b;"};
+        const char *letter = typed[random_below(8)];
+        int values[MOST_PROPERTIES], number;
+        for (number = 0; number < MOST_PROPERTIES; ++number) values[number] = MIXED;
+        values[HIDDEN] = 1;
+        from = *cursor;
+        for (result = EDIT_DONE; *letter && result == EDIT_DONE; ++letter) result = edit_letter(editor, cursor, (uint32_t)*letter);
+        if (result == EDIT_DONE && *cursor > from) result = edit_format_letters(editor, *cursor, from, *cursor, values);
+        return result == EDIT_NO_ROOM ? "a typed mark ran out of room" : NULL;
+    }
+    if (action < 3) result = mark_index_entry(editor, cursor, from, words[random_below(5)], random_below(2) ? "" : words[random_below(5)], &moved, &problem);
+    else if (action < 6) result = set_heading_level(editor, cursor, from, to, (int)random_below(5), &problem);
+    else {
+        look.numbers = (int)random_below(4);
+        look.indent = 144 * (int)random_below(3); /* Few different ones, as above. */
+        look.capitals = (int)random_below(2);
+        look.at_end = (int)random_below(2);
+        if (kind == LIST_INDEX && look.numbers == NUMBERS_NONE) look.numbers = NUMBERS_COMMA;
+        memset(&pages, 0, sizeof pages);
+        pages_begin(&pages, &editor->document);
+        result = make_list(editor, cursor, kind, &look, &pages);
+        if (result == EDIT_DONE && !disk_is_full) {
+            made = document_sum(&editor->document, 0);
+            if (!marked_entries(editor, kind, &has_list) || !has_list) problem = "the list isn't found again";
+            else if (make_list(editor, cursor, kind, &look, &pages) != EDIT_DONE) problem = "the list can't be made again";
+            else if (made != document_sum(&editor->document, 0)) problem = "the list isn't the same the second time";
+        }
+        pages_free(&pages);
+        if (problem) return problem;
+    }
+    if (result == EDIT_NO_ROOM) return document_sum(&editor->document, 1) != before ? "a refused list changed the document" : "a list ran out of room";
+    if (result != EDIT_DONE && document_sum(&editor->document, 1) != before) return "a refused mark changed the document";
+    return result < 0 && result != EDIT_BLOCKED && result != EDIT_WRONG_LETTER ? "marking went wrong" : NULL;
+}
+
 static const char *random_step(void) {
     const int which = (int)random_below(2);
     Editor *editor = &editors[which];
@@ -303,6 +352,7 @@ static const char *random_step(void) {
     else if (action < 91) return random_format(editor, *cursor);
     else if (action < 96) return random_clip(editor, cursor);
     else if (action < 97 && random_below(4) == 1) return random_insert(editor, cursor);
+    else if (action < 97 && random_below(4) == 2) return random_list(editor, cursor);
     else if (action < 97 && !random_below(4)) return random_below(9) ? random_layout(editor, *cursor) : random_style(editor, *cursor);
     else { *cursor = random_place(&editor->document); edit_cursor_moved(editor); }
     return result == EDIT_NO_ROOM ? "edit ran out of room" : result < 0 && result != EDIT_BLOCKED ? "unexpected refusal" : NULL;
@@ -317,7 +367,7 @@ static const char *refused_step(void) {
     problem = random_step();
     if (!problem || !(strstr(problem, "room") || strstr(problem, "refused"))) return problem;
     ++refusals;
-    if (strstr(problem, "pasting back")) return NULL; /* The cut before it went well. */
+    if (strstr(problem, "pasting back") || strstr(problem, "typed mark")) return NULL; /* What came before it went well. */
     for (which = 0; which < 2; ++which) if (sums[which] != document_sum(&editors[which].document, 1)) return "a refused edit changed the document";
     return NULL;
 }

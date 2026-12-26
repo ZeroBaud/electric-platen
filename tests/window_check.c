@@ -15,7 +15,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { HEIGHT = 25, WIDTH = 80, KEYS = 6000 };
+enum { HEIGHT = 25, WIDTH = 80 };
+static long keys_wanted = 6000; /* A long document gets fewer, and no search for its words: that would take minutes. */
+static int finds_words = 1;
 static struct { uint32_t letter; Colors colors; } cells[HEIGHT + 1][WIDTH], remembered[HEIGHT + 1][WIDTH];
 static int height = HEIGHT, step, keys_pressed, wrong, list_keys;
 static int cursor_row, cursor_column, remembered_row, remembered_column;
@@ -118,6 +120,8 @@ static int find_word(TextReader *reader, const uint32_t *word, int length, uint3
     for (candidate = *place; candidate < limit; ++candidate) {
         uint32_t scan = candidate;
         int matched = 0;
+        const int first = text_byte(reader, candidate); /* Most places are out at once, without asking for their format. */
+        if (first < 32 || folded(letter_from_byte((uint8_t)first, checked_document->code_page)) != folded(word[0])) continue;
         while (scan < limit && matched < length) {
             size_t size;
             const uint8_t *bytes;
@@ -190,10 +194,10 @@ int screen_key_waiting(void) { return step == 0 && rand() % 8 == 0; }
 
 /* A random key, then two changes of height, over and over. */
 uint32_t screen_key(void) {
-    if (keys_pressed > KEYS) return 'n'; /* To the question whether to save. */
-    if (step == 2) { compare_screens(); check_text_rows(); }
+    if (keys_pressed > keys_wanted) return 'n'; /* To the question whether to save. */
+    if (step == 2) { compare_screens(); if (finds_words) check_text_rows(); }
     if (step == 0 || step == 2) {
-        if (keys_pressed == KEYS) return keys_pressed++, 17; /* Ctrl+Q */
+        if (keys_pressed == keys_wanted) return keys_pressed++, 17; /* Ctrl+Q */
         ++keys_pressed;
         step = 3;
         last_key = random_key();
@@ -232,6 +236,7 @@ int main(int argument_count, char **arguments) {
         store_close();
         return 1;
     }
+    if (argument_count > 3) { keys_wanted = atol(arguments[3]); finds_words = 0; }
     srand(argument_count > 2 ? (unsigned)atoi(arguments[2]) : 7);
     document.cannot_save = NULL; /* Else a box about it would be the first thing on the screen. */
     editor_begin(&editor, &document);
@@ -241,6 +246,6 @@ int main(int argument_count, char **arguments) {
     clipping_free();
     formats_close();
     store_close();
-    printf("%s: %d keys, %d screens wrong, %d text checks wrong\n", arguments[1], KEYS, wrong, wrong_text);
+    printf("%s: %ld keys, %d screens wrong, %d text checks wrong\n", arguments[1], keys_wanted, wrong, wrong_text);
     return wrong || wrong_text || memory_in_use();
 }
