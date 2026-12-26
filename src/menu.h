@@ -16,8 +16,10 @@ enum { OTHER_LABEL = 3 }; /* For menu_run(): usable, but the command does its op
 void menu_bar_draw(void);
 /* The menu a key opens: F10 or Alt alone selects the bar, Alt and a letter opens a menu. -1 for other keys. */
 int menu_for_key(uint32_t key);
+int menu_under_mouse(void); /* The menu whose title is there, or -1. */
 /* Lets the user choose; draws over the document. `usable[command]` is 0 for nothing to do now, 1 for usable,
    or 2 for usable and switched on (shown with a mark). Unavailable commands show their reason.
+   With KEY_MOUSE it begins at the title under the mouse.
    `redraw(context)` puts the document back when another menu opens. COMMAND_NONE if they left. */
 int menu_run(uint32_t first_key, const int *usable, void (*redraw)(void *context), void *context);
 #endif

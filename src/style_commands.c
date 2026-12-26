@@ -1,6 +1,7 @@
 /* Attach Style Sheet, Apply Style, Record Style and Define Styles, with the questions about saving a changed sheet. */
 #include "window_parts.h"
 #include "box.h"
+#include "drop_list.h"
 #include "folder.h"
 #include "paragraph_boxes.h"
 #include "style_boxes.h"
@@ -272,13 +273,50 @@ static void record_style(Window *window, int is_plain) {
 
 /* ---- Applying and defining ---- */
 
-/* Lets the user pick a style from the list, beginning at that of the cursor's paragraph. */
-static void apply_style(Window *window) {
+/* What the user may type in the list below. */
+static const StyleSheet *listed_sheet;
+static int is_listed_key(int field, const char *key) { (void)field; return style_find_key(listed_sheet, key) != NULL; }
+
+/* Drops the list of styles from the status line. Returns the chosen one's number, or -1. */
+static int drop_styles(Window *window, const StyleSheet *sheet, int present) {
+    const int width = window->width < 100 ? 22 : 30; /* Of the field with its label. */
+    char *texts = memory_resize(NULL, (size_t)(sheet->count + 1) * LINE_ROOM);
+    const char **entries = memory_resize(NULL, (size_t)(sheet->count + 1) * sizeof *entries);
+    int number, selected = 0, code = -1;
+    if (texts && entries) {
+        char *chosen = texts + (size_t)sheet->count * LINE_ROOM;
+        for (number = 0; number < sheet->count; ++number) {
+            const Style *style = &sheet->styles[number];
+            char *text = texts + (size_t)number * LINE_ROOM;
+            entries[number] = text;
+            style_name(style->code, text);
+            strcat(text, " (");
+            strcat(text, style->key);
+            strcat(text, ") ");
+            style_remark(sheet, style, text + strlen(text), STYLE_REMARK * 3 + 1);
+            if (style->code == present) selected = number;
+        }
+        entries[number] = NULL;
+        listed_sheet = sheet;
+        if (drop_list(window->status_row, 50, width - 6, entries, selected, chosen, DROP_STYLES, is_listed_key) == 1) {
+            const Style *typed = style_find_key(sheet, chosen);
+            for (number = 0; number < sheet->count; ++number) if (!strcmp(chosen, entries[number])) code = sheet->styles[number].code;
+            if (code < 0 && typed) code = typed->code;
+        }
+    } else window->message = problem_text(EDIT_NO_ROOM);
+    memory_free(texts);
+    memory_free(entries);
+    return code;
+}
+
+/* Lets the user pick a style from the box or the status line's list, beginning at that of the cursor's paragraph. */
+static void apply_style(Window *window, int drops_list) {
     const Backdrop backdrop = window_backdrop(window);
     uint32_t from, to;
     int result;
-    const int code = style_list_box(&backdrop, "Apply Style", styles_sheet(window->editor->document.shown_sheet),
-                                    edit_paragraph_style(window->editor, window->cursor));
+    const StyleSheet *sheet = styles_sheet(window->editor->document.shown_sheet);
+    const int present = edit_paragraph_style(window->editor, window->cursor);
+    const int code = drops_list && sheet->count ? drop_styles(window, sheet, present) : style_list_box(&backdrop, "Apply Style", sheet, present);
     redraw_all(window);
     if (code < 0) return;
     selection_range(window, &from, &to);
@@ -426,6 +464,6 @@ void styles_command(Window *window, int command) {
     }
     if (command == COMMAND_DEFINE_STYLES) define_styles(window);
     else if (command == COMMAND_RECORD_STYLE) record_style(window, 0);
-    else apply_style(window);
+    else apply_style(window, command == COMMAND_NONE);
     if (is_lent) styles_drop_unused(editor, &window->cursor);
 }

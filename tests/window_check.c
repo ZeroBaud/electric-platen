@@ -7,6 +7,7 @@
 #include "../src/word_file.h"
 #include "../src/text_file.h"
 
+#include "../src/mouse.h"
 #include "../src/utf8.h"
 #include "../src/store.h"
 #include "../src/codepage.h"
@@ -192,6 +193,32 @@ static void check_text_rows(void) {
 /* Lets the program count pages for a while; before the screens are compared, until it is done. */
 int screen_key_waiting(void) { return step == 0 && rand() % 8 == 0; }
 
+/* The mouse needs nothing here, and a held button repeats at once. */
+void screen_use_mouse(int wanted) { (void)wanted; }
+int screen_key_within(int ticks) { (void)ticks; return 1; }
+
+/* Something random that a mouse does to the text, ruler, scroll bars or the ribbon's buttons, but not what opens a box. */
+static uint32_t random_mouse(void) {
+    static int is_down;
+    const int choice = rand() % 10;
+    memset(&mouse, 0, sizeof mouse);
+    mouse.button = 1;
+    mouse.row = 3 + rand() % (HEIGHT - 5);
+    mouse.column = rand() % 4 ? rand() % WIDTH : WIDTH - 1;
+    if (choice < 2) mouse.kind = rand() % 2 ? MOUSE_WHEEL_UP : MOUSE_WHEEL_DOWN;
+    else if (is_down) {
+        mouse.kind = choice < 6 ? MOUSE_MOVE : MOUSE_RELEASE;
+        if (mouse.kind == MOUSE_RELEASE) is_down = 0;
+    } else {
+        mouse.kind = MOUSE_PRESS;
+        is_down = 1;
+        mouse.shift = choice == 9;
+        mouse.double_click = choice == 8 && mouse.row > 3;
+        if (choice == 7) { mouse.row = 1; mouse.column = WIDTH - 28 + rand() % 28; }
+    }
+    return KEY_MOUSE;
+}
+
 /* A random key, then two changes of height, over and over. */
 uint32_t screen_key(void) {
     if (keys_pressed > keys_wanted) return 'n'; /* To the question whether to save. */
@@ -200,7 +227,7 @@ uint32_t screen_key(void) {
         if (keys_pressed == keys_wanted) return keys_pressed++, 17; /* Ctrl+Q */
         ++keys_pressed;
         step = 3;
-        last_key = random_key();
+        last_key = rand() % 4 ? random_key() : random_mouse();
         if (last_key == KEY_F2 || last_key == KEY_F4) list_keys = 1 + rand() % 4;
         return last_key;
     }

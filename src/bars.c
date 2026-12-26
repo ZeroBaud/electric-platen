@@ -45,8 +45,7 @@ void place_bars(Window *window) {
     window->text_left = 1 + (room - window->text_width) / 2;
 }
 
-/* Finds how long a scroll bar's thumb is and where it stands, from 0. No length if everything is visible. */
-static int find_thumb(uint32_t total, uint32_t visible, uint32_t first, int track, int *length) {
+int find_thumb(uint32_t total, uint32_t visible, uint32_t first, int track, int *length) {
     uint32_t hidden;
     *length = 0;
     if (total <= visible || track <= 0) return 0;
@@ -141,12 +140,12 @@ static void paint_button(int row, int column, uint32_t letter, int is_on) {
 }
 
 /* Draws the fields with the font and its size. */
-static void paint_font(const Window *window, const int *values) {
+static void paint_font(Window *window, const int *values) {
     const int row = window->ribbon_row;
     char text[FONT_LABEL_ROOM];
     int width;
     font_label(text, values[FONT_NUMBER]);
-    width = ribbon_font_width(window, text);
+    window->shown_font_width = width = ribbon_font_width(window, text);
     screen_write(row, FONT_LABEL, "Font", 4, color_for(COLOR_RIBBON));
     paint_field(row, FONT_BOX, width + 1, text);
     screen_write(row, FONT_BOX + width + 4, "Size", 4, color_for(COLOR_RIBBON));
@@ -180,6 +179,19 @@ void paint_ribbon(Window *window) {
         paint_button(window->ribbon_row, window->width - ALIGNMENT_BUTTONS + button * 3, alignments[button], button == alignment);
     for (button = 0; button < 3; ++button)
         paint_button(window->ribbon_row, window->width - LOOK_BUTTONS + button * 4, (unsigned char)"BIU"[button], (int)(letters >> button & 1));
+}
+
+int bar_part_under_mouse(const Window *window) {
+    const int row = window->ribbon_row, width = window->shown_font_width;
+    int button;
+    if (window->has_status_bar && mouse_inside(window->status_row, STYLE_LABEL, 1, window->width < 100 ? 22 : 30)) return ON_STYLE;
+    if (mouse_inside(window->title_row, window->width - 4, 1, 3)) return ON_CLOSE;
+    if (!window->has_ribbon || mouse.row != row) return ON_NOTHING;
+    if (mouse_inside(row, FONT_LABEL, 1, width + 7)) return ON_FONT;
+    if (mouse_inside(row, FONT_BOX + width + 4, 1, 17)) return ON_SIZE;
+    for (button = 0; button < 3; ++button) if (mouse_inside(row, window->width - LOOK_BUTTONS + button * 4, 1, 3)) return ON_BOLD + button;
+    for (button = 0; button < 4; ++button) if (mouse_inside(row, window->width - ALIGNMENT_BUTTONS + button * 3, 1, 3)) return ON_ALIGNMENT + button;
+    return ON_NOTHING;
 }
 
 /* ---- The ruler ---- */

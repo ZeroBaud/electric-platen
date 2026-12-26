@@ -1,5 +1,6 @@
 /* Fixed menu contents and keyboard navigation; no document storage lives here. */
 #include "menu.h"
+#include "mouse.h"
 #include "properties.h"
 #include "screen.h"
 #include "colors.h"
@@ -270,55 +271,105 @@ static int next_item(int number, int chosen, int direction) {
     return chosen;
 }
 
+int menu_under_mouse(void) {
+    int rows, columns, number;
+    screen_size(&rows, &columns);
+    for (number = 0; number < 7; ++number)
+        if (mouse_inside(0, menu_column(number, columns), 1, label_width(menus[number].label))) return number;
+    return -1;
+}
+
+/* What the user is looking at in the menus. */
+typedef struct { int number, chosen, opened, is_held, left, width; } MenuState;
+enum { MOUSE_NOTHING, MOUSE_ITEM, MOUSE_MENU, MOUSE_CHOICE, MOUSE_LEAVE };
+
+/* Follows the mouse: a press or a held drag opens menus and marks items, and letting go chooses. */
+static int menu_mouse(MenuState *state) {
+    const Menu *menu = &menus[state->number];
+    const int title = menu_under_mouse(), item = mouse_inside(1, state->left, menu->count, state->width) ? mouse.row - 1 : -1;
+    const int is_item = state->opened && item >= 0 && *menu->items[item].label;
+    const int was_held = state->is_held;
+    int result = MOUSE_NOTHING;
+    if (mouse.button != 1) return MOUSE_NOTHING;
+    if (mouse.kind == MOUSE_PRESS) {
+        if (title < 0 && (!state->opened || item < 0)) return MOUSE_LEAVE;
+        state->is_held = 1;
+    }
+    if (mouse.kind == MOUSE_RELEASE) state->is_held = 0;
+    if (title >= 0) {
+        if ((title == state->number && state->opened) || mouse.kind == MOUSE_RELEASE || !state->is_held) return MOUSE_NOTHING;
+        state->number = title;
+        state->opened = 1;
+        state->chosen = next_item(title, -1, 1);
+        return MOUSE_MENU;
+    }
+    if (!state->opened) return MOUSE_NOTHING;
+    if ((was_held || state->is_held) && is_item && item != state->chosen) { state->chosen = item; result = MOUSE_ITEM; }
+    if (mouse.kind != MOUSE_RELEASE) return result;
+    if (item < 0) return MOUSE_LEAVE;
+    return was_held && is_item ? MOUSE_CHOICE : result;
+}
+
 /* Navigate the fixed menus and return only an enabled command. */
 int menu_run(uint32_t first_key, const int *usable, void (*redraw)(void *), void *context) {
-    int number = menu_for_key(first_key), chosen, opened, repaint = 1, left = 0, width = 0;
-    if (number < 0) return COMMAND_NONE;
-    opened = first_key > KEY_ALT && first_key < KEY_ALT + 128;
-    chosen = next_item(number, -1, 1);
+    int repaint = 1, asked;
+    MenuState state;
+    state.number = first_key == KEY_MOUSE ? menu_under_mouse() : menu_for_key(first_key);
+    if (state.number < 0) return COMMAND_NONE;
+    state.is_held = first_key == KEY_MOUSE;
+    state.opened = state.is_held || (first_key > KEY_ALT && first_key < KEY_ALT + 128);
+    state.chosen = next_item(state.number, -1, 1);
+    state.left = state.width = 0;
     for (;;) {
         uint32_t key;
         int direct, index;
         if (repaint) {
             redraw(context);
-            draw_bar(number);
+            draw_bar(state.number);
             screen_cursor(-1, 0);
-            if (opened) {
-                items_area(number, usable, &left, &width);
-                draw_panel(left, menus[number].count + 1, width);
+            if (state.opened) {
+                items_area(state.number, usable, &state.left, &state.width);
+                draw_panel(state.left, menus[state.number].count + 1, state.width);
             }
             repaint = 0;
         }
-        if (opened) draw_items(number, chosen, left, width, usable);
+        if (state.opened) draw_items(state.number, state.chosen, state.left, state.width, usable);
         else draw_help(NULL, usable);
         screen_show();
-        key = screen_key();
+        do {
+            key = screen_key();
+            asked = key == KEY_MOUSE ? menu_mouse(&state) : MOUSE_NOTHING;
+        } while (key == KEY_MOUSE && asked == MOUSE_NOTHING);
+        if (asked == MOUSE_LEAVE) return COMMAND_NONE;
+        if (asked == MOUSE_MENU) repaint = 1;
+        if (asked == MOUSE_CHOICE && available(&menus[state.number].items[state.chosen], usable)) return menus[state.number].items[state.chosen].command;
+        if (key == KEY_MOUSE) continue;
         if (key == 27 || key == KEY_F10) return COMMAND_NONE;
         if (key == KEY_RESIZED) { repaint = 1; continue; }
         direct = key > KEY_ALT && key < KEY_ALT + 128 ? menu_for_key(key) : -1;
         if (key == KEY_LEFT || key == KEY_RIGHT || direct >= 0) {
-            if (direct == number && opened) continue;
-            number = direct >= 0 ? direct : (number + (key == KEY_LEFT ? 6 : 1)) % 7;
-            chosen = next_item(number, -1, 1);
-            if (direct >= 0) opened = 1;
+            if (direct == state.number && state.opened) continue;
+            state.number = direct >= 0 ? direct : (state.number + (key == KEY_LEFT ? 6 : 1)) % 7;
+            state.chosen = next_item(state.number, -1, 1);
+            if (direct >= 0) state.opened = 1;
             repaint = 1;
         } else if (key == KEY_UP || key == KEY_DOWN) {
-            if (opened) chosen = next_item(number, chosen, key == KEY_UP ? -1 : 1);
-            else if (key == KEY_DOWN) { opened = 1; repaint = 1; }
+            if (state.opened) state.chosen = next_item(state.number, state.chosen, key == KEY_UP ? -1 : 1);
+            else if (key == KEY_DOWN) { state.opened = 1; repaint = 1; }
         } else if (key == 13 || key == 10) {
-            if (!opened) { opened = 1; repaint = 1; }
-            else if (available(&menus[number].items[chosen], usable)) return menus[number].items[chosen].command;
+            if (!state.opened) { state.opened = 1; repaint = 1; }
+            else if (available(&menus[state.number].items[state.chosen], usable)) return menus[state.number].items[state.chosen].command;
         } else if (key < 128) {
-            if (!opened) {
+            if (!state.opened) {
                 for (index = 0; index < 7; ++index)
                     if (shortcut(menus[index].label) == lower_letter(key)) {
-                        number = index; opened = 1; repaint = 1;
-                        chosen = next_item(number, -1, 1); break;
+                        state.number = index; state.opened = 1; repaint = 1;
+                        state.chosen = next_item(state.number, -1, 1); break;
                     }
-            } else for (index = 0; index < menus[number].count; ++index)
-                if (*menus[number].items[index].label && shortcut(menus[number].items[index].label) == lower_letter(key)) {
-                    if (available(&menus[number].items[index], usable)) return menus[number].items[index].command;
-                    chosen = index;
+            } else for (index = 0; index < menus[state.number].count; ++index)
+                if (*menus[state.number].items[index].label && shortcut(menus[state.number].items[index].label) == lower_letter(key)) {
+                    if (available(&menus[state.number].items[index], usable)) return menus[state.number].items[index].command;
+                    state.chosen = index;
                 }
         }
     }

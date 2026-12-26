@@ -29,7 +29,7 @@ static void begin_lines(Window *window, int is_typing) {
 
 static void forget_rows(Window *window) {
     int number;
-    for (number = 0; number < window->row_count; ++number) window->rows[number].is_known = 0;
+    for (number = 0; number <= window->row_count; ++number) window->rows[number].is_known = 0;
 }
 
 /* Finds the lines again if page numbers got more or fewer digits. */
@@ -250,6 +250,86 @@ static void show_cursor_line(Window *window) {
     show_rows_above(window);
 }
 
+/* Finds the cursor's row after the mouse moved the text. Out of sight its line is kept behind the visible ones, for the bars. */
+static void find_scrolled_cursor(Window *window) {
+    Row *own = &window->rows[window->row_count];
+    PagePoint point;
+    TextLine line;
+    window->cursor_row = find_cursor_row(window);
+    if (window->cursor_row >= 0) return;
+    window->cursor_row = window->row_count;
+    if (own->is_known && own->page && is_on_line(&own->line, window->cursor)) return;
+    line = line_from(&window->breaker, line_containing(&window->breaker, window->cursor));
+    if (pages_find(&window->pages, &line, 0, &point)) pages_enter_row(&window->pages, &line, 0, &point);
+    else memset(&point, 0, sizeof point);
+    set_row(own, &line, 0, 0, &point);
+}
+
+/* Goes back to the cursor. */
+static void end_scrolling(Window *window) {
+    if (!window->is_scrolled) return;
+    window->is_scrolled = 0;
+    show_cursor_line(window);
+}
+
+void begin_scrolling(Window *window) { window->is_scrolled = 1; }
+
+/* Makes a row that is visible now the first one. */
+static void begin_at_row(Window *window, int number) {
+    const Row *row = &window->rows[number];
+    window->top = row->line.start;
+    window->top_part = row->part;
+    window->top_is_rule = row->is_page_rule;
+    lay_out(window);
+}
+
+/* How many rows are empty, below the end of the text. */
+static int empty_rows(const Window *window) {
+    int count = 0;
+    while (count < window->row_count && window->rows[window->row_count - 1 - count].is_empty) ++count;
+    return count;
+}
+
+/* The end of the text goes no higher than the last row. */
+void scroll_rows(Window *window, int rows) {
+    begin_scrolling(window);
+    if (rows < 0) { top_back(window, -rows); lay_out(window); }
+    while (rows > 0 && !empty_rows(window)) {
+        const Row *last = &window->rows[window->row_count - 1];
+        const int step = rows < window->row_count ? rows : window->row_count - 1;
+        if (last->line.final && last->part == rows_below(&last->line)) break;
+        begin_at_row(window, step);
+        rows -= step;
+        if (empty_rows(window)) { top_back(window, empty_rows(window)); lay_out(window); }
+    }
+}
+
+void scroll_columns(Window *window, int first) {
+    const int last = window->page_width - window->text_width;
+    int number;
+    if (first > last) first = last;
+    if (first < 0) first = 0;
+    if (first == window->first_column) return;
+    begin_scrolling(window);
+    window->first_column = first;
+    for (number = 0; number < window->row_count; ++number) window->rows[number].painted_at = -1;
+    paint_empty_window(window);
+}
+
+/* The bar measures the text in bytes, so the text goes to the line at that share of it. */
+void scroll_to_thumb(Window *window, int thumb) {
+    const int travel = window->row_count - 2 - window->shown_thumb_length;
+    const uint32_t length = window->editor->document.length;
+    begin_scrolling(window);
+    window->top = thumb >= travel ? length : thumb ? length / (uint32_t)travel * (uint32_t)thumb : 0;
+    window->top = line_containing(&window->breaker, window->top);
+    window->top_part = window->top ? 0 : -32767;
+    window->top_is_rule = 0;
+    if (thumb >= travel) top_back(window, window->row_count - 1);
+    lay_out(window);
+    if (empty_rows(window)) { top_back(window, empty_rows(window)); lay_out(window); }
+}
+
 /* The column of a place on a line. */
 static int column_of(Window *window, const TextLine *line, uint32_t place) {
     uint32_t scan;
@@ -260,8 +340,7 @@ static int column_of(Window *window, const TextLine *line, uint32_t place) {
     return WALK_COLUMN(&walk);
 }
 
-/* The place on a line that is nearest to a column. */
-static uint32_t place_at_column(Window *window, const TextLine *line, int wanted) {
+uint32_t place_at_column(Window *window, const TextLine *line, int wanted) {
     TextReader *text = &window->breaker.text;
     uint32_t place = line->start, limit = line->end;
     LineWalk walk;
@@ -328,10 +407,11 @@ static void draw_window(Window *window) {
     int column, tries = 0;
     do { /* Finding the lines can count pages, and that can change the lines. */
         follow_page_numbers(window);
-        show_cursor_line(window);
+        if (window->is_scrolled) { lay_out(window); find_scrolled_cursor(window); }
+        else show_cursor_line(window);
     } while (window->pages.has_moved && ++tries < 4);
     column = column_of(window, &window->rows[window->cursor_row].line, window->cursor);
-    show_cursor_column(window, column);
+    if (!window->is_scrolled) show_cursor_column(window, column);
     paint_ribbon(window);
     paint_title(window);
     paint_ruler(window);
@@ -339,7 +419,9 @@ static void draw_window(Window *window) {
     paint_scroll_bars(window);
     paint_status(window, column);
     paint_message(window, window->message ? window->message : usual_message);
-    screen_cursor(window->text_top + window->cursor_row, window->text_left + column - window->first_column);
+    column -= window->first_column;
+    screen_cursor(window->cursor_row < window->row_count && column >= 0 && column < window->text_width ?
+                  window->text_top + window->cursor_row : -1, window->text_left + column);
     screen_show();
 }
 
@@ -350,11 +432,11 @@ static int arrange_window(Window *window) {
     Row *rows;
     int number;
     place_bars(&placed);
-    rows = memory_resize(window->rows, (size_t)placed.row_count * sizeof *rows);
+    rows = memory_resize(window->rows, ((size_t)placed.row_count + 1) * sizeof *rows);
     if (!rows) return 0;
     placed.rows = rows;
     *window = placed;
-    memset(rows, 0, (size_t)window->row_count * sizeof *rows);
+    memset(rows, 0, ((size_t)window->row_count + 1) * sizeof *rows);
     for (number = 0; number < window->row_count; ++number) rows[number].painted_at = -1;
     window->cursor_row = 0;
     begin_lines(window, 0);
@@ -400,7 +482,7 @@ void show_from_start(Window *window) {
     window->top_part = -32767; /* From its first row, whatever that is. */
     window->top_is_rule = 0;
     pages_begin(&window->pages, &window->editor->document);
-    window->is_selecting = window->first_column = 0;
+    window->is_selecting = window->first_column = window->is_scrolled = 0;
     window->wanted_column = -1;
     if (!resize_window(window)) forget_rows(window);
 }
@@ -668,7 +750,7 @@ static void clipping_key(Window *window, uint32_t key) {
 }
 
 /* Switches a property on if any of the selected letters hasn't got it, and else off. */
-static void toggle_letters(Window *window, int property) {
+void toggle_letters(Window *window, int property) {
     int values[MOST_PROPERTIES], common[MOST_PROPERTIES], number;
     uint32_t from, to;
     selection_range(window, &from, &to);
@@ -736,27 +818,12 @@ static void use_printer_box(Window *window) {
     redraw_all(window);
 }
 
-/* Opens the menus. Returns the key that does the same as the chosen command, or KEY_NONE. */
-static uint32_t use_menu(Window *window, uint32_t key) {
+/* Carries out a command. Returns the key that does it, if there is one, instead. */
+static uint32_t use_command(Window *window, int command) {
     static const uint8_t keys[COMMANDS] = {0, 19, 17, 26, 25, 0, 0, 24, 3, 22, 1, 0, 0, 0, 14, 15, 0};
-    int usable[COMMANDS], command;
-    const int note = note_around(window->editor, window->cursor);
     uint32_t from, to;
-    for (command = 0; command < COMMANDS; ++command) usable[command] = command != COMMAND_NONE;
-    usable[COMMAND_CUT] = usable[COMMAND_COPY] = selection_range(window, &from, &to);
-    usable[COMMAND_UNDO] = window->editor->done != NO_CHANGE;
-    usable[COMMAND_REDO] = window->editor->redo != NO_CHANGE;
-    usable[COMMAND_PASTE] = edit_can_paste();
-    usable[COMMAND_SELECT_ALL] = window->editor->document.length > 0;
-    usable[COMMAND_RULER] += window->has_ruler;
-    usable[COMMAND_RIBBON] += window->has_ribbon;
-    usable[COMMAND_STATUS_BAR] += window->has_status_bar;
-    /* In a note's text one of the two leaves it, and the other can't be used. */
-    if (note) {
-        usable[COMMAND_FOOTNOTE] = note == IN_FOOTNOTE ? OTHER_LABEL : 0;
-        usable[COMMAND_ANNOTATION] = note == IN_ANNOTATION ? OTHER_LABEL : 0;
-    }
-    command = menu_run(key, usable, redraw_all, window);
+    if (command != COMMAND_NONE) window->is_scrolled = 0;
+    selection_range(window, &from, &to);
     if (command == COMMAND_RULER) window->has_ruler = !window->has_ruler;
     if (command == COMMAND_RIBBON) window->has_ribbon = !window->has_ribbon;
     if (command == COMMAND_STATUS_BAR) window->has_status_bar = !window->has_status_bar;
@@ -778,10 +845,41 @@ static uint32_t use_menu(Window *window, uint32_t key) {
     return keys[command];
 }
 
+/* Opens the menus. Returns the key that does the same as the chosen command, or KEY_NONE. */
+static uint32_t use_menu(Window *window, uint32_t key) {
+    int usable[COMMANDS], command;
+    const int note = note_around(window->editor, window->cursor);
+    uint32_t from, to;
+    for (command = 0; command < COMMANDS; ++command) usable[command] = command != COMMAND_NONE;
+    usable[COMMAND_CUT] = usable[COMMAND_COPY] = selection_range(window, &from, &to);
+    usable[COMMAND_UNDO] = window->editor->done != NO_CHANGE;
+    usable[COMMAND_REDO] = window->editor->redo != NO_CHANGE;
+    usable[COMMAND_PASTE] = edit_can_paste();
+    usable[COMMAND_SELECT_ALL] = window->editor->document.length > 0;
+    usable[COMMAND_RULER] += window->has_ruler;
+    usable[COMMAND_RIBBON] += window->has_ribbon;
+    usable[COMMAND_STATUS_BAR] += window->has_status_bar;
+    /* In a note's text one of the two leaves it, and the other can't be used. */
+    if (note) {
+        usable[COMMAND_FOOTNOTE] = note == IN_FOOTNOTE ? OTHER_LABEL : 0;
+        usable[COMMAND_ANNOTATION] = note == IN_ANNOTATION ? OTHER_LABEL : 0;
+    }
+    command = menu_run(key, usable, redraw_all, window);
+    return use_command(window, command);
+}
+
 /* Does what a key asks. Returns 0 if that is to leave. */
 static int use_key(Window *window, uint32_t key) {
     enum { SELECT_ALL_KEY = 1, BOLD_KEY = 2, NEW_KEY = 14, OPEN_KEY = 15, QUIT_KEY = 17, SAVE_KEY = 19, UNDERLINE_KEY = 21 };
+    if (key == KEY_MOUSE) {
+        const int command = window_mouse(window);
+        key = command == COMMANDS ? use_menu(window, KEY_MOUSE) : command == COMMAND_NONE ? KEY_NONE : use_command(window, command);
+        if (key == KEY_NONE) return 1;
+    }
+    if (key == KEY_RESIZED) return 1;
     if (menu_for_key(key) >= 0) key = use_menu(window, key);
+    window->is_edge_drag = window->mouse_selects = 0;
+    end_scrolling(window);
     if (key == QUIT_KEY) return 0;
     if (key == SAVE_KEY) save_command(window, 0);
     else if (key == NEW_KEY) new_command(window);
@@ -842,8 +940,11 @@ void window_run(Editor *editor, const char *path, const char *message) {
             window->message = "Part of the document couldn't be read from the disk.";
             draw_window(window);
         }
-        count_while_idle(window);
-        key = screen_key();
+        if (!window->is_edge_drag) count_while_idle(window);
+        if (window->is_edge_drag && !screen_key_within(1)) { /* The text goes on moving under a mouse that is held still. */
+            key = KEY_MOUSE;
+            mouse = window->edge_event;
+        } else key = screen_key();
         window->message = NULL;
         screen_size(&height, &width);
         if ((height != window->height || width != window->width) && !resize_window(window)) window->message = "The screen is too small.";

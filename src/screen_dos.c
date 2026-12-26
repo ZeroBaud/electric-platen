@@ -3,6 +3,7 @@
 #include "codepage.h"
 #include "dos16.h"
 #include "memory.h"
+#include "mouse.h"
 #include "utf8.h"
 #include <signal.h>
 #include <string.h>
@@ -14,6 +15,93 @@ static int enhanced_video, vga_video, enhanced_keyboard;
 static int cursor_visible, cursor_row, cursor_column;
 static unsigned char saved_mode_control, saved_attribute_index, saved_attribute_mode;
 static unsigned short saved_cursor_shape, saved_cursor_place;
+
+/* The mouse driver's pointer. It is hidden once when something is drawn, because drawing under it would leave a wrong letter
+   behind, and comes back when the mouse is used. The driver counts eight steps to a cell. */
+static int has_mouse, has_wheel, pointer_hidden, mouse_in_use, hidden_row, hidden_column;
+static int button_held, event_ready;
+static MouseEvent next_event;
+
+/* Asks the mouse driver, interrupt 33h: Microsoft Mouse Programmer's Reference, chapter "Mouse Function Calls". */
+static void mouse_call(union REGPACK *registers, unsigned function, unsigned value) {
+    memset(registers, 0, sizeof *registers);
+    registers->x.ax = function;
+    registers->x.bx = value;
+    intr(0x33, registers);
+}
+
+static void hide_pointer(void) {
+    union REGPACK registers;
+    mouse_call(&registers, 3, 0);
+    hidden_row = registers.x.dx >> 3;
+    hidden_column = registers.x.cx >> 3;
+    mouse_call(&registers, 2, 0);
+    pointer_hidden = 1;
+}
+
+/* Everything that draws does this first. */
+#define POINTER_AWAY() do { if (has_mouse && !pointer_hidden) hide_pointer(); } while (0)
+
+/* Takes the mouse if a driver is loaded. Without one the interrupt leads nowhere or to a mere return. */
+void screen_use_mouse(int wanted) {
+    const uint8_t __far *driver = *(const uint8_t __far *__far *)MK_FP(0, 0x33 * 4);
+    union REGPACK registers;
+    if (!wanted) {
+        POINTER_AWAY();
+        has_mouse = 0;
+        return;
+    }
+    if (!saved_picture || has_mouse || !driver || *driver == 0xCF) return;
+    mouse_call(&registers, 0, 0);
+    if (registers.x.ax != 0xFFFF) return;
+    has_mouse = pointer_hidden = 1;
+    button_held = event_ready = mouse_in_use = 0;
+    memset(&registers, 0, sizeof registers); /* Some drivers know only 80 by 25. */
+    registers.x.ax = 7;
+    registers.x.dx = (unsigned short)(screen_columns * 8 - 1);
+    intr(0x33, &registers);
+    memset(&registers, 0, sizeof registers);
+    registers.x.ax = 8;
+    registers.x.dx = (unsigned short)(screen_rows * 8 - 1);
+    intr(0x33, &registers);
+    mouse_call(&registers, 0x1D, (unsigned)active_page);
+    mouse_call(&registers, 0x11, 0); /* CuteMouse's wheel interface answers with these letters. */
+    has_wheel = registers.x.ax == 0x574D;
+    mouse_call(&registers, 3, 0);
+    hidden_row = registers.x.dx >> 3;
+    hidden_column = registers.x.cx >> 3;
+}
+
+/* Looks whether the mouse did something, and notes it in `next_event`. The driver counts presses and releases, so a quick click
+   isn't lost while the program is drawing. */
+static int mouse_waiting(void) {
+    union REGPACK registers, clicks;
+    int row, column, wheel;
+    if (!has_mouse || event_ready) return event_ready;
+    mouse_call(&registers, 3, 0);
+    row = registers.x.dx >> 3;
+    column = registers.x.cx >> 3;
+    wheel = has_wheel ? (signed char)registers.h.bh : 0;
+    if (pointer_hidden && (mouse_in_use || row != hidden_row || column != hidden_column)) {
+        mouse_call(&clicks, 1, 0);
+        pointer_hidden = 0;
+    }
+    mouse_call(&clicks, button_held ? 6 : 5, 0);
+    next_event.button = 1;
+    if (clicks.x.bx || (button_held && !(registers.x.bx & 1))) {
+        next_event.kind = button_held ? MOUSE_RELEASE : MOUSE_PRESS;
+        if (clicks.x.bx) { row = clicks.x.dx >> 3; column = clicks.x.cx >> 3; }
+        button_held = !button_held;
+    } else if (button_held && (row != next_event.row || column != next_event.column)) next_event.kind = MOUSE_MOVE;
+    else if (wheel) {
+        next_event.kind = wheel < 0 ? MOUSE_WHEEL_UP : MOUSE_WHEEL_DOWN;
+        next_event.button = 0;
+    } else return 0;
+    next_event.row = row;
+    next_event.column = column;
+    next_event.shift = (PEEK_BYTE(0x417) & 3) != 0;
+    return event_ready = 1;
+}
 
 /* Issue a BIOS video call with all unspecified registers zero. */
 static void video_call(unsigned short function, unsigned short first,
@@ -144,6 +232,7 @@ int screen_open(void)
 void screen_close(void)
 {
     if (!saved_picture) return;
+    screen_use_mouse(0);
     _fmemcpy(FAR_PLACE(video_address), saved_picture, (size_t)screen_rows * screen_columns * 2);
     if (vga_video && !monochrome) load_colors(saved_colors, 0);
     blinking(1);
@@ -193,6 +282,7 @@ void screen_letter(int row, int column, uint32_t letter, Colors colors) {
     unsigned short cell;
     if (!saved_picture || row < 0 || row >= screen_rows || column < 0 || column >= screen_columns)
         return;
+    POINTER_AWAY();
     cell = (unsigned short)(video_byte(letter) | (unsigned)video_colors(colors) << 8);
     PEEK_WORD(video_address + ((unsigned long)row * screen_columns + column) * 2) = cell;
 }
@@ -203,6 +293,7 @@ void screen_write(int row, int column, const char *text, size_t length, Colors c
     unsigned attribute;
     unsigned long address;
     if (!saved_picture || row < 0 || row >= screen_rows || column >= screen_columns) return;
+    POINTER_AWAY();
     attribute = (unsigned)video_colors(colors) << 8;
     address = video_address + ((unsigned long)row * screen_columns + (column < 0 ? 0 : column)) * 2;
     while (place < length && column < screen_columns) {
@@ -224,6 +315,7 @@ void screen_bytes(int row, int column, const uint8_t *bytes, unsigned count, int
     unsigned attribute;
     if (!saved_picture || row < 0 || row >= screen_rows || column < 0 || column >= screen_columns) return;
     if (count > (unsigned)(screen_columns - column)) count = (unsigned)(screen_columns - column);
+    POINTER_AWAY();
     attribute = (unsigned)video_colors(colors) << 8;
     cell = (uint16_t __far *)FAR_PLACE(video_address) + (row * screen_columns + column);
     for (; count; --count, ++bytes, ++cell)
@@ -241,6 +333,7 @@ void screen_fill(int row, int column, int count, uint32_t letter, Colors colors)
     }
     if (column >= screen_columns) return;
     if (count > screen_columns - column) count = screen_columns - column;
+    POINTER_AWAY();
     cell = (unsigned short)(video_byte(letter) | (unsigned)video_colors(colors) << 8);
     place = (uint16_t __far *)FAR_PLACE(video_address) + (row * screen_columns + column);
     while (count-- > 0) *place++ = cell;
@@ -252,6 +345,7 @@ void screen_shade(int row, int column, int count, int percent)
     unsigned char __far *place;
     const unsigned char pattern = percent < 34 ? 176 : percent < 67 ? 177 : 178;
     if (!saved_picture || row < 0 || row >= screen_rows || column < 0) return;
+    POINTER_AWAY();
     if (count > screen_columns - column) count = screen_columns - column;
     place = (unsigned char __far *)FAR_PLACE(video_address + ((unsigned long)row * screen_columns + column) * 2);
     for (; count > 0; --count, place += 2) if (*place == ' ') *place = pattern;
@@ -262,6 +356,7 @@ void screen_recolor(int row, int column, int count, Colors colors)
 {
     unsigned char __far *place;
     if (!saved_picture || row < 0 || row >= screen_rows || column < 0) return;
+    POINTER_AWAY();
     if (count > screen_columns - column) count = screen_columns - column;
     place = (unsigned char __far *)FAR_PLACE(video_address + ((unsigned long)row * screen_columns + column) * 2 + 1);
     for (; count > 0; --count, place += 2) *place = video_colors(colors);
@@ -293,15 +388,17 @@ void screen_show(void)
 {
 }
 
-int screen_key_waiting(void)
+/* 1 if the BIOS has a key. */
+static int key_waiting(void)
 {
     union REGPACK registers;
-    if (!saved_picture) return 1;
     memset(&registers, 0, sizeof registers);
     registers.h.ah = enhanced_keyboard ? 0x11 : 0x01;
     intr(0x16, &registers);
     return !(registers.x.flags & 0x40);
 }
+
+int screen_key_waiting(void) { return !saved_picture || key_waiting() || mouse_waiting(); }
 
 /* The BIOS counts 18.2 times a second at 0040:006C, so 2 in a tenth are near enough. */
 int screen_key_within(int tenths)
@@ -321,6 +418,13 @@ uint32_t screen_key(void)
     memset(&registers, 0, sizeof registers);
     if (!saved_picture) return KEY_NONE;
     while (!screen_key_waiting()) dos_idle();
+    mouse_in_use = !key_waiting();
+    if (mouse_in_use) {
+        mouse = next_event;
+        event_ready = 0;
+        mouse_pair_clicks((uint32_t)PEEK_WORD(0x46c) * 55);
+        return KEY_MOUSE;
+    }
     registers.h.ah = enhanced_keyboard ? 0x10 : 0x00;
     intr(0x16, &registers);
     /* IBM PS/2 and PC BIOS Interface Technical Reference, April 1987,

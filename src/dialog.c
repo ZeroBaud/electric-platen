@@ -68,8 +68,37 @@ void hint_draw(const char *text) {
     screen_write(rows - 1, 1, text, strlen(text), color_for(COLOR_MESSAGE));
 }
 
+/* Where the parts of the box on the screen are. */
+enum { MOST_CONTROLS = 20 };
+static struct { uint8_t number, row, column, width; } controls[MOST_CONTROLS];
+static int control_count;
+
+void control_place(int number, int row, int column, int width) {
+    if (control_count == MOST_CONTROLS || width <= 0 || row < 0 || column < 0) return;
+    controls[control_count].number = (uint8_t)number;
+    controls[control_count].row = (uint8_t)row;
+    controls[control_count].column = (uint8_t)column;
+    controls[control_count++].width = (uint8_t)width;
+}
+
+int control_under_mouse(void) {
+    int number = control_count;
+    while (number-- > 0)
+        if (mouse_inside(controls[number].row, controls[number].column, 1, controls[number].width)) return controls[number].number;
+    return -1;
+}
+
+uint32_t control_key(int *control) {
+    uint32_t key;
+    *control = -1;
+    do key = screen_key();
+    while (key == KEY_MOUSE && (*control = mouse_clicked(control_under_mouse())) < 0);
+    return key;
+}
+
 void panel_draw(int top, int left, int height, int width, const char *title) {
     int row;
+    control_count = 0;
     for (row = top + 1; row <= top + height; ++row) screen_recolor(row, left + width, 2, color_for(COLOR_SHADOW));
     screen_recolor(top + height, left + 2, width, color_for(COLOR_SHADOW));
     hint_draw("Tab  Next    Enter  Choose    Esc  Cancel");
@@ -83,16 +112,23 @@ void panel_draw(int top, int left, int height, int width, const char *title) {
     screen_fill(top + height - 1, left, width, LOWER_EDGE, color_for(COLOR_EDGE_DARK));
 }
 
+int well_thumb(int height, int total, int first, int *length) {
+    const int track = height - 2;
+    *length = 0;
+    if (height < 3 || total <= height) return 0;
+    if (first > total - height) first = total - height;
+    *length = (int)(((long)track * height + total - 1) / total);
+    return (int)((long)first * (track - *length) / (total - height));
+}
+
 void well_draw(int top, int left, int height, int width, int total, int first) {
     const int track = height - 2, right = left + width - 1;
     int row, length, offset;
     screen_fill(top - 1, left, width, LOWER_EDGE, color_for(COLOR_EDGE_DARK));
     for (row = 0; row < height; ++row) screen_fill(top + row, left, width, ' ', color_for(COLOR_FIELD));
     screen_fill(top + height, left, width, UPPER_EDGE, color_for(COLOR_EDGE_LIGHT));
-    if (height < 3 || total <= height) return;
-    if (first > total - height) first = total - height;
-    length = (int)(((long)track * height + total - 1) / total);
-    offset = (int)((long)first * (track - length) / (total - height));
+    offset = well_thumb(height, total, first, &length);
+    if (!length) return;
     screen_letter(top, right, UP_ARROW, color_for(COLOR_EDGE_DARK));
     screen_letter(top + height - 1, right, DOWN_ARROW, color_for(COLOR_EDGE_DARK));
     for (row = 0; row < track; ++row)
@@ -106,6 +142,7 @@ void buttons_draw(int row, int left, int width, const char *const *labels, int c
     for (number = 0; number < count; ++number) {
         const int cells = label_width(labels[number]) + BUTTON_EXTRA, use = number == focus ? COLOR_BOX_CHOSEN : COLOR_BUTTON;
         const unsigned looks = number == focus ? LOOK_BOLD | LOOK_UNDERLINE : 0;
+        control_place(CONTROL_BUTTON + number, row, column, cells);
         screen_fill(row, column, cells, ' ', (Colors)(color_for(use) | looks << LOOK_SHIFT));
         if (focus < 0 && !number) {
             screen_letter(row, column, '[', color_for(use));
@@ -170,11 +207,12 @@ int ask(const Backdrop *backdrop, const char *title, const char *const *lines, c
     backdrop->draw(backdrop->context);
     for (;;) {
         uint32_t key;
-        int action;
+        int action, control;
         draw_question(title, lines, buttons, focus);
         screen_cursor(-1, 0);
         screen_show();
-        key = screen_key();
+        key = control_key(&control);
+        if (key == KEY_MOUSE) return control - CONTROL_BUTTON;
         action = dialog_action(key, 0, 1);
         if (key == KEY_RESIZED) backdrop->draw(backdrop->context);
         if (action == ACTION_CANCEL) return -1;

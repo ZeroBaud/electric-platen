@@ -1,5 +1,6 @@
 /* Lists dropped from a field, with the C++ geometry and keyboard rules. */
 #include "drop_list.h"
+#include "utf8.h"
 #include <string.h>
 
 typedef struct { int top, left, width, visible, below; } DropPlace;
@@ -53,7 +54,13 @@ static void draw_drop(DropPlace place, int row, int column, int width, const cha
                       int count, int selected, int first, const char *typed) {
     int number;
     screen_fill(row, column, width, ' ', color_for(COLOR_FIELD));
-    clipped_draw(row, column + 1, *typed ? typed : entries[selected], width - 3, 0, color_for(COLOR_FIELD));
+    {   /* A long entry just ends there, without "...". */
+        const char *text = *typed ? typed : entries[selected];
+        const size_t length = strlen(text);
+        size_t place = 0, size;
+        int cell = 0;
+        for (; place < length && cell < width - 3; place += size) screen_letter(row, column + 1 + cell++, letter_at(text, length, place, &size), color_for(COLOR_FIELD));
+    }
     screen_letter(row, column + width - 1, 0x25bc, color_for(COLOR_FIELD));
     for (number = 0; number < place.visible; ++number) {
         Colors colors = color_for(first + number == selected && !*typed ? COLOR_MENU_CHOSEN : COLOR_MENU);
@@ -66,10 +73,27 @@ static void draw_drop(DropPlace place, int row, int column, int width, const cha
     screen_show();
 }
 
+/* Follows the mouse in the list. The button may have gone down on the field and been dragged in; `*is_held` remembers
+   that. Returns 1 if an entry was chosen, -1 if the list is to be left. */
+static int drop_mouse(DropPlace place, int count, int *is_held, int *first, int *selected, char *typed) {
+    const int is_inside = mouse_inside(place.top, place.left, place.visible, place.width);
+    if (mouse_wheel()) *first = bounded(*first + mouse_wheel(), 0, count - place.visible);
+    if (mouse.button != 1) return 0;
+    if (mouse.kind == MOUSE_PRESS && !is_inside) return -1;
+    if (mouse.kind != MOUSE_RELEASE && is_inside) *is_held = 1;
+    if (*is_held && is_inside) {
+        *typed = 0;
+        *selected = *first + mouse.row - place.top;
+        if (mouse.kind == MOUSE_RELEASE) return 1;
+    }
+    if (mouse.kind == MOUSE_RELEASE) *is_held = 0;
+    return 0;
+}
+
 /* Keep an invalid typed value in the list until it is corrected or cancelled. */
 int drop_list(int row, int column, int width, const char *const *entries, int selected,
               char *value, int field, int (*allowed)(int, const char *)) {
-    int count = 0, longest = 0, first;
+    int count = 0, longest = 0, first, is_held = 0;
     char typed[6] = "";
     DropPlace place;
     while (entries[count]) {
@@ -89,6 +113,12 @@ int drop_list(int row, int column, int width, const char *const *entries, int se
         size_t length;
         draw_drop(place, row, column, width, entries, count, selected, first, typed);
         key = screen_key();
+        if (key == KEY_MOUSE) {
+            const int result = drop_mouse(place, count, &is_held, &first, &selected, typed);
+            if (result < 0) return 0;
+            if (!result) continue;
+            key = 13;
+        }
         if (key == 27) return 0;
         if (key == KEY_RESIZED) return -1;
         if (key == 13 || key == 10 || key == 9 || (key == ' ' && !*typed)) {
@@ -108,7 +138,7 @@ int drop_list(int row, int column, int width, const char *const *entries, int se
         else if (key == KEY_END) selected = count - 1;
         else if (key >= 32 && key <= 126) {
             if (allowed) {
-                if (((key >= '0' && key <= '9') || key == '.') && length < 5) {
+                if (field == DROP_STYLES ? key > 32 && length < 2 : ((key >= '0' && key <= '9') || key == '.') && length < 5) {
                     typed[length] = (char)key;
                     typed[length + 1] = 0;
                 }

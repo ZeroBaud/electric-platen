@@ -16,6 +16,8 @@
 #endif
 
 enum { NAME_FOCUS, FOLDER_FOCUS, FILE_FOCUS, TYPE_FOCUS, ACCEPT_FOCUS, CANCEL_FOCUS, FOCUS_COUNT };
+/* Numbers of the parts that can be clicked; a list's entries count from LIST_CONTROL, folders even and files odd. */
+enum { NAME_CONTROL, TYPE_CONTROL = 10, LIST_CONTROL = 200 };
 enum { ENTRY_UP, ENTRY_FOLDER, ENTRY_SEPARATOR, ENTRY_PLACE, ENTRY_FILE };
 enum { FILTER_DOCUMENTS, FILTER_WORD, FILTER_TEXT, FILTER_ALL, FILTER_STYLES, FILTER_PICTURES };
 /* The growth allowance also fits below a 64 KB allocation on hosts with wider size_t. */
@@ -57,6 +59,8 @@ static const BoxKind box_kinds[] = {
 
 typedef struct {
     FileList list;
+    int grab[2], double_pick; /* For the mouse. */
+    int name_first;           /* How many letters of the name are out of sight at the left. */
     char folder[PATH_ROOM], name[PATH_ROOM], initial[PATH_ROOM];
     char destination[PATH_ROOM], child[PATH_ROOM], work[PATH_ROOM], error_text[PATH_ROOM];
     const char *error;
@@ -389,13 +393,15 @@ static void path_draw(FileBox *box) {
 }
 
 /* Paint the horizontally scrolling name and return the cursor's visible column. */
-static int name_area_draw(const FileBox *box) {
+static int name_area_draw(FileBox *box) {
     int column, cursor_column = 0, field_width = box->width - 19;
+    box->name_first = 0;
+    control_place(NAME_CONTROL, box->top + 2, box->left + 15, field_width);
     size_t first = 0, size, place;
     label_draw(box->top + 2, box->left + 3, "File &name", COLOR_BOX);
     well_draw(box->top + 2, box->left + 14, 1, box->width - 17, 0, 0);
     for (place = 0; place < box->cursor; place += size) { name_letter(box->name, place, &size); ++cursor_column; }
-    while (cursor_column >= field_width) { name_letter(box->name, first, &size); first += size; --cursor_column; }
+    while (cursor_column >= field_width) { name_letter(box->name, first, &size); first += size; --cursor_column; ++box->name_first; }
     place = first; column = 0;
     while (box->name[place] && column < field_width) {
         uint32_t letter = name_letter(box->name, place, &size);
@@ -415,6 +421,7 @@ static void type_area_draw(const FileBox *box) {
         screen_letter(box->top + box->list_height + 8, column, choice == box->type ? (DOS_NAMES ? 0x25CF : 0x25C9) : 0x25CB, colors);
         screen_letter(box->top + box->list_height + 8, column + 1, ' ', colors);
         screen_write(box->top + box->list_height + 8, column + 2, types[choice], strlen(types[choice]), colors);
+        control_place(TYPE_CONTROL + choice, box->top + box->list_height + 8, column, (int)strlen(types[choice]) + 2);
         column += (int)strlen(types[choice]) + 5;
     }
 }
@@ -599,14 +606,91 @@ static void list_key(FileBox *box, uint32_t key) {
     }
 }
 
+/* Scrolls a list with the wheel or its bar. Returns 1 if it moved, 2 if the mouse is on the bar, and else 0. */
+static int list_mouse(FileBox *box, int side, int left, int width) {
+    const int count = side ? box->list.count - box->list.folders : box->list.folders, height = box->list_height;
+    const int top = box->top + 7, last = count > height ? count - height : 0, before = box->first[side];
+    int length, wanted, first = before;
+    const int thumb = well_thumb(height, count, first, &length);
+    if (count <= height) return 0; /* Nothing to scroll. */
+    if (mouse_wheel() && mouse_inside(top, left + 1, height, width - 2)) first += mouse_wheel();
+    else if (length) switch (mouse_bar(&box->grab[side], top, left + width - 2, height, 1, thumb, length, &wanted)) {
+    case BAR_BACK: --first; break;
+    case BAR_ON: ++first; break;
+    case BAR_PAGE_BACK: first -= height; break;
+    case BAR_PAGE_ON: first += height; break;
+    case BAR_DRAG: first = (int)((long)wanted * last / (height - 2 - length)); break;
+    }
+    if (first > last) first = last;
+    if (first < 0) first = 0;
+    box->first[side] = first;
+    return first != before ? 1 : length && mouse_inside(top, left + width - 2, height, 1) ? 2 : 0;
+}
+
+/* The entry of the lists under the mouse as LIST_CONTROL + twice its number + 1 for files, or -1. */
+static int entry_under_mouse(const FileBox *box, int folder_width) {
+    const int side = mouse.column >= box->left + folder_width + 4;
+    const int left = side ? box->left + folder_width + 5 : box->left + 3;
+    const int width = side ? box->width - folder_width - 8 : folder_width - 2;
+    const int item = box->first[side] + mouse.row - box->top - 7;
+    if (!mouse_inside(box->top + 7, left, box->list_height, width) || item >= (side ? box->list.count - box->list.folders : box->list.folders)) return -1;
+    return LIST_CONTROL + item * 2 + side;
+}
+
+/* Does what a click on a part of the box asks. Returns 1 if that is to accept or cancel. */
+static int use_part(FileBox *box, int part) {
+    if (part >= LIST_CONTROL) {
+        const int side = (part - LIST_CONTROL) & 1, item = (part - LIST_CONTROL) / 2;
+        box->focus = side ? FILE_FOCUS : FOLDER_FOCUS;
+        box->selected[side] = item;
+        if (side) {
+            const char *name = box->list.names + box->list.records[box->list.folders + item].name;
+            if (strlen(name) < PATH_ROOM) { strcpy(box->name, name); box->cursor = strlen(name); }
+            else box->error = "File name is too long.";
+        }
+        return box->double_pick;
+    }
+    if (part >= CONTROL_BUTTON) { box->focus = ACCEPT_FOCUS + part - CONTROL_BUTTON; return 1; }
+    if (part >= TYPE_CONTROL) {
+        box->focus = TYPE_FOCUS;
+        box->type = part - TYPE_CONTROL;
+        if (box->saving && !change_ending(box->name, box->type, 0)) box->error = "File name is too long.";
+        box->cursor = strlen(box->name);
+        navigate(box, box->folder, NULL);
+    } else {
+        int letters = box->name_first + mouse.column - box->left - 15;
+        size_t size;
+        box->focus = NAME_FOCUS;
+        for (box->cursor = 0; box->name[box->cursor] && letters > 0; box->cursor += size, --letters) name_letter(box->name, box->cursor, &size);
+    }
+    return 0;
+}
+
+/* Follows the mouse. Returns 1 if a button was clicked or an entry double-clicked, 0 if the box changed, or -1. */
+static int box_mouse(FileBox *box) {
+    const int folder_width = (box->width - 6) * 3 / 8;
+    const int folders = list_mouse(box, 0, box->left + 2, folder_width);
+    const int files = list_mouse(box, 1, box->left + folder_width + 4, box->width - folder_width - 6);
+    int part;
+    if (folders == 1 || files == 1) return 0;
+    if (mouse_wheel() || folders || files) return -1;
+    part = control_under_mouse();
+    if (part < 0) part = entry_under_mouse(box, folder_width);
+    if (mouse.kind == MOUSE_PRESS) box->double_pick = mouse.double_click;
+    part = mouse_clicked(part);
+    return part < 0 ? -1 : use_part(box, part);
+}
+
 /* Run the common six-control keyboard policy without redrawing the backdrop per key. */
 static int box_run(FileBox *box, const Backdrop *backdrop, char *path) {
     backdrop->draw(backdrop->context);
     for (;;) {
         uint32_t key;
-        int action;
+        int action, clicked = -1;
         box_draw(box);
-        key = screen_key();
+        do key = screen_key(); while (key == KEY_MOUSE && (clicked = box_mouse(box)) < 0);
+        if (key == KEY_MOUSE && !clicked) continue;
+        if (key == KEY_MOUSE) key = 13;
         if (key == KEY_RESIZED) { backdrop->draw(backdrop->context); continue; }
         action = dialog_action(key, box->focus <= FILE_FOCUS, box->focus >= ACCEPT_FOCUS);
         if (action == ACTION_CANCEL || (action == ACTION_ACCEPT && box->focus == CANCEL_FOCUS)) return 0;

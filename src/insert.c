@@ -165,6 +165,16 @@ static size_t nth_link(const Document *document, int kind, size_t ordinal) {
     return number;
 }
 
+int note_number_at(const Editor *editor, uint32_t place) {
+    const Document *document = &editor->document;
+    size_t link = first_link_from(document, place > LONGEST_ANNOTATION_MARK ? place - LONGEST_ANNOTATION_MARK - 1 : 0);
+    for (; link < document->link_count && document->links[link].place <= place; ++link) {
+        const int kind = document->links[link].kind;
+        if ((kind == NOTE_NUMBER || kind == NOTE_TEXT) && place < behind_mark(document, document->links[link].place)) return 1;
+    }
+    return 0;
+}
+
 int note_other_end(const Editor *editor, uint32_t *cursor) {
     const Document *document = &editor->document;
     size_t link = note_link(document, *cursor), other;

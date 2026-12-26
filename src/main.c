@@ -35,6 +35,12 @@ static const char *open_document(Document *document, const char *path) {
     return document_new(document, path) ? NULL : "There isn't enough memory for Electric Platen.";
 }
 
+/* 1 if a setting that is on by default was switched off. */
+static int is_switched_off(const char *name) {
+    char value[8];
+    return settings_read(name, value, sizeof value) && (!strcmp(value, "off") || !strcmp(value, "false") || !strcmp(value, "0"));
+}
+
 /* Edits one document. Returns what went wrong before that, or NULL. */
 static const char *run(const char *program, const char *path) {
     Document document;
@@ -50,8 +56,9 @@ static const char *run(const char *program, const char *path) {
     if (problem) message = problem;
     problem = NULL;
     if (screen_open()) {
-        char choice[4];
-        if (!*path && !(settings_read("splash_screen", choice, sizeof choice) && !strcmp(choice, "off"))) start_screen_show();
+        const int shows_start = !*path && !is_switched_off("splash_screen");
+        screen_use_mouse(!is_switched_off("mouse"));
+        if (shows_start) start_screen_show();
         window_run(&editor, path, message);
         screen_close();
     } else problem = "Electric Platen can't use this screen.";

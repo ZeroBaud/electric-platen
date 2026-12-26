@@ -9,10 +9,12 @@
 /* Keys that aren't letters. Control letters are 1 to 26, Enter 13, Escape 27. */
 enum { KEY_NONE = 0, KEY_UP = 0x110000, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_HOME, KEY_END, KEY_PAGE_UP, KEY_PAGE_DOWN,
        KEY_CONTROL_HOME, KEY_CONTROL_END, KEY_DELETE, KEY_RESIZED, KEY_F10, KEY_F2, KEY_F4,
+       KEY_MOUSE,             /* Not a key: `mouse` in mouse.h says what happened. */
        KEY_ALT = 0x200000,    /* Added to a small letter or digit: Alt+F is KEY_ALT + 'f'. */
        KEY_SHIFT = 0x400000   /* Added to the cursor keys and to Tab (9) only. */ };
 
 int screen_open(void);   /* 0 if there is no usable screen. */
+void screen_use_mouse(int wanted); /* Takes the mouse, if there is one, or gives it back. */
 void screen_close(void); /* Puts back what was there: mode, colors, cursor. */
 void screen_size(int *rows, int *columns);
 /* Letters outside the screen are cut off. A letter the screen hasn't got shows as '?'. */

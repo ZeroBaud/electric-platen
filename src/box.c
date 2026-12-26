@@ -7,6 +7,7 @@
 
 typedef struct { int focus, replace, invalid; size_t caret; const char *problem; } FormState;
 typedef struct { int top, left, width, height, visible, first; } FormPlace;
+enum { TEXT_FIELD_WIDTH = 18 };
 static const char *const buttons[] = { "OK", "Cancel" };
 
 /* Count form rows up to a field, including its heading. */
@@ -105,11 +106,15 @@ static void draw_form(const char *title, BoxField *fields, int count, const char
     screen_cursor(-1, 0);
     for (field = 0; field < count; ++field) {
         int row = field_row(fields, field, choices) - place.first;
+        const int is_check = fields[field].kind == FIELD_CHECK;
         if (!choices && fields[field].heading && row - 1 >= 0 && row - 1 < place.visible)
             field_text(place.top + 1 + row, place.left + 2, fields[field].heading, place.width - 4,
                        (Colors)(color_for(COLOR_BOX) | LOOK_BOLD << LOOK_SHIFT));
         if (row >= 0 && row < place.visible)
             draw_field(place, &fields[field], place.top + 2 + row, state->focus == field, choices, state);
+        if (row >= 0 && row < place.visible)
+            control_place(field, place.top + 2 + row, place.left + (choices ? 2 : is_check ? 4 : 30),
+                          choices ? place.width - 4 : is_check ? place.width - 8 : TEXT_FIELD_WIDTH);
     }
     if (!choices) {
         if (state->invalid >= 0)
@@ -219,6 +224,31 @@ static void edit_field(BoxField *field, FormState *state, uint32_t key) {
     state->invalid = -1;
 }
 
+/* Puts the caret of the focused text under the mouse, which is on a field that starts at `column`. */
+static void caret_to_mouse(const BoxField *field, FormState *state, int column) {
+    enum { ROOM = TEXT_FIELD_WIDTH - 5 };
+    const size_t length = strlen(field->value);
+    size_t place = 0, size;
+    int letters = 0, wanted = mouse.column - column - 1;
+    if (wanted < 0) wanted = 0;
+    for (; place < state->caret && place < length; place += size, ++letters) letter_at(field->value, length, place, &size);
+    if (letters > ROOM) wanted += letters - ROOM; /* That many are out of sight at the left. */
+    for (place = 0; place < length && wanted; place += size, --wanted) letter_at(field->value, length, place, &size);
+    state->caret = place;
+    state->replace = 0;
+}
+
+/* Turns a click on a part of the form into the key that does the same. KEY_NONE if there is nothing more to do. */
+static uint32_t form_click(const BoxField *fields, int count, FormState *state, FormPlace place, int choices, int control) {
+    const int focus = control >= CONTROL_BUTTON ? count + control - CONTROL_BUTTON : control, old_focus = state->focus;
+    if (focus != old_focus) focus_on(state, focus);
+    if (focus >= count) return 13;
+    if (choices || fields[focus].kind == FIELD_CHECK) return ' ';
+    if (fields[focus].kind != FIELD_TEXT || mouse.column >= place.left + 30 + TEXT_FIELD_WIDTH - 3) return KEY_DOWN; /* The list. */
+    if (focus == old_focus) caret_to_mouse(&fields[focus], state, place.left + 30);
+    return KEY_NONE;
+}
+
 /* Validate changed nonblank values and select the first invalid field. */
 static int validate_fields(BoxField *fields, int count, FormState *state) {
     int field;
@@ -256,7 +286,7 @@ static void choose_field(const Backdrop *backdrop, BoxField *fields, FormState *
 }
 
 /* Interpret the focused control's keys using its reference form's rules. */
-static void control_key(const Backdrop *backdrop, BoxField *fields, int count, FormState *state,
+static void field_key(const Backdrop *backdrop, BoxField *fields, int count, FormState *state,
                         FormPlace place, uint32_t key, int choices) {
     int number;
     if (state->focus >= count) {
@@ -307,10 +337,12 @@ static int run_form(const Backdrop *backdrop, const char *title, BoxField *field
     for (;;) {
         FormPlace place = form_place(fields, count, state.focus, choices, extra);
         uint32_t key;
-        int action, old_focus;
+        int action, old_focus, control;
         char previous[sizeof fields[0].value];
         draw_form(title, fields, count, note, &state, place, choices, labels, button_count);
-        key = screen_key();
+        key = control_key(&control);
+        if (key == KEY_MOUSE) key = form_click(fields, count, &state, place, choices, control);
+        if (key == KEY_NONE) continue;
         action = dialog_action(key, !choices && state.focus < count, state.focus >= count);
         if (key == KEY_RESIZED) { backdrop->draw(backdrop->context); continue; }
         if (action == ACTION_CANCEL) return 0;
@@ -354,7 +386,7 @@ static int run_form(const Backdrop *backdrop, const char *title, BoxField *field
         }
         old_focus = state.focus;
         if (old_focus < count) strcpy(previous, fields[old_focus].value);
-        control_key(backdrop, fields, count, &state, place, key, choices);
+        field_key(backdrop, fields, count, &state, place, key, choices);
         if (old_focus < count && strcmp(previous, fields[old_focus].value)) {
             state.problem = NULL;
             if (extras && extras->changed) extras->changed(extras->context, fields, old_focus);

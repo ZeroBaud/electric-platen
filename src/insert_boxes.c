@@ -23,7 +23,7 @@ int break_box(const Backdrop *backdrop) {
     int focus = 0, chosen = 0;
     backdrop->draw(backdrop->context);
     for (;;) {
-        int top, left, index, action;
+        int top, left, index, action, control;
         uint32_t key;
         box_origin(14, 42, &top, &left);
         panel_draw(top, left, 14, 42, "Break");
@@ -32,12 +32,17 @@ int break_box(const Backdrop *backdrop) {
         for (index = 0; index < 6; ++index) {
             int use = !focus && chosen == index ? COLOR_BOX_CHOSEN : COLOR_BOX;
             screen_fill(top + rows[index], left + 3, 18, ' ', color_for(use));
+            control_place(index, top + rows[index], left + 3, 18);
             screen_letter(top + rows[index], left + 4, chosen == index ? 0x25c9 : 0x25cb, color_for(use));
             label_draw(top + rows[index], left + 6, labels[index], use);
         }
         buttons_draw(top + 11, left, 42, buttons, 2, focus - 1);
         hint_draw("Up/Down  Choose    Enter  Insert    Esc  Cancel");
-        screen_cursor(-1, 0); screen_show(); key = screen_key();
+        screen_cursor(-1, 0); screen_show(); key = control_key(&control);
+        if (key == KEY_MOUSE) {
+            if (control < CONTROL_BUTTON) { chosen = control; focus = 0; continue; }
+            focus = control - CONTROL_BUTTON + 1; key = 13;
+        }
         action = dialog_action(key, 0, focus != 0);
         if (key == KEY_RESIZED) backdrop->draw(backdrop->context);
         if (action == ACTION_CANCEL || (action == ACTION_ACCEPT && focus == 2)) return -1;
@@ -268,6 +273,7 @@ typedef struct {
     const char *problem;
     int count, selected, first, focus, replace;
     size_t caret;
+    int top, left; /* Where the box stands. */
 } BookmarkDraft;
 
 /* Copy a length-delimited bookmark name from the shared format table. */
@@ -318,7 +324,9 @@ static void bookmark_draw(BookmarkDraft *draft) {
     int top, left, row;
     char name[LONGEST_BOOKMARK_NAME + 1];
     box_origin(20, 62, &top, &left);
+    draft->top = top; draft->left = left;
     panel_draw(top, left, 20, 62, "Bookmark");
+    control_place(0, top + 2, left + 9, 33);
     label_draw(top + 2, left + 2, "&Name:", COLOR_BOX);
     well_draw(top + 2, left + 9, 1, 33, 0, 0);
     bookmark_text(top + 2, left + 9, draft->name, 33, !draft->focus && draft->replace ? COLOR_BOX_CHOSEN : COLOR_FIELD);
@@ -419,6 +427,30 @@ static int bookmark_press(BookmarkDraft *draft, int pressed, Editor *editor, uin
     return 0;
 }
 
+/* Follow the mouse: the list takes presses, the rest clicks. Returns 1 if the box changed, and may name a button to press. */
+static int bookmark_mouse(BookmarkDraft *draft, int *pressed) {
+    const int entry = draft->first + mouse.row - draft->top - 6, last = draft->count > 8 ? draft->count - 8 : 0;
+    const int control = mouse_clicked(control_under_mouse());
+    if (mouse_wheel()) {
+        draft->first += mouse_wheel();
+        if (draft->first > last) draft->first = last;
+        if (draft->first < 0) draft->first = 0;
+        return 1;
+    }
+    if (mouse_pressed() && mouse_inside(draft->top + 6, draft->left + 3, 8, 56) && entry < draft->count) {
+        draft->focus = 1;
+        bookmark_choose(draft, entry);
+        if (mouse.double_click) *pressed = 3;
+        return 1;
+    }
+    if (control < 0) return 0;
+    if (control >= CONTROL_BUTTON) { *pressed = draft->focus = control - CONTROL_BUTTON + 2; return 1; }
+    draft->focus = draft->replace = 0;
+    draft->caret = (size_t)(mouse.column - draft->left - 9);
+    if (draft->caret > strlen(draft->name)) draft->caret = strlen(draft->name);
+    return 1;
+}
+
 /* Manage bookmarks with the reference list and name-field keyboard policy. */
 int bookmark_box(const Backdrop *backdrop, Editor *editor, uint32_t cursor, uint32_t *from, uint32_t *to, char *notice, size_t room) {
     BookmarkDraft *draft = memory_resize(NULL, sizeof *draft);
@@ -433,7 +465,12 @@ int bookmark_box(const Backdrop *backdrop, Editor *editor, uint32_t cursor, uint
     for (;;) {
         uint32_t key;
         int action, pressed = -1;
-        bookmark_draw(draft); key = screen_key();
+        bookmark_draw(draft);
+        do key = screen_key(); while (key == KEY_MOUSE && !bookmark_mouse(draft, &pressed));
+        if (key == KEY_MOUSE) {
+            if (pressed >= 2 && bookmark_press(draft, pressed, editor, cursor, from, to, notice, room, &result)) break;
+            continue;
+        }
         if (key == KEY_RESIZED) { backdrop->draw(backdrop->context); continue; }
         action = dialog_action(key, draft->focus == 0, draft->focus >= 2);
         if (action == ACTION_CANCEL) break;

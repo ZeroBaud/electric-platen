@@ -13,6 +13,7 @@ enum { NOT_IN_NOTE, IN_FOOTNOTE, IN_ANNOTATION };
 int note_around(const Editor *editor, uint32_t place);
 /* Adds a number at a place and goes to the new note's text. `mark` is NULL for a footnote; `stamp` is the text a note begins with. */
 int insert_note(Editor *editor, uint32_t *cursor, uint32_t place, const char *mark, const char *stamp);
+int note_number_at(const Editor *editor, uint32_t place); /* 1 if the letter there belongs to a note's number. */
 /* From a note's text to behind its number, or from beside a number to the text. 0 if the cursor is at neither. */
 int note_other_end(const Editor *editor, uint32_t *cursor);
 

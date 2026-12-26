@@ -71,6 +71,28 @@ static int draw_style_list(const char *title, const StyleSheet *sheet, int selec
     return visible;
 }
 
+/* Follow the mouse in the list; the geometry is that of draw_style_list(). Returns the button clicked from 1, 0 if
+   something else changed, or -1. */
+static int style_list_mouse(int count, int visible, int first, int *selected, int *focus) {
+    int rows, columns, width, top, hit;
+    screen_size(&rows, &columns);
+    width = columns - 2 < 76 ? columns - 2 : 76;
+    top = (rows - visible - 10) / 2;
+    hit = first + mouse.row - top - 2;
+    if (mouse_wheel()) {
+        *selected += mouse_wheel();
+        if (*selected >= count) *selected = count - 1;
+        if (*selected < 0) *selected = 0;
+        return 0;
+    }
+    if (mouse_pressed() && mouse_inside(top + 2, (columns - width) / 2 + 2, visible, width - 4) && hit < count) {
+        *selected = hit; *focus = 0;
+        return 0;
+    }
+    hit = mouse_clicked(control_under_mouse());
+    return hit < 0 ? -1 : hit - CONTROL_BUTTON + 1;
+}
+
 /* Choose a style with navigation or its one or two letter key. */
 int style_list_box(const Backdrop *backdrop, const char *title, const StyleSheet *sheet, int code) {
     char *text;
@@ -84,8 +106,12 @@ int style_list_box(const Backdrop *backdrop, const char *title, const StyleSheet
     for (number = 0; number < sheet->count; ++number) if (sheet->styles[number].code == code) selected = number;
     backdrop->draw(backdrop->context);
     for (;;) {
-        int visible = draw_style_list(title, sheet, selected, focus, &first, text), action;
-        uint32_t key = screen_key();
+        int visible = draw_style_list(title, sheet, selected, focus, &first, text), action, clicked = -1;
+        uint32_t key;
+        do key = screen_key();
+        while (key == KEY_MOUSE && (clicked = style_list_mouse(sheet->count, visible, first, &selected, &focus)) < 0);
+        if (key == KEY_MOUSE && !clicked) { *typed = 0; continue; }
+        if (key == KEY_MOUSE) { focus = clicked; key = 13; }
         action = dialog_action(key, focus == 0, focus > 0);
         if (key == KEY_RESIZED) { backdrop->draw(backdrop->context); continue; }
         if (action == ACTION_CANCEL) break;

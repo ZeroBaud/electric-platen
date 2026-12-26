@@ -3,6 +3,11 @@
 #endif
 #include <ncursesw/curses.h>
 #include <locale.h>
+#include <signal.h>
+#include <string.h>
+#include <termios.h>
+#include <time.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <limits.h>
 #include <wchar.h>
@@ -12,7 +17,7 @@ enum { TERMINAL_UP = KEY_UP, TERMINAL_DOWN = KEY_DOWN,
        TERMINAL_HOME = KEY_HOME, TERMINAL_END = KEY_END,
        TERMINAL_PAGE_UP = KEY_PPAGE, TERMINAL_PAGE_DOWN = KEY_NPAGE,
        TERMINAL_RESIZED = KEY_RESIZE, TERMINAL_DELETE = KEY_DC,
-       TERMINAL_F10 = KEY_F(10), TERMINAL_F2 = KEY_F(2), TERMINAL_F4 = KEY_F(4), TERMINAL_BACK_TAB = KEY_BTAB,
+       TERMINAL_F10 = KEY_F(10), TERMINAL_F2 = KEY_F(2), TERMINAL_F4 = KEY_F(4), TERMINAL_BACK_TAB = KEY_BTAB, TERMINAL_MOUSE = KEY_MOUSE,
        TERMINAL_SHIFT_LEFT = KEY_SLEFT, TERMINAL_SHIFT_RIGHT = KEY_SRIGHT,
        TERMINAL_SHIFT_HOME = KEY_SHOME, TERMINAL_SHIFT_END = KEY_SEND,
        TERMINAL_CONTROL_HOME = 0x600, TERMINAL_CONTROL_END,
@@ -24,14 +29,18 @@ enum { TERMINAL_UP = KEY_UP, TERMINAL_DOWN = KEY_DOWN,
 #undef KEY_RIGHT
 #undef KEY_HOME
 #undef KEY_END
+#undef KEY_MOUSE
 #undef COLORS
 #include "codepage.h"
+#include "mouse.h"
 #include "properties.h"
 #include "screen.h"
 #include "utf8.h"
 
 enum { SHADES = 11 };
 static SCREEN *terminal;
+static struct termios first_modes; /* The terminal's, before curses changed them. */
+static int has_first_modes, mouse_is_used;
 static int opened, saved_cursor = ERR, color_count, show_wanted;
 /* PC color order differs from the terminal's ANSI order. */
 static const short terminal_colors[16] = {
@@ -56,15 +65,83 @@ static short cube_color(const uint8_t *wanted) {
 /* The terminal's number for one of our sixteen colors. */
 static short terminal_color(int number) { return show_wanted ? cube_color(wanted_colors[number]) : terminal_colors[number]; }
 
+/* Ends the program for a signal. A terminal that goes on reporting the mouse would be of no use to the user. */
+static void leave_for_signal(int number) {
+    static const char restore[] = "\033[?1003l\033[?1002l\033[?1000l\033[?1006l\033[0m\033[?25h\033[?1049l";
+    const ssize_t written = write(STDOUT_FILENO, restore, sizeof restore - 1);
+    (void)written;
+    if (has_first_modes) tcsetattr(STDIN_FILENO, TCSANOW, &first_modes);
+    _exit(128 + number);
+}
+
+/* Makes the signals that end a program clean up first. */
+static void catch_signals(void) {
+    static const int numbers[] = {SIGTERM, SIGHUP, SIGINT, SIGQUIT};
+    struct sigaction action;
+    size_t number;
+    memset(&action, 0, sizeof action);
+    action.sa_handler = leave_for_signal;
+    sigemptyset(&action.sa_mask);
+    for (number = 0; number < sizeof numbers / sizeof *numbers; ++number) sigaction(numbers[number], &action, NULL);
+}
+
+/* Asks for movement only while a button is held (xterm's mode 1002), and for the newer reports (1006) only where curses reads
+   them: for tmux it expects the older kind, and would pass the newer ones on as typed text. */
+void screen_use_mouse(int wanted) {
+    const char *start;
+    if (!opened || wanted == mouse_is_used) return;
+    mouse_is_used = wanted;
+    mouseinterval(0);
+    mousemask(wanted ? ALL_MOUSE_EVENTS | REPORT_MOUSE_POSITION : 0, NULL);
+    start = tigetstr("kmous");
+    fputs(!wanted ? "\033[?1003l\033[?1002l\033[?1000l\033[?1006l" :
+          start && start != (char *)-1 && !strcmp(start, "\033[<") ? "\033[?1003l\033[?1002h\033[?1006h" :
+          "\033[?1003l\033[?1006l\033[?1002h", stdout);
+    fflush(stdout);
+}
+
+/* Takes one report of the mouse from curses. Returns 0 if it means nothing to us. */
+static int take_mouse(void) {
+    static const mmask_t presses[] = {BUTTON1_PRESSED, BUTTON2_PRESSED, BUTTON3_PRESSED};
+    static const mmask_t releases[] = {BUTTON1_RELEASED, BUTTON2_RELEASED, BUTTON3_RELEASED};
+    static int held; /* Reports of movement needn't say which button is down. */
+    struct timespec now;
+    MEVENT report;
+    int button;
+    if (getmouse(&report) != OK) return 0;
+    memset(&mouse, 0, sizeof mouse);
+    mouse.row = report.y;
+    mouse.column = report.x;
+    mouse.shift = (report.bstate & BUTTON_SHIFT) != 0;
+    if (report.bstate & REPORT_MOUSE_POSITION) {
+        if (!held) return 0;
+        mouse.button = held;
+        mouse.kind = MOUSE_MOVE;
+    } else if (report.bstate & BUTTON4_PRESSED) mouse.kind = MOUSE_WHEEL_UP;
+    else if (report.bstate & BUTTON5_PRESSED) mouse.kind = MOUSE_WHEEL_DOWN;
+    else {
+        for (button = 0; button < 3 && !(report.bstate & (presses[button] | releases[button])); ++button) {}
+        if (button == 3) return 0;
+        mouse.button = button + 1;
+        mouse.kind = report.bstate & presses[button] ? MOUSE_PRESS : MOUSE_RELEASE;
+        held = mouse.kind == MOUSE_PRESS ? mouse.button : 0;
+    }
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    mouse_pair_clicks((uint32_t)now.tv_sec * 1000u + (uint32_t)(now.tv_nsec / 1000000));
+    return 1;
+}
+
 /* Start curses, retaining the terminal settings for endwin to restore. */
 int screen_open(void)
 {
     int foreground, background;
     if (opened) return 1;
     setlocale(LC_CTYPE, "");
+    has_first_modes = tcgetattr(STDIN_FILENO, &first_modes) == 0;
     terminal = newterm(NULL, stdout, stdin);
     if (!terminal) return 0;
     opened = 1;
+    catch_signals();
     if (raw() == ERR || noecho() == ERR || keypad(stdscr, TRUE) == ERR) {
         screen_close();
         return 0;
@@ -116,6 +193,7 @@ int screen_open(void)
 void screen_close(void)
 {
     if (!opened) return;
+    screen_use_mouse(0);
     if (saved_cursor != ERR) curs_set(saved_cursor);
     endwin();
     delscreen(terminal);
@@ -324,6 +402,7 @@ uint32_t screen_key(void)
             return key == '\n' ? 13 : (uint32_t)key;
         }
         switch (key) {
+        case TERMINAL_MOUSE: if (take_mouse()) return KEY_MOUSE; break;
         case TERMINAL_F10: return KEY_F10;
         case TERMINAL_F2: return KEY_F2;
         case TERMINAL_F4: return KEY_F4;

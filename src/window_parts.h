@@ -8,6 +8,7 @@
 #include "font_lists.h"
 #include "memory.h"
 #include "menu.h"
+#include "mouse.h"
 #include "pages.h"
 
 /* One row of the text area. A line of text can have several: see row_kind(). */
@@ -36,11 +37,16 @@ typedef struct {
     int pages_known;      /* 0 while the pages of the visible rows are still being counted. */
     uint32_t cursor, anchor;
     int is_selecting;     /* 1 while the text from `anchor` to `cursor` is selected. */
-    Row *rows;
-    int cursor_row;       /* Its number in `rows`. */
+    Row *rows;            /* `row_count` of them, and one more for the cursor's line while that is out of sight. */
+    int cursor_row;       /* Its number in `rows`; `row_count` if the mouse scrolled it out of sight. */
+    int is_scrolled;      /* 1 after the mouse moved the text: the next key goes back to the cursor. */
     int wanted_column;    /* For moving up and down past short lines, or -1. */
     const char *message;  /* Shown once in the bottom row, or NULL. */
     char notice[80];      /* Room for a message that has a name in it. */
+    int mouse_selects;    /* 1 while the mouse is held down in the text. */
+    int is_edge_drag;     /* 1 while it is held at an edge, where the text goes on moving; `edge_event` is where. */
+    MouseEvent edge_event;
+    int vertical_grab, horizontal_grab, ruler_grab; /* What the mouse holds: see mouse_bar() and ruler_mouse(). */
     int needs_layout;     /* 1 if everything must be placed anew before the next drawing. */
 
     /* Where everything stands on the screen. A row of -1 isn't shown. */
@@ -54,6 +60,7 @@ typedef struct {
 
     /* What the bars show now, so that only what changes is drawn. A negative number is nothing. */
     long shown_letters;
+    int shown_font_width; /* Of the font's field. */
     int shown_unsaved, shown_alignment, shown_style, shown_column;
     unsigned shown_style_sheet; /* `shown_style` is a style of this version of a sheet. */
     unsigned shown_page, shown_total, shown_page_line;
@@ -87,18 +94,30 @@ void show_problem(Window *window, const char *title, const char *text);
 void explain(Window *window, int result); /* Says why something couldn't be done, if it couldn't. */
 void follow_insertion(Window *window, uint32_t old_length); /* Shows an edit that was more than a letter. */
 
+/* For the mouse. */
+void begin_scrolling(Window *window); /* Lets the text move without the cursor. */
+void scroll_rows(Window *window, int rows);
+void scroll_columns(Window *window, int first); /* Makes this the first column, as far as the page allows. */
+void scroll_to_thumb(Window *window, int thumb); /* Of the vertical bar. */
+uint32_t place_at_column(Window *window, const TextLine *line, int wanted); /* The nearest place on a line. */
+void toggle_letters(Window *window, int property);
+
+/* window_mouse.c */
+int window_mouse(Window *window); /* Returns a command to carry out, or COMMANDS to open the menu there. */
+
 /* insert_commands.c */
 void insert_command(Window *window, int command); /* COMMAND_BREAK to COMMAND_CONTENTS. */
 
 /* style_commands.c */
 int may_leave_styles(Window *window);  /* Asks about style sheets with unsaved changes; 0 to stay. */
 void attach_styles_command(Window *window);
-void styles_command(Window *window, int command); /* Apply, Record or Define Styles. */
+void styles_command(Window *window, int command); /* Apply, Record or Define Styles, or COMMAND_NONE for the status line's list. */
 
 /* page_paint.c */
 void paint_row(Window *window, const Row *row, int screen_row);
 
 /* ruler_tabs.c */
+int ruler_mouse(Window *window, int *command); /* 0 if the mouse is busy elsewhere. */
 void set_ruler_tabs(Window *window, uint32_t from, uint32_t to); /* Format > Tabs on Ruler. */
 
 /* bars.c */
@@ -107,6 +126,11 @@ void paint_empty_window(Window *window); /* The menu bar and the window without 
 void paint_title(Window *window);
 void paint_ribbon(Window *window);
 int ribbon_font_width(const Window *window, const char *name); /* Without its label. */
+/* What the mouse is on: the fields of the ribbon and status line, the ribbon's buttons, or the title's x. */
+enum { ON_NOTHING = -1, ON_FONT, ON_SIZE, ON_STYLE, ON_CLOSE, ON_BOLD, ON_ITALIC, ON_UNDERLINE, ON_ALIGNMENT /* + its number */ };
+int bar_part_under_mouse(const Window *window);
+/* How long a scroll bar's thumb is and where it stands, from 0. No length if everything is visible. */
+int find_thumb(uint32_t total, uint32_t visible, uint32_t first, int track, int *length);
 void paint_ruler(Window *window);
 void paint_scroll_bars(Window *window);
 void paint_status(Window *window, int column); /* The cursor's column, from 0. */

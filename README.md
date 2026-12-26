@@ -22,12 +22,18 @@ Draft view, shortened and without colours:
 Version 0.5.0. Editing, Word files and Print Preview work; printing does not yet.
 See [where it stands](#where-it-stands).
 
-**Electric Platen is being written again in C**, because this version, in C++, needs too much
-memory for a DOS PC with 4 MB. Version 0.5.0 is no longer developed, but it is the one to use:
-the [C version](#the-c-version) can open, edit, format and save so far, and has the whole Insert menu, but no Layout view, search or Print Preview yet.
-Its code is in [`archive/cpp`](archive/cpp).
+**Electric Platen is being converted to C**, because version 0.5.0, in C++, needs too much
+memory for a real DOS PC. The [C version](#the-c-version) runs on one with 384 KB. It will be version 0.6.0
+when it can do all that 0.5.0 can. Until then 0.5.0 is the one to use, though it is no longer developed.
+
+| Branch | Holds |
+|---|---|
+| `main` | Version 0.5.0, in C++ |
+| `c-version` | The C version, with every finished step; the C++ code is in [`archive/cpp`](archive/cpp) |
 
 ## Features
+
+These are version 0.5.0's. [The C version](#the-c-version) says which it has so far.
 
 - Pull-down menus, a font and size ribbon, scroll bars and dialog boxes.
 - Word wrap, page, column and section breaks, selection, undo and redo, cut, copy and paste,
@@ -107,7 +113,8 @@ a newsletter in columns and a report with footnotes.
 
 ## Where it stands
 
-As of December 25, 2026. This is the C++ version, 0.5.0, which is no longer developed.
+As of December 25, 2026. This is version 0.5.0, in C++, which is no longer developed. For the other one see
+[the C version](#the-c-version).
 
 | Part | State |
 |---|---|
@@ -142,12 +149,24 @@ nothing beside it. The document stays on disk and only the parts in use are in m
 length hardly matters: a document of 70,000 paragraphs opens, can be edited and is saved on a PC with 384 KB. It has
 run in DOSBox-X only, not yet on a real PC.
 
-Built so far: start, open and save Word for DOS and plain text files, also under another name; type in it with undo and redo, cut, copy and paste, format
-letters, paragraphs and sections, use and change style sheets, and save it; insert breaks, footnotes, annotations, files, bookmarks, page numbers and links to pictures; mark words and headings, and make an index and a table of contents from them. Draft view shows where
-pages end, and the status bar the page and line. What the menus show in
-grey isn't built. F2 and F4 drop the lists of fonts and sizes. File > Printer Setup chooses whose fonts those are, if the folder
-`printers` is beside the program; its choice is kept in `ep.ini`, on DOS beside the program and on Linux in
-`~/.config/electric-platen`. Saving keeps the file as it was before under the same name with `.BAK`.
+| Part | State |
+|---|---|
+| Word for DOS and plain text files, opened and saved | Built; checked against Word 5.5 |
+| Typing, selecting, undo and redo, cut, copy and paste | Built |
+| File, Insert and Format menus, style sheets | Built, but not Print and Print Preview |
+| Draft view with page breaks and page numbers | Built |
+| Start-up screen | Built |
+| Mouse | Built; on DOS it needs a mouse driver |
+| Search and replace | Next |
+| Help, About, Preferences, colour schemes, Printed Line Breaks | After that |
+| Layout view | To do |
+| Print Preview, printing and PDF | To do |
+
+What the menus show in grey isn't built. The [issues](https://github.com/ZeroBaud/electric-platen/issues/60) follow the work.
+
+File > Printer Setup chooses whose fonts the lists show, if the folder `printers` is beside the program. Its choice is kept in `ep.ini`,
+on DOS beside the program and on Linux in `~/.config/electric-platen`. Two lines there can be written by hand for now:
+`mouse = off` and `splash_screen = off`. Saving keeps the file as it was before under the same name with `.BAK`.
 
 While it runs, a temporary file `EPTMPnnn.TMP` may stand in the folder that `TEMP` names, or else in the current one.
 If the computer stops in the middle, it can be deleted.
@@ -156,6 +175,7 @@ If the computer stops in the middle, it can be deleted.
 Alt and a letter opens the menus. Shift with the cursor keys selects text, Ctrl+A all of it.
 Ctrl+X, Ctrl+C and Ctrl+V cut, copy and paste. Ctrl+B is bold, Ctrl+U underline,
 Ctrl+N starts a new document, Ctrl+O opens one, Ctrl+S saves, Ctrl+Q leaves, Ctrl+Z and Ctrl+Y undo and redo.
+F2 and F4 drop the lists of fonts and sizes. The mouse works as [described below](#use), but can't be switched off in a menu yet.
 
 The steps to come are in the [design](docs/design.md#the-c-version).
 

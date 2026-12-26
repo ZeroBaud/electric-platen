@@ -76,8 +76,8 @@ Steps:
 3. **Built:** menus, dialog boxes, selecting text, cut, copy and paste, letter and paragraph formatting,
    and the File menu's New, Open, Save and Save As.
 
-   Then the storage was changed to the one above. `EP.EXE` is 285 KB, of which only part is in memory at a time. On a PC with 384 KB, about 96 KB stay free with a document
-   open, whatever its length. On a slow 386 in DOSBox-X a letter takes 20 to 30 ms, Enter and Page Down 40 to 90, Page Up 90 to 160; Word 5.5 takes
+   Then the storage was changed to the one above. `EP.EXE` is 315 KB, of which only part is in memory at a time. On a PC with 384 KB, about 80 KB stay free with the
+   165 pages of `demos/SHOPBOOK.DOC` open. On a slow 386 in DOSBox-X a letter takes 20 to 30 ms, Enter and Page Down 40 to 90, Page Up 90 to 160; Word 5.5 takes
    10 to 20, 20 to 105 and 50 to 100. Saving 70,000 paragraphs takes both about 100 seconds.
    **Built since:** Format Tabs, Tabs on Ruler, Borders, Section, Margins, Header/Footer and Position. They give the same
    files as the C++ version. A layout changed on the very last paragraph adds an empty paragraph after it, as in Word 5.5,
@@ -103,7 +103,12 @@ Steps:
    versions that undo may need, `style_files.c` knows the files, and the boxes are in `style_commands.c`, `style_boxes.c` and `style_forms.c`.
    **Better than the C++ version:** a section whose looks come from a style can be changed directly, as paragraphs can; the C++ version
    refused. Enter carries bold and the like on to the next paragraph.
-6. Search, bookmarks, pictures, settings and colours. **Asked for by the maintainer, 2026-12-25:**
+6. **Built:** the mouse, for all that the C++ version used it for, in the window and in every box. `mouse.c` has what all parts share,
+   `window_mouse.c` the main window. DOS uses the mouse driver (interrupt 33h), and the wheel if the driver is CuteMouse. `mouse = off` in
+   `ep.ini` leaves the mouse alone. After scrolling with the mouse the cursor stays where it was; the next key goes back to it.
+   **Differences from the C++ version:** the first click or key in the status bar's list of styles isn't lost; a click beside the text counts
+   as one on the nearest end of the line.
+   Next: search and replace, then help, About, settings and colours. **Asked for by the maintainer, 2026-12-25:**
    - Preferences gets a switch to show or hide hidden text, such as the `.c.` and `.i.` marks, as Word 5.5 had. The C++ version
      always showed it.
    - **Built:** the start-up screen, simpler than the C++ version's picture: a box with a small typewriter, as `start_screen.c`. It shows
@@ -660,6 +665,10 @@ To do (not yet placed in the order above):
 - The View menu in Word's order: Layout first, then Ribbon, Ruler and Status
   Bar, then Preferences.
 - Several documents open at once, with a Window menu, Close All and Save All.
+- Asked for by the maintainer, 2026-12-25: citations, and the bibliography made from them, with the citation style chosen from a list.
+  Word 5.5 had nothing like it, so how sources are kept in a Word 5.5 file is still to be decided.
+- Asked for by the maintainer, 2026-12-25: templates to start a new document from, such as an IEEE Transactions article, report,
+  book, thesis and newsletter. Our own files, made from the publishers' rules, not copies of their templates.
 - Later: Repeat, Glossary, Outline, Footnotes, Bookmark, Index and Contents,
   Borders, Position, Styles, Thesaurus, Hyphenate, Sort, Line Draw, Renumber,
   Macros, and perhaps Print Merge. Not planned: File Management, Print Queue
@@ -729,7 +738,8 @@ To do (not yet placed in the order above):
   multiple windows, glossary, footnotes.
 - The default for a new document: a 10-pitch font with 1-inch margins,
   mapped to each printer's nearest font. Those margins aren't stored, so after saving and opening
-  again the document has Word's 1.25 inches, which Word 5.5 also shows for such a file.
+  again the document has Word's 1.25 inches, which Word 5.5 also shows for such a file. That is how the
+  C++ version did it; the C version shows Word's 1.25 inches from the start.
 
 ### Running paragraphs
 

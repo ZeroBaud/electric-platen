@@ -2,7 +2,9 @@
 #include "window_parts.h"
 #include "dialog.h"
 #include "paragraph_boxes.h"
+#include "properties.h"
 #include "styles.h"
+#include <string.h>
 
 enum { TWIPS_PER_CELL = 144, MOST_EDITS = 60 };
 
@@ -43,8 +45,8 @@ static int next_stop(unsigned format, int cell, int step) {
     return nearest;
 }
 
-/* Adds an edit if the paragraph can take it, and else says why not. */
-static void add_edit(RulerDraft *draft, int action, int place, int kind) {
+/* Adds an edit, of a stop that stood at `before` or 0, if the paragraph can take it, and else says why not. */
+static void add_edit(RulerDraft *draft, int action, int place, int kind, int before) {
     FormatChange *edit = draft->edits + draft->count;
     int value, change, format, problem = 0;
     if (draft->count == MOST_EDITS) { draft->problem = "Press Enter first: too many changes at once."; return; }
@@ -53,6 +55,7 @@ static void add_edit(RulerDraft *draft, int action, int place, int kind) {
     edit->values[TAB_ACTION] = action;
     edit->values[TAB_PLACE] = place;
     if (action == TAB_SET) edit->values[TAB_KIND] = kind;
+    if (before) edit->values[TAB_BEFORE] = before;
     change = change_number(PARAGRAPH_FORMATS, 0, edit);
     format = change < 0 ? change : format_changed(PARAGRAPH_FORMATS, draft->format, (unsigned)change, &problem);
     if (format < 0) problem = EDIT_NO_ROOM;
@@ -95,9 +98,61 @@ static void ruler_key(RulerDraft *draft, uint32_t key, int first, int last) {
     else if (key == KEY_HOME) draft->marker = first;
     else if (key == KEY_END) draft->marker = last;
     else if (key == KEY_DELETE || key == 8 || key == 127) {
-        if (here) add_edit(draft, TAB_CLEAR, here, 0);
+        if (here) add_edit(draft, TAB_CLEAR, here, 0, 0);
     } else for (kind = 0; kind < 4; ++kind)
-        if (small_letter(key) == (uint32_t)letters[kind]) add_edit(draft, TAB_SET, here ? here : draft->marker * TWIPS_PER_CELL, kind);
+        if (small_letter(key) == (uint32_t)letters[kind]) add_edit(draft, TAB_SET, here ? here : draft->marker * TWIPS_PER_CELL, kind, 0);
+}
+
+/* Notes what dragging from one column to another does: sets or moves a stop, or removes one that is off the ruler. */
+static void drag_stop(RulerDraft *draft, int from, int to, int is_off) {
+    const int grabbed = stop_at(draft->format, from);
+    if (is_off) { if (grabbed) add_edit(draft, TAB_CLEAR, grabbed, 0, 0); return; }
+    if ((grabbed && from == to) || stop_at(draft->format, to)) return; /* One of the two would be lost. */
+    add_edit(draft, TAB_SET, to * TWIPS_PER_CELL, grabbed ? MIXED : 0, grabbed);
+}
+
+/* Shows what the ruler would be while the mouse holds a stop, and changes the paragraphs when it lets go. */
+int ruler_mouse(Window *window, int *command) {
+    FormatChange edit;
+    RulerDraft draft;
+    uint32_t from, to;
+    int result, grabbed, cell = mouse.column - window->text_left + window->first_column;
+    const int columns = window->rows[window->cursor_row].line.page_width;
+    if (!window->has_ruler) return 0;
+    if (mouse.kind == MOUSE_PRESS) {
+        window->ruler_grab = 0;
+        if (mouse.row != window->ruler_row) return 0;
+        if (cell < 0 || cell >= columns) return 1;
+        if (mouse.double_click) *command = COMMAND_TABS; /* The first click may just have set a stop; the box shows it. */
+        else window->ruler_grab = cell;
+        return 1;
+    }
+    if (!window->ruler_grab) return 0;
+    if (cell > columns - 1) cell = columns - 1;
+    if (cell < 1) cell = 1;
+    draft.edits = &edit;
+    draft.count = 0;
+    draft.problem = NULL;
+    draft.format = shown_paragraph(window->editor->document.shown_sheet, window->rows[window->cursor_row].line.format);
+    grabbed = stop_at(draft.format, window->ruler_grab);
+    /* A row above or below still counts as the ruler, as a hand is not that steady. */
+    drag_stop(&draft, window->ruler_grab, cell, mouse.row > window->ruler_row + 1 || mouse.row < window->ruler_row - 1);
+    window->ruler_preview = mouse.kind == MOUSE_MOVE && draft.count ? (int)draft.format + 1 : 0;
+    if (mouse.kind == MOUSE_MOVE) return 1;
+    window->ruler_grab = 0;
+    if (draft.problem) window->message = draft.problem;
+    if (!draft.count) return 1;
+    selection_range(window, &from, &to);
+    result = edit_change_paragraphs(window->editor, window->cursor, from, to, &edit, 1);
+    if (result < 0) { window->message = problem_text(result); return 1; }
+    if (edit.values[TAB_ACTION] == TAB_CLEAR) window->message = " Tab stop removed";
+    else {
+        strcpy(window->notice, grabbed ? " Tab stop moved to " : " Tab stop set at ");
+        inches_write(window->notice + strlen(window->notice), edit.values[TAB_PLACE]);
+        window->message = window->notice;
+    }
+    refresh_styles(window);
+    return 1;
 }
 
 /* Waits for keys until Enter (returns 1) or Escape (0). */
@@ -109,6 +164,7 @@ static int run_ruler(Window *window, RulerDraft *draft) {
         key = screen_key();
         draft->problem = NULL;
         if (key == KEY_RESIZED) redraw_all(window);
+        else if (key == KEY_MOUSE) { if (mouse_pressed() && mouse.row == window->ruler_row) draft->marker = mouse.column - window->text_left + window->first_column; }
         else if (key == 27) return 0;
         else if (key == 13) return 1;
         else ruler_key(draft, key, first, last);
