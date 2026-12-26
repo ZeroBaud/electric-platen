@@ -32,7 +32,7 @@ Still to come: printing on paper. Commands that aren't ready are grey in the men
 | System | Needs |
 |---|---|
 | MS-DOS | 384 KB of memory. A mouse is optional. Copy `EP.EXE` and you are done; the folders `printers` and `fonts` beside it add more fonts and the pictures in Print Preview |
-| Linux | A terminal of at least 80 columns by 25 rows. It works over SSH too |
+| Linux | A terminal of at least 80 columns by 25 rows. It works over SSH too. Print Preview shows real pages only in [some terminals](docs/manual.md#real-pages-in-a-linux-terminal), such as foot; others show them as text |
 | Windows | Not ready yet |
 
 On DOS it has been tried only in the DOSBox-X emulator so far, not on a real PC.
