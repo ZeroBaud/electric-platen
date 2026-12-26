@@ -3,6 +3,8 @@
  * beginning would mean reading it all, so there the lines are counted from a place not far before. Lines that start at
  * different words soon come to break at the same ones, so this hardly shows. */
 #include "lines.h"
+#include "lines_parts.h"
+#include "paper_lines.h"
 #include "scan.h"
 #include "properties.h"
 #include "styles.h"
@@ -22,22 +24,39 @@ enum { FIELD_PAGE = 1, FIELD_DATE, FIELD_TIME, FIELD_ANNOTATION, FIELD_NOTE };
 void lines_begin(LineBreaker *breaker, const Document *document) {
     unsigned tab = document->options[4] | (unsigned)document->options[5] << 8;
     memset(breaker, 0, sizeof *breaker);
+    breaker->unit = TWIPS_PER_COLUMN;
     if (!tab) tab = HALF_INCH;
     breaker->tab_columns = (int)((tab + TWIPS_PER_COLUMN / 2u) / TWIPS_PER_COLUMN);
     if (breaker->tab_columns < 1) breaker->tab_columns = 1;
     reader_begin(&breaker->text, document, 0);
 }
 
+void lines_begin_paper(LineBreaker *breaker, const Document *document, int unit) {
+    enum { WIDEST_TAB = 31680 };
+    unsigned tab = document->options[4] | (unsigned)document->options[5] << 8;
+    lines_begin(breaker, document);
+    breaker->is_paper = 1;
+    breaker->unit = unit;
+    if (!tab) tab = HALF_INCH;
+    if (unit == 1) breaker->tab_columns = tab > WIDEST_TAB ? WIDEST_TAB : (int)tab;
+}
+
 static int within(int value, int lowest, int highest) { return value < lowest ? lowest : value > highest ? highest : value; }
 
-/* The format with which a letter is shown. */
-static const uint8_t *letters_shown_at(LineBreaker *breaker, uint32_t place, size_t *length) {
+const uint8_t *letters_shown_at(LineBreaker *breaker, uint32_t place, size_t *length) {
     const unsigned sheet = breaker->text.document->shown_sheet, format = letter_format_at(&breaker->text, place, NULL);
     const unsigned paragraph = sheet && !format ? format_of_paragraph(&breaker->text, place) : 0;
     return format_bytes(LETTER_FORMATS, shown_letters(sheet, format, paragraph), length);
 }
 
 /* ---- Sections ---- */
+
+/* Twips to the nearest whole column or row. Nothing is wider than Word's widest paper, of 22 inches. */
+static int cells_from(long twips, int size) {
+    enum { WIDEST = 31680 };
+    if (twips > WIDEST && size == 1) return WIDEST;
+    return (int)(twips < 0 ? -((-twips + size / 2) / size) : (twips + size / 2) / size);
+}
 
 /* A number of 16 bits in a section's format, or what Word takes if the format is shorter. */
 static unsigned section_value(const Document *document, unsigned format, size_t place, size_t size, unsigned usual) {
@@ -54,10 +73,10 @@ int has_plain_page(const Document *document) {
 }
 
 /* The width of a section's column of text, in columns of the screen. */
-static int width_of_section(const Document *document, unsigned format) {
+static int width_of_section(const Document *document, unsigned format, int unit) {
     const unsigned twips = section_value(document, format, 14, 2, USUAL_WIDTH);
-    const int columns = (int)(((unsigned long)twips + TWIPS_PER_COLUMN / 2) / TWIPS_PER_COLUMN);
-    if (has_plain_page(document)) return TEXT_COLUMNS;
+    const int columns = cells_from((long)twips, unit);
+    if (has_plain_page(document)) return TEXT_COLUMNS * (TWIPS_PER_COLUMN / unit);
     return columns < 1 ? 1 : columns;
 }
 
@@ -85,11 +104,11 @@ uint32_t section_around(const Document *document, uint32_t place, const uint8_t 
 }
 
 int widest_section(const Document *document) {
-    int widest = width_of_section(document, last_section(document));
+    int widest = width_of_section(document, last_section(document), TWIPS_PER_COLUMN);
     size_t number;
     for (number = 0; number < document->link_count; ++number) {
         if (document->links[number].kind == SECTION_END) {
-            const int width = width_of_section(document, document->links[number].value);
+            const int width = width_of_section(document, document->links[number].value, TWIPS_PER_COLUMN);
             if (width > widest) widest = width;
         }
     }
@@ -124,17 +143,12 @@ static int find_width(LineBreaker *breaker, uint32_t place) {
     end = section_end(document, place);
     breaker->section_from = place;
     breaker->section_until = end ? end->place : NEVER;
-    breaker->section_width = width_of_section(document, end ? end->value : last_section(document));
+    breaker->section_width = width_of_section(document, end ? end->value : last_section(document), breaker->unit);
     breaker->section_height = height_of_section(document, end ? end->value : last_section(document));
     return breaker->section_width;
 }
 
 /* ---- Paragraph formats ---- */
-
-/* Twips to the nearest whole column or row. */
-static int cells_from(long twips, int size) {
-    return (int)(twips < 0 ? -((-twips + size / 2) / size) : (twips + size / 2) / size);
-}
 
 /* A measurement from a paragraph's format. All but the first line's indent can't be below zero. */
 static int measured(const uint8_t *bytes, size_t length, int property, int size) {
@@ -144,7 +158,7 @@ static int measured(const uint8_t *bytes, size_t length, int property, int size)
 }
 
 /* Reads the tab stops and puts them in order. */
-static void read_tabs(ParagraphShape *shape, const uint8_t *bytes, size_t length) {
+static void read_tabs(ParagraphShape *shape, const uint8_t *bytes, size_t length, int unit) {
     enum { TABS_PLACE = 22, TAB_SIZE = 4 };
     size_t place = TABS_PLACE;
     for (; shape->tab_count < MOST_TABS && place + 1 < length; place += TAB_SIZE) {
@@ -153,7 +167,7 @@ static void read_tabs(ParagraphShape *shape, const uint8_t *bytes, size_t length
         int at = shape->tab_count;
         ScreenTab stop;
         if (!twips) return;
-        stop.column = cells_from((long)twips, TWIPS_PER_COLUMN);
+        stop.column = cells_from((long)twips, unit);
         stop.kind = (uint8_t)(kind & 7);
         stop.leader = (uint8_t)(kind >> 3 & 3);
         for (; at && shape->tabs[at - 1].column > stop.column; --at) shape->tabs[at] = shape->tabs[at - 1];
@@ -186,14 +200,14 @@ const ParagraphShape *paragraph_shape(LineBreaker *breaker, unsigned format) {
     bytes = format_bytes(PARAGRAPH_FORMATS, shown_paragraph(breaker->text.document->shown_sheet, format), &length);
     breaker->shaped = format;
     breaker->is_shaped = 1;
-    shape->border_left = measured(bytes, length, INDENT_LEFT, TWIPS_PER_COLUMN);
-    shape->border_right = measured(bytes, length, INDENT_RIGHT, TWIPS_PER_COLUMN);
+    shape->border_left = measured(bytes, length, INDENT_LEFT, breaker->unit);
+    shape->border_right = measured(bytes, length, INDENT_RIGHT, breaker->unit);
     read_frame(shape, bytes, length);
-    read_tabs(shape, bytes, length);
+    read_tabs(shape, bytes, length, breaker->unit);
     if (properties_use_style(bytes, length)) return shape; /* The rest is in the style sheet. */
     shape->left = shape->border_left;
     shape->right = shape->border_right;
-    shape->first = measured(bytes, length, INDENT_FIRST, TWIPS_PER_COLUMN);
+    shape->first = measured(bytes, length, INDENT_FIRST, breaker->unit);
     shape->rows_before = measured(bytes, length, SPACE_BEFORE, TWIPS_PER_ROW);
     shape->rows_after = measured(bytes, length, SPACE_AFTER, TWIPS_PER_ROW);
     shape->rows_between = measured(bytes, length, LINE_SPACING, TWIPS_PER_ROW) - 1;
@@ -301,8 +315,7 @@ static int page_columns(LineBreaker *breaker, uint32_t place) {
     return digits;
 }
 
-/* The columns a letter takes that isn't a tab. */
-static int letter_columns(LineBreaker *breaker, uint32_t place, int letter) {
+int letter_columns(LineBreaker *breaker, uint32_t place, int letter) {
     const char *value;
     if (letter > FIELD_NOTE) return 1;
     value = field_value(breaker, place, letter);
@@ -313,25 +326,26 @@ static int letter_columns(LineBreaker *breaker, uint32_t place, int letter) {
 /* ---- Tabs ---- */
 
 /* Measures the text behind a tab up to the next tab or the line's end: all of it, and up to a decimal point. */
-static void measure_behind(LineBreaker *breaker, uint32_t place, int most, int *all, int *before_point) {
+static void measure_behind(LineBreaker *breaker, uint32_t place, int most, int32_t *all, int32_t *before_point) {
     int is_found = 0;
     *all = *before_point = 0;
     for (; *all <= most; ++place) {
         const int letter = text_byte(&breaker->text, place);
         if (letter < 0 || letter == LETTER_TAB || letter == LETTER_NEW_LINE || letter == LETTER_BREAK || letter == LETTER_CR) break;
+        if (breaker->is_paper && paper_leaves_out(breaker, place, letter)) continue;
         if (letter == '.' && !is_found) { *before_point = *all; is_found = 1; }
-        *all += letter_columns(breaker, place, letter);
+        *all += breaker->is_paper ? paper_width(breaker, place, letter) : letter_columns(breaker, place, letter);
     }
     if (!is_found) *before_point = *all;
 }
 
-/* The columns a tab takes, at least one. */
-static int tab_columns(LineBreaker *breaker, unsigned format, uint32_t place, int column, int limit) {
+int tab_columns(LineBreaker *breaker, unsigned format, uint32_t place, int column, int limit) {
     const ParagraphShape *shape = paragraph_shape(breaker, format);
-    int number, behind = -1, before_point = 0, stop = 0;
+    int number;
+    int32_t behind = -1, before_point = 0, stop = 0;
     for (number = 0; number < shape->tab_count; ++number) {
         const ScreenTab *tab = &shape->tabs[number];
-        int back;
+        int32_t back;
         if (tab->column <= column || tab->kind == TAB_BAR) continue;
         if (behind < 0) measure_behind(breaker, place + 1, limit, &behind, &before_point);
         back = tab->kind == TAB_CENTER ? behind / 2 : tab->kind == TAB_RIGHT ? behind : tab->kind == TAB_DECIMAL ? before_point : 0;
@@ -339,11 +353,11 @@ static int tab_columns(LineBreaker *breaker, unsigned format, uint32_t place, in
     }
     if (!stop) {
         const int base = shape->tab_count ? shape->tabs[shape->tab_count - 1].column : 0;
-        stop = column < base ? base : base + ((column - base) / breaker->tab_columns + 1) * breaker->tab_columns;
+        stop = column < base ? base : base + ((column - base) / breaker->tab_columns + 1) * (int32_t)breaker->tab_columns;
     }
     /* A stop behind the edge sends the next word to a new line. */
     if (stop > limit) return limit > column ? limit - column : 1;
-    return stop - column;
+    return (int)(stop - column);
 }
 
 /* ---- Pictures ---- */
@@ -415,22 +429,34 @@ int picture_link(LineBreaker *breaker, uint32_t paragraph, PictureLink *link) {
     return link->width > 0 && link->height > 0;
 }
 
+/* The rows of a picture that shrinks from its width to that of the text, all in columns of a tenth of an inch or in twips. */
+static long shrunk_rows(LineBreaker *breaker, const PictureLink *link, int room) {
+    long width = link->width, height = link->height, room_inches;
+    if (breaker->unit != 1) return (height / 10 * 6 * room + width / 2) / width;
+    room_inches = (room * 1000L + 720) / 1440; /* In thousandths too. */
+    while (height > 15000) { height /= 10; width /= 10; } /* A large picture needs no such precision. */
+    if (width < 1) width = 1;
+    return (height * 6 * room_inches / 1000 + width / 2) / width;
+}
+
 /* Makes a line of a picture: a box as large as the picture, if that fits. Returns 0 if there is none. */
 static int make_picture(LineBreaker *breaker, TextLine *line, int alignment) {
     PictureLink link;
     const int room = line->right_edge - line->left_edge;
+    const int cell = TWIPS_PER_COLUMN / breaker->unit, inch = 10 * cell;
     int least;
     long width, rows;
     if (text_byte(&breaker->text, line->start) != '.' || !picture_link(breaker, line->start, &link)) return 0;
-    width = (link.width * 10 + 500) / 1000;
+    width = (link.width * inch + 500) / 1000;
     rows = (link.height * 6 + 500) / 1000;
-    if (link.width * 10 > room * 1000L) { /* It shrinks in proportion. */
+    if (link.width * inch > room * 1000L) { /* It shrinks in proportion. */
         width = room;
-        rows = (link.height / 10 * 6 * room + link.width / 2) / link.width;
+        rows = shrunk_rows(breaker, &link, room);
     }
     least = (int)(link.width_length + link.height_length) + 5; /* The sizes with a cross between them. */
     if (least < (int)link.name_length + 4) least = (int)link.name_length + 4;
     if (least < 16) least = 16;
+    least = least > room / cell ? room : least * cell;
     if (width < least) width = least;
     if (width > room) width = room;
     line->picture_width = (int)width;
@@ -442,15 +468,13 @@ static int make_picture(LineBreaker *breaker, TextLine *line, int alignment) {
 
 /* ---- Lines ---- */
 
-/* Sets where a line ends and the next one starts. */
-static void end_line(TextLine *line, uint32_t end, uint32_t next, int last) {
+void end_line(TextLine *line, uint32_t end, uint32_t next, int last) {
     line->end = end;
     line->next = next;
     line->last = (uint8_t)last;
 }
 
-/* Whether the break before a place ends a section. */
-static int ends_section(const Document *document, uint32_t place) {
+int ends_section(const Document *document, uint32_t place) {
     size_t number = first_link_from(document, place);
     for (; number < document->link_count && document->links[number].place == place; ++number)
         if (document->links[number].kind == SECTION_END) return 1;
@@ -644,7 +668,8 @@ static void align_line(LineBreaker *breaker, TextLine *line, int alignment) {
         const uint32_t from = place;
         if (!bytes) break;
         if (count > line->end - place) count = (unsigned)(line->end - place);
-        letters = scan_word(bytes, count);
+        if (breaker->is_paper && paper_leaves_out(breaker, place, *bytes)) { ++place; continue; }
+        letters = breaker->is_paper ? 0 : scan_word(bytes, count);
         if (letters) { /* Most letters are inside words, and one column wide. */
             walk.plain += (int)letters;
             place += letters;
@@ -681,12 +706,18 @@ static uint16_t meeting_format(LineBreaker *breaker, unsigned format, unsigned o
     return (uint16_t)(other + 1);
 }
 
+/* A place in the paragraph above a line that starts one, or NEVER. */
+static uint32_t place_above(LineBreaker *breaker, uint32_t start) {
+    if (!start) return NEVER;
+    return breaker->is_paper ? paper_place_above(breaker, start) : start - 1;
+}
+
 /* Notes which frames touch the upper and lower line of this one, as the rows of a table do. */
 static void find_meeting_frames(LineBreaker *breaker, TextLine *line) {
     TextReader *text = &breaker->text;
-    const uint32_t main_end = text->document->main_end;
-    if (line->has_border_above && line->start && !line->has_notes_rule && text_byte(text, line->start - 1) != LETTER_BREAK)
-        line->meets_above = meeting_format(breaker, line->format, format_of_paragraph(text, line->start - 1), 1);
+    const uint32_t main_end = text->document->main_end, above = place_above(breaker, line->start);
+    if (line->has_border_above && above != NEVER && !line->has_notes_rule && text_byte(text, above) != LETTER_BREAK)
+        line->meets_above = meeting_format(breaker, line->format, format_of_paragraph(text, above), 1);
     if (line->has_border_below && !line->final && !line->break_kind && line->next != main_end)
         line->meets_below = meeting_format(breaker, line->format, format_of_paragraph(text, line->next), 0);
 }
@@ -708,9 +739,11 @@ static void add_rows(LineBreaker *breaker, TextLine *line, int is_first) {
         line->outside_below = shape->rows_after;
         line->keeps |= (uint8_t)(shape->keeps & KEEP_NEXT);
     }
-    if (is_first && (sides & SIDE_ABOVE))
-        line->has_border_above = !line->start || text_byte(text, line->start - 1) == LETTER_BREAK ||
-            !are_joined(breaker, format_of_paragraph(text, line->start - 1), line->format);
+    if (is_first && (sides & SIDE_ABOVE)) {
+        const uint32_t above = place_above(breaker, line->start);
+        line->has_border_above = above == NEVER || text_byte(text, above) == LETTER_BREAK ||
+            !are_joined(breaker, format_of_paragraph(text, above), line->format);
+    }
     if (line->has_border_above) line->outside_above = line->blank_above;
     if (line->last && (sides & SIDE_BELOW)) {
         is_below = line->final || line->break_kind || !are_joined(breaker, line->format, format_of_paragraph(text, line->next));
@@ -742,6 +775,10 @@ static int rows_for_letters(LineBreaker *breaker, const TextLine *line) {
     for (; place < line->end; place = until > place ? until : place + 1) {
         int size;
         letter_format_at(&breaker->text, place, &until);
+        if (breaker->is_paper && paper_leaves_out(breaker, place, text_byte(&breaker->text, place))) {
+            if (text_byte(&breaker->text, place) == LETTER_SOFT_HYPHEN) until = place + 1;
+            continue;
+        }
         bytes = letters_shown_at(breaker, place, &length);
         size = letter_property(bytes, length, SIZE_HALF_POINTS);
         if (size > tallest) tallest = size;
@@ -758,7 +795,8 @@ TextLine line_from(LineBreaker *breaker, uint32_t start) {
     int left, right, alignment;
     if (!goes_on) {
         breaker->format = format_of_paragraph(&breaker->text, start);
-        breaker->breaks_as_printed = printer_breaks_active() && can_break_as_printed(breaker, start);
+        breaker->breaks_as_printed = !breaker->is_paper && printer_breaks_active() && can_break_as_printed(breaker, start);
+        if (breaker->is_paper) paper_begin_paragraph(breaker, start);
     }
     memset(&line, 0, sizeof line);
     line.start = start;
@@ -774,9 +812,14 @@ TextLine line_from(LineBreaker *breaker, uint32_t start) {
     line.right_edge = line.page_width - right;
     if (!is_first || !make_picture(breaker, &line, alignment)) {
         line.is_printed = (uint8_t)(breaker->breaks_as_printed && !breaker->uses_screen_breaks);
-        if (line.is_printed) find_printed_end(breaker, &line, is_first);
+        if (breaker->is_paper) paper_find_end(breaker, &line);
+        else if (line.is_printed) find_printed_end(breaker, &line, is_first);
         else find_end(breaker, &line);
         align_line(breaker, &line, alignment);
+    }
+    if (breaker->is_paper && line.last && !line.final) {
+        const uint32_t next = paper_paragraph(breaker, line.next);
+        if (next == NEVER) line.final = 1; else line.next = next;
     }
     add_rows(breaker, &line, is_first);
     if (printer_breaks_active()) line.blank_above += rows_for_letters(breaker, &line);
@@ -900,8 +943,12 @@ void walk_begin(LineWalk *walk, const TextLine *line) {
 
 int walk_letter(LineBreaker *breaker, LineWalk *walk, uint32_t place, int letter) {
     const TextLine *line = walk->line;
-    if (letter > ' ') return ++walk->plain + walk->added;
-    if (letter == LETTER_TAB) {
+    if (breaker->is_paper) {
+        if (paper_leaves_out(breaker, place, letter)) return WALK_COLUMN(walk);
+        walk->plain += letter == LETTER_TAB ? tab_columns(breaker, line->format, place, walk->plain, line->right_edge) :
+                                              paper_width(breaker, place, letter);
+    } else if (letter > ' ') return ++walk->plain + walk->added;
+    else if (letter == LETTER_TAB) {
         walk->plain += tab_columns(breaker, line->format, place, walk->plain, line->is_printed ? 32767 : line->right_edge);
     } else walk->plain += letter_columns(breaker, place, letter);
     if (letter == ' ' && place >= line->stretch_from && place < line->stretch_to)

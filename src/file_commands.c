@@ -82,7 +82,7 @@ static void show_done(Window *window, const char *verb, const char *kind) {
 }
 
 /* Asks before another file is replaced. */
-static int may_replace(Window *window, const char *path) {
+int may_replace(Window *window, const char *path, const char *title) {
     static const char *const buttons[] = {"&Yes", "&No", NULL};
     char text[PATH_ROOM + 32], present[PATH_ROOM];
     if (access(path, F_OK) != 0) return 1;
@@ -90,7 +90,7 @@ static int may_replace(Window *window, const char *path) {
     text[0] = 0;
     append_text(text, sizeof text, file_name(path));
     append_text(text, sizeof text, " already exists.\nReplace it?");
-    return show_box(window, "Save As", text, buttons, 1) == 0;
+    return show_box(window, title, text, buttons, 1) == 0;
 }
 
 /* Lets the user choose where and as what to save. */
@@ -101,7 +101,7 @@ static int choose_target(Window *window, char *path, int *is_text) {
     backdrop.context = window;
     done = file_box(&backdrop, BOX_SAVE_AS, path, is_text);
     redraw_all(window);
-    return done && may_replace(window, path);
+    return done && may_replace(window, path, "Save As");
 }
 
 /* 1 if saving as text would leave out nothing, or the user agrees to that. */

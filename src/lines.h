@@ -48,6 +48,13 @@ typedef struct {
 
 enum { LONG_PAGES = 4 };
 
+/* How the letters from one place to another look on paper. */
+typedef struct {
+    uint32_t from, until;
+    int font, half_points;
+    uint8_t bold, italic, capitals, small_capitals, is_hidden;
+} PaperLook;
+
 /* Good until the document changes; then begin again. */
 typedef struct {
     TextReader text;
@@ -68,10 +75,16 @@ typedef struct {
     char field[20];          /* The value of the field asked for last. */
     int uses_screen_breaks;  /* 1 while Layout view asks for lines beside other text, which longer ones would cover. */
     int breaks_as_printed;   /* 1 if the paragraph found last is one whose lines can break as the printer will. */
+    /* For print_pages.c: 1 if hidden text is left out. Then all columns are of `unit` twips each: 1 if letters have the
+       printer's own widths, or else a screen's column. */
+    int is_paper, unit;
+    int shows_hidden;        /* 1 in a paragraph with a picture, whose link is hidden text. */
+    PaperLook look;
     int layout_width;        /* In Layout view the columns that the next lines may take, and then `page` is their page. 0 in Draft. */
 } LineBreaker;
 
 void lines_begin(LineBreaker *breaker, const Document *document);
+void lines_begin_paper(LineBreaker *breaker, const Document *document, int unit); /* The same for print_pages.c. */
 int widest_section(const Document *document); /* In columns. */
 /* The number of the section that starts behind a break and its columns of text. */
 void section_behind(const Document *document, uint32_t place, unsigned *number, unsigned *columns);

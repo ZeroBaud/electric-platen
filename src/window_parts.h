@@ -93,6 +93,7 @@ void new_command(Window *window);
 void open_command(Window *window);
 int save_command(Window *window, int asks_name); /* 1 if it was saved. */
 int may_close(Window *window);         /* Asks whether to save changes; 0 to stay. */
+int may_replace(Window *window, const char *path, const char *title); /* Asks before another file is replaced. */
 void show_limits(Window *window);      /* Says what the opened file has that can't be saved. */
 
 void append_text(char *target, size_t room, const char *text); /* As much as fits in `room` bytes. */

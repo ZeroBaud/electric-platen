@@ -211,6 +211,24 @@ Read its list. Word saving is blocked rather than silently losing that content. 
 is an offered escape, but loses document features. Use a different name and retain the original.
 `Save cancelled; no file was written.` confirms that declining the text conversion wrote nothing.
 
+### Seeing the printed pages
+
+File > Print Preview shows the pages as they will print. PgUp/PgDn and the arrows move, Home and End go to the first and
+last page, and W changes between the whole page and its full width. Esc closes it.
+
+It needs a VGA card on DOS, or a terminal that can show Sixel pictures, and the `fonts` folder beside the program. Without them
+you see the pages as text, and the bottom line says why.
+
+View > Preferences > Preview Screen sets how it looks. Quality is Quick, with grainy pictures and less even letters, or Fine, which
+takes longer. On DOS you can also choose the screen: larger ones show more and take longer. A new screen shows a test picture first;
+press Enter if you can read it, or wait and the old one comes back.
+
+### Saving as PDF
+
+File > Save as PDF writes the pages to a PDF file. It proposes the document's name with `.PDF` and asks before replacing a file.
+The document itself isn't saved by this. PDF files use Courier, Helvetica and Times. To see those fonts and their line breaks while
+you write, choose PDF in File > Printer Setup. Esc stops a long document; no unfinished file is left.
+
 ## 8. Formatting
 
 Character changes affect selected letters, or the letters you type next if nothing is selected.
@@ -525,10 +543,10 @@ Saving also uses `EPSAVnnn.TMP` beside the destination. Preserve your document a
 
 ## 13. Not built yet
 
-The permanently grey commands are File > Print and Print Preview, and
+The permanently grey commands are File > Print, and
 Utilities > Spelling and Word Count.
-Their displayed shortcuts do not enable them. Customize in Preferences is grey too.
-Pictures are shown as boxes with their names. Footnotes stand at the end of the text in both views, not at the foot
+Their displayed shortcuts do not enable them.
+In both views pictures are boxes with their names; Print Preview and PDF files show them. Footnotes stand at the end of the text in both views, not at the foot
 of each page. There is one document window.
 
 ## 14. Keys and mouse actions
