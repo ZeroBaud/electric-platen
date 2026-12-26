@@ -1,0 +1,375 @@
+#!/usr/bin/env python3
+"""Run builds and checks through one pool of at most six workers."""
+import argparse
+import concurrent.futures
+import hashlib
+import os
+from pathlib import Path
+import random
+import re
+import shlex
+import shutil
+import subprocess
+import tempfile
+import time
+
+CORE = 'scan utf8 memory store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files settings view_settings view_file colors color_math color_file folder_linux edit search insert picture_file entries'.split()
+WINDOW = 'mouse dialog drop_list file_commands lines sheets layout_view pages lists menu box form_fields printer font_lists format_box paragraph_boxes section_boxes ruler_tabs insert_boxes list_boxes insert_commands style_commands style_boxes style_forms color_box preferences start_screen bars page_paint window window_mouse search_commands preview text_preview graphic_preview graphic_linux preview_options pdf_command'.split()
+PRINT = 'paper_lines print_pages page_list print_strokes picture_image letter_shapes page_image pdf_file'.split()
+FLAGS = '-std=c99 -D_XOPEN_SOURCE=700 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-pie -no-pie'.split()
+
+
+def run(command, *, allowed=(0,), full=None, env=None):
+    """Run a child, rejecting unexpected status codes and sanitizer diagnostics."""
+    if full is not None:
+        # Set limits in the child shell; preexec_fn is unsafe in a threaded runner.
+        command = ['bash', '-c', 'trap "" XFSZ; ulimit -f "$1"; shift; exec "$@"', 'full', str(full), *command]
+    result = subprocess.run(list(map(str, command)), capture_output=True, timeout=90, env=env)
+    if result.returncode not in allowed or result.stderr:
+        raise RuntimeError('%s (exit %d)\n%s%s' % (' '.join(map(str, command)), result.returncode,
+                           result.stdout.decode(errors='replace'), result.stderr.decode(errors='replace')))
+    return result
+
+
+def compare_breaks(work, files):
+    """Compare all measured starts, identifying unchanged screen-break differences."""
+    for path in files:
+        if Path(path).read_bytes()[:2] != bytes.fromhex('31be'):
+            continue
+        actual = run([work / 'breaks_check', path]).stdout.splitlines()
+        expected = run([work / 'breaks_reference', path]).stdout.splitlines()
+        if actual == expected:
+            continue
+        screen_environment = dict(os.environ, EP_SCREEN_BREAKS='1')
+        screen_actual = run([work / 'breaks_check', path], env=screen_environment).stdout.splitlines()
+        screen_expected = run([work / 'breaks_reference', path], env=screen_environment).stdout.splitlines()
+        differences = set(actual) ^ set(expected)
+        if differences != (set(screen_actual) ^ set(screen_expected)):
+            raise RuntimeError('New printed-break differences: ' + str(path))
+        print('%s: %d existing screen-break differences (see tests/breaks.md).' %
+              (path, len(differences)), flush=True)
+
+
+def pool_run(pool, tasks):
+    """Collect every result, reporting all failures instead of losing child statuses."""
+    results, failed = [], False
+    futures = [pool.submit(function, *arguments) for function, arguments in tasks]
+    for future in concurrent.futures.as_completed(futures):
+        try:
+            results.append(future.result())
+        except Exception as problem:
+            print(problem, flush=True)
+            failed = True
+    return results, failed
+
+
+def build_object(compiler, source, output, includes, defines):
+    """Compile one sanitized object; any warning is a build failure."""
+    run([*compiler, *FLAGS, *includes, *defines, '-c', source, '-o', output])
+
+
+def link_program(compiler, source, output, objects, includes=(), defines=()):
+    """Link a test to the already built objects."""
+    run([*compiler, *FLAGS, *includes, *defines, source, *objects, '-o', output])
+
+
+def expect_same(program, arguments, full=None):
+    """Check both the exit status and the promised success message."""
+    result = run([program, *arguments], full=full)
+    if result.stdout.strip() != b'same':
+        raise RuntimeError('%s: %s' % (arguments, result.stdout.decode(errors='replace')))
+
+
+def backup(work, number, path):
+    """Save over a disposable copy and check repeated backups and undo."""
+    copy = work / ('backup%d.DOC' % number)
+    original = work / ('original%d.DOC' % number)
+    run([work / 'resave', path, copy])
+    shutil.copyfile(copy, original)
+    expect_same(work / 'backup_check', [copy, original])
+
+
+def text_cases():
+    """Plain texts, each with what saving must make of it: None if it must be refused."""
+    dos = b'One\r\n\r\n\tcaf\x82 \xe1\r\n'
+    long_line = b'word ' * 700
+    cases = [(dos, dos), (b'One\ntwo\n', b'One\ntwo\n'), (b'no end', None), (b'', None), (b'\n', b'\n'),
+             ('caf\u00e9 \u2500\u2524\n'.encode(), 'caf\u00e9 \u2500\u2524\n'.encode()),
+             ('caf\u00e9\r\nna\u00efve\r\n'.encode(), 'caf\u00e9\r\nna\u00efve\r\n'.encode()),
+             ('\ufeffa\u00f1o\n'.encode(), '\ufeffa\u00f1o\n'.encode()),
+             ('only in 850: \u00d8 \u00c3\n'.encode(), 'only in 850: \u00d8 \u00c3\n'.encode()),
+             ('curly \u201cquotes\u201d\n'.encode(), 'refused'),
+             (b'page\r\n\x0cnext\r\n', b'page\r\n\x0cnext\r\n'), (b'mixed\r\nends\nhere\r\n', b'mixed\r\nends\r\nhere\r\n'),
+             (b'\xc3\n\xa9 broken \xff\n', b'\xc3\n\xa9 broken \xff\n'), (b'overlong \xc0\xaf\n', b'overlong \xc0\xaf\n'),
+             (long_line + b'\r\n' + dos * 60, long_line + b'\r\n' + dos * 60)]
+    cases = [(data, data + b'\n' if saved is None else saved) for data, saved in cases]
+    randomizer = random.Random(437)
+    letters = 'ab c\t.\u00e9\u00fc\u2592\u03c0'
+    for end in ('\n', '\r\n'):
+        for _ in range(20):
+            text = ''.join(randomizer.choice(letters) if randomizer.randrange(30) else end for _ in range(randomizer.randrange(3000))) + end
+            cases += [(text.encode(), text.encode()), ] + ([(text.encode('cp437'), text.encode('cp437'))] if '\u00e9' in text else [])
+    return cases
+
+
+def text_file(work, number, data, saved):
+    """Open and save a plain text: every byte must come back, or it must be refused."""
+    path, output = work / ('text%d.TXT' % number), work / ('saved-text%d.TXT' % number)
+    path.write_bytes(data)
+    result = run([work / 'resave', path, output], allowed=(0, 1))
+    if (saved == 'refused') != (result.returncode == 1) or (saved != 'refused' and output.read_bytes() != saved):
+        raise RuntimeError('text %d: %r was not saved as expected' % (number, data[:60]))
+
+
+def damaged_file(work, number, path):
+    """Open and save a damaged file: it may be refused, but nothing may crash or be left behind."""
+    run([work / 'resave', path, work / ('saved-damaged%d.DOC' % number)], allowed=(0, 1))
+
+
+def saved_sum(work, number, path, expected, renew):
+    """Hash one resaved sample; known samples must continue to save successfully."""
+    output = work / ('sum%d.DOC' % number)
+    result = run([work / 'resave', path, output], allowed=(0, 1))
+    if result.returncode:
+        if path in expected and not renew:
+            raise RuntimeError('%s: a previously saved sample was refused' % path)
+        return None
+    digest = hashlib.sha256(output.read_bytes()).hexdigest()
+    if not renew and expected.get(path) != digest:
+        raise RuntimeError('%s: saved SHA-256 differs or is missing; review before --new-sums' % path)
+    return path, digest
+
+
+def read_pdf(data):
+    """Check what a PDF reader relies on, and return the number of pages."""
+    if not data.startswith(b'%PDF-1.') or not data.endswith(b'%%EOF\n'):
+        raise RuntimeError('no PDF file')
+    table = int(re.search(rb'startxref\s+(\d+)\s+%%EOF\n$', data)[1])
+    count = int(re.match(rb'xref\n0 (\d+)\s*\n', data[table:])[1])
+    entries = re.findall(rb'(\d{10}) (\d{5}) ([nf]) ?\r?\n', data[table:])
+    if len(entries) != count:
+        raise RuntimeError('its table has %d entries instead of %d' % (len(entries), count))
+    for number, (place, _, kind) in enumerate(entries):
+        if kind == b'n' and not data[int(place):].startswith(b'%d 0 obj' % number):
+            raise RuntimeError('object %d is not where the table says' % number)
+    for found in re.finditer(rb'/Length (\d+)(?: 0 R)?[^>]*>>\s*stream\n', data):
+        if b' 0 R' in found[0].split(b'/Length', 1)[1][:16]:
+            length = int(re.match(rb'\d+ 0 obj\s*(\d+)', data[int(entries[int(found[1])][0]):])[1])
+        else:
+            length = int(found[1])
+        if not re.match(rb'\s*endstream', data[found.end() + length:][:12]):
+            raise RuntimeError('a stream has another length than it says')
+    pages = len(re.findall(rb'/Type */Page\b(?!s)', data))
+    if pages != int(re.search(rb'/Count (\d+)', data)[1]):
+        raise RuntimeError('the number of pages is wrong')
+    return pages
+
+
+def pdf(work, number, path, must_open):
+    """Write a document as PDF and read it back; compare the pages with those that print."""
+    output = work / ('pages%d.PDF' % number)
+    result = run([work / 'pdf_check', path, 'pdf.epf', output], allowed=(0,) if must_open else (0, 1))
+    if result.returncode:
+        return
+    try:
+        pages = read_pdf(output.read_bytes())
+    except (RuntimeError, TypeError, IndexError) as problem:
+        raise RuntimeError('PDF of %s: %s' % (path, problem))
+    listed = run([work / 'print_check', path, 'pdf.epf']).stdout.splitlines()
+    printed = len({line.split()[0] for line in listed if line[:1].isdigit()})
+    if must_open and pages != max(1, len([line for line in listed if b' paper ' in line]) or printed):
+        raise RuntimeError('PDF of %s: %d pages instead of %d' % (path, pages, printed))
+
+
+def picture_same(work, number, path):
+    """Draw the first pages with this version and the C++ one and compare every dot."""
+    first, second = work / ('drawn%d' % number), work / ('drawn%d.old' % number)
+    run([work / 'page_picture', path, 'pdf.epf', '628', first])
+    run([work / 'page_picture_reference', path, 'printers/pdf.epf', '628', second])
+    if first.read_bytes() != second.read_bytes():
+        raise RuntimeError('%s: the drawn pages differ from the C++ version' % path)
+
+
+def damaged_fonts(work, number):
+    """Draw with damaged fonts: letters may be missing, but nothing may crash."""
+    randomizer = random.Random(number)
+    folder = work / ('fonts%d' % number)
+    folder.mkdir()
+    for font in Path('fonts').glob('*.ttf'):
+        data = bytearray(font.read_bytes())
+        for _ in range(randomizer.choice((3, 30, 3000))):
+            data[randomizer.randrange(len(data))] = randomizer.randrange(256)
+        (folder / font.name).write_bytes(data[:randomizer.randrange(len(data))] if randomizer.randrange(4) == 0 else data)
+    run([work / 'page_picture', 'demos/LETTER.DOC', 'pdf.epf', '628', '/dev/null', folder], allowed=(0, 1, 2))
+    shutil.rmtree(folder)
+
+
+def measure(work):
+    """Exercise the host memory and I/O measurement with sanitizer checks."""
+    run([work / 'measure', 'demos/REPORT.DOC', work / 'measured.DOC', '8'])
+
+
+def window_check(work, path, seed, *keys):
+    """Run the random-key screen check, whose status includes its own assertions."""
+    run([work / 'window_check', path, seed, *keys])
+
+
+def main():
+    """Build once, schedule all independent checks, and return one reliable status."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--new-sums', action='store_true')
+    options = parser.parse_args()
+    started = time.monotonic()
+    files = sorted(str(path) for root in ('demos', 'var/samples')
+                                      for path in Path(root).rglob('*') if path.is_file() and path.suffix.lower() == '.doc')
+    if not files:
+        print('No sample files found.')
+        return 1
+    expected = {}
+    if not options.new_sums:
+        for line in Path('tests/saved.txt').read_text().splitlines():
+            digest, path = line.split('  ', 1)
+            expected[path] = digest
+        missing = [path for path in expected if not Path(path).exists() and not path.startswith('var/samples/')]
+        if missing:
+            raise RuntimeError('Missing samples: ' + ', '.join(missing))
+    compiler = shlex.split(os.environ.get('CC', 'gcc'))
+    with tempfile.TemporaryDirectory(prefix='ep-check-') as directory:
+        work = Path(directory)
+        os.environ['TEMP'] = str(work)
+        os.environ['HOME'] = str(work)
+        os.environ['XDG_CONFIG_HOME'] = str(work)
+        os.environ['ASAN_OPTIONS'] = 'detect_leaks=1:halt_on_error=1'
+        os.environ['UBSAN_OPTIONS'] = 'halt_on_error=1:print_stacktrace=1'
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+            sources = [('src', part) for part in CORE]
+            sources += [('src', part) for part in WINDOW + PRINT]
+            objects = {}
+            tasks = []
+            for folder, part in sources:
+                output = work / (part + '.o')
+                objects[folder, part] = output
+                tasks.append((build_object, (compiler, '%s/%s.c' % (folder, part), output, [], [])))
+            _, failed = pool_run(pool, tasks)
+            if failed:
+                return 1
+            core = [objects['src', part] for part in CORE]
+            names = ['resave', 'backup_check', 'measure', 'style_key_check']
+            tasks = [(link_program, (compiler, 'tests/%s.c' % name, work / name, core)) for name in names]
+            tasks.append((link_program, (compiler, 'tests/breaks_check.c', work / 'breaks_check',
+                          core + [objects['src', part] for part in ('lines', 'paper_lines', 'printer')])))
+            tasks.append((link_program, (compiler, 'tests/pages_check.c', work / 'pages_check',
+                          core + [objects['src', part] for part in ('lines', 'paper_lines', 'pages', 'printer')])))
+            tasks.append((link_program, (compiler, 'tests/sheets_check.c', work / 'sheets_check',
+                          core + [objects['src', part] for part in ('lines', 'paper_lines', 'sheets', 'printer')])))
+            tasks.append((link_program, (compiler, 'tests/edit_check.c', work / 'edit_check',
+                          core + [objects['src', part] for part in ('lines', 'paper_lines', 'sheets', 'lists', 'printer')])))
+            tasks.append((link_program, (compiler, 'tests/window_check.c', work / 'window_check',
+                          core + [objects['src', part] for part in WINDOW + PRINT])))
+            tasks.append((link_program, (compiler, 'tests/preferences_check.c', work / 'preferences_check',
+                          core + [objects['src', part] for part in ('color_box', 'preferences', 'dialog', 'mouse', 'start_screen')])) )
+            printing = core + [objects['src', part] for part in ['lines', 'sheets', 'printer'] + PRINT]
+            for name in ('print_check', 'pdf_check', 'page_picture'):
+                tasks.append((link_program, (compiler, 'tests/%s.c' % name, work / name, printing)))
+            reference_library = Path('var/build-cpp-050/libep_core.a')
+            has_color_reference = reference_library.exists() and shutil.which('g++')
+            if has_color_reference:
+                tasks.append((run, (['g++', '-std=c++20', '-Iarchive/cpp/src', *FLAGS[1:],
+                                     'tests/breaks_reference.cpp', reference_library,
+                                     '-o', work / 'breaks_reference'],)))
+                tasks.append((run, (['g++', '-std=c++20', '-O1', '-Iarchive/cpp/src', 'tests/page_picture_reference.cpp', reference_library,
+                                     '-o', work / 'page_picture_reference'],)))
+                tasks.append((run, (['g++', '-std=c++20', *FLAGS[1:], 'tests/colors_reference.cpp',
+                                     *[objects['src', part] for part in ('color_math', 'colors', 'memory', 'color_file',
+                                                                       'settings', 'view_file', 'view_settings')],
+                                     reference_library, '-o', work / 'colors_reference'],)))
+            else:
+                print('Skipping C++ colour comparison: local library or g++ is absent.')
+            _, failed = pool_run(pool, tasks)
+            if failed:
+                return 1
+            tasks = [(expect_same, (work / 'breaks_check', []))]
+            if has_color_reference:
+                tasks.append((compare_breaks, (work, files)))
+            randomizer = random.Random(550384)
+            for number in range(300):
+                data = bytearray(Path(randomizer.choice(files)).read_bytes())
+                if data:
+                    for _ in range(randomizer.randrange(1, 9)):
+                        data[randomizer.randrange(len(data))] = randomizer.randrange(256)
+                    if randomizer.randrange(8) == 0:
+                        del data[randomizer.randrange(len(data)):]
+                path = work / ('damaged%03d.DOC' % number)
+                path.write_bytes(data)
+                tasks.append((damaged_file, (work, number, path)))
+                if number % 6 == 0:
+                    tasks.append((pdf, (work, number, path, False)))
+            tasks += [(text_file, (work, number, data, saved)) for number, (data, saved) in enumerate(text_cases())]
+            tasks.append((measure, (work,)))
+            tasks += [(pdf, (work, 1000 + number, path, path in expected)) for number, path in enumerate(files)]
+            tasks += [(damaged_fonts, (work, number)) for number in range(12)]
+            if has_color_reference:
+                # Others differ on purpose: joined table lines, and frames as in Word.
+                for number, name in enumerate(('REPORT', 'LETTER', 'INVOICE', 'STYLES', 'NEWSLET')):
+                    tasks.append((picture_same, (work, number, 'demos/%s.DOC' % name)))
+            tasks += [(saved_sum, (work, number, path, expected, options.new_sums)) for number, path in enumerate(files)]
+            pairs = [('demos/HANDBOOK.DOC', 'demos/NEWSLET.DOC', '8'),
+                     ('var/samples/word55/NEWS.DOC', 'var/samples/word55/OCTOBER.DOC', '32'),
+                     ('demos/REPORT.DOC', 'var/samples/CLAUDE.DOC', '4'),
+                     ('var/samples/ANNOT.DOC', 'var/samples/word55/CHARTEST.DOC', '6'),
+                     ('var/samples/BOOK.DOC', 'var/samples/SECT5.DOC', '8'),
+                     ('var/samples/CLAUDE4.DOC', 'var/samples/word55/WINNERS.DOC', '5')]
+            # Keep substantial edit coverage even without the optional private samples.
+            pairs.append(('demos/REPORT.DOC', 'demos/NEWSLET.DOC', '4'))
+            for first, second, pages in pairs:
+                if Path(first).exists() and Path(second).exists():
+                    for seed in ('1', '2', '3'):
+                        tasks.append((expect_same, (work / 'edit_check', [first, second, seed, pages])))
+            for path in ('demos/HANDBOOK.DOC', 'demos/REPORT.DOC', 'demos/NEWSLET.DOC',
+                         'var/samples/word55/NEWS.DOC', 'var/samples/word55/OCTOBER.DOC',
+                         'var/samples/BOOK.DOC', 'var/samples/SECT5.DOC'):
+                if Path(path).exists():
+                    for seed in ('1', '2'):
+                        tasks.append((expect_same, (work / 'pages_check', [path, seed])))
+                    for seed in ('1', '2', '3'):
+                        tasks.append((expect_same, (work / 'sheets_check', [path, seed])))
+                        tasks.append((expect_same, (work / 'sheets_check', [path, seed, '300', 'pdf.epf'])))
+            # The long document has page numbers of one to three digits.
+            for seed in ('1', '2', '3'):
+                tasks.append((expect_same, (work / 'pages_check', ['demos/SHOPBOOK.DOC', seed, '300'])))
+                tasks.append((window_check, (work, 'demos/SHOPBOOK.DOC', seed, '700')))
+            tasks.append((expect_same, (work / 'style_key_check', [])))
+            tasks.append((expect_same, (work / 'preferences_check', [work / 'preferences-home'])))
+            if has_color_reference:
+                tasks.append((expect_same, (work / 'colors_reference', [work / 'color-reference-home'])))
+            second = 'var/samples/word55/NEWS.DOC' if Path('var/samples/word55/NEWS.DOC').exists() else 'demos/NEWSLET.DOC'
+            for room in (0, 5, 20, 40, 60):
+                tasks.append((expect_same, (work / 'edit_check', ['demos/REPORT.DOC', second, str(room), '6', 'full'], room)))
+            for number, path in enumerate(('demos/REPORT.DOC', 'var/samples/word55/NEWS.DOC', 'var/samples/BOOK.DOC')):
+                if Path(path).exists():
+                    tasks.append((backup, (work, number, path)))
+            for path in ('demos/HANDBOOK.DOC', 'demos/NEWSLET.DOC', 'var/samples/word55/NEWS.DOC',
+                         'var/samples/word55/OCTOBER.DOC', 'var/samples/CLAUDE.DOC',
+                         'var/samples/word55/PRINTERS.DOC', 'README.md'):
+                if Path(path).exists():
+                    for seed in ('1', '2'):
+                        tasks.append((window_check, (work, path, seed)))
+            results, failed = pool_run(pool, tasks)
+            leftovers = list(work.glob('EP*.TMP'))
+            if leftovers:
+                print('Scratch files were not released: ' + ', '.join(map(str, leftovers)))
+                failed = True
+            sums = dict(result for result in results if result is not None)
+            if options.new_sums and not failed:
+                Path('tests/saved.txt').write_text(''.join('%s  %s\n' % (sums[path], path) for path in sorted(sums)))
+                print('Wrote %d saved-file SHA-256 sums.' % len(sums))
+            print('%d checks; %.1f seconds; %s.' % (len(tasks), time.monotonic() - started, 'FAILED' if failed else 'passed'))
+            return int(failed)
+
+
+if __name__ == '__main__':
+    try:
+        raise SystemExit(main())
+    except Exception as problem:
+        print(problem)
+        raise SystemExit(1)

@@ -1,6 +1,6 @@
 // Writes the demo documents in this folder. They are Electric Platen's own: people can open
 // them to see what the program does, and the tests check every one (tests/demo_tests.cpp).
-// To change a demo, change it here and run make_demos (see README.md in this folder).
+// To change a demo, change it here and run make_demos (see demos/README.md).
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>

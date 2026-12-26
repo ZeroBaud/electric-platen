@@ -143,3 +143,28 @@ text. A final text section is retained separately; default properties use
 `fcSep = FFFFFFFF`. FSEP suffixes equal to defaults are omitted. Base geometry
 uses the Write reference pp. 113-114; omitted column count is one (WINNERS).
 The last byte includes the Word 5.5 flags recorded in COVERAGE.md.
+
+## Paragraph ends, as both readers take them
+
+Worked out from the samples while writing the readers; both agree on all 26 Word files we have.
+
+- A paragraph ends at CR LF, or after a form feed (12), which stays as its last letter. A CR alone is
+  an ordinary letter. The last paragraph's mark isn't stored.
+- A paragraph's format is the one stored for its LF, its form feed, or the place just past the text.
+  The letter format of its mark is the one stored for the CR.
+- Word ends the last section with a break too, followed by an empty paragraph. Both readers take that
+  break out of the text and keep it as the final section, so that typing can go on at the end.
+- In a file with footnotes, the CR LF at the end of the last note starts no new paragraph.
+- A damaged section table loses the sections, never the text.
+
+## The last paragraph's layout (checked in Word 5.5, 2026-12-25)
+
+The last paragraph's mark isn't stored, and Word 5.5 ignores any paragraph format given for it: a file whose
+last paragraph is centered opens with that paragraph at the left, and is saved so. When someone centers the last
+paragraph in Word itself, Word adds a plain empty paragraph after it, whose mark is then the one not stored.
+The C version does the same. Not checked: a document with footnotes, where the last paragraph belongs to a
+footnote; no paragraph is added there.
+
+In the same check, Word opened and saved again a file from the C version with each of these set once, and
+kept them all: font, size, bold, italic, underline, double underline, strikethrough, all capitals, small capitals, hidden and raised
+letters; alignment, the three indents, line spacing, space before and after, and both keeps.

@@ -404,6 +404,10 @@ are written as explicit one-byte zero records. New Record/Save operations use th
 same codec. Style saves keep the old file as .BAK, as observed in Word. The timing
 of save questions is our explicit safety policy, not a newly claimed Word behavior.
 
+Key codes that start alike (seen in real Word 5.5, 2026-12-25): a sheet with Normal's key `N` and another style's key `NO`,
+`NB` or `NZ` made Word show a third style with a wrong right and left indent (the other style's number stood in PAP byte 5).
+It happened with 13 styles, not with 6 or fewer. The same sheet with `NN` instead of `N`, or `XQ` or `BX` instead of `NO`, was right.
+
 Checked in Word 5.5 itself, run in DOSBox-X on 2026-12-24, with a document and sheet
 made by Attach, Apply, Record and Define. Word listed all seven styles with the right
 formatting and wrapped the text at the column width of the applied section style. The
