@@ -58,6 +58,7 @@ typedef struct {
     int ribbon_row, title_row, ruler_row, text_top, status_row;
     int row_count;        /* Of text. */
     int page_width;       /* The widest section's columns. */
+    int overflow;         /* How far the longest line seen runs into the margin, if lines break as the printer will. */
     int text_left, text_width; /* The part of the screen that shows the page. */
     int first_column;     /* The page's first visible column. */
     struct LayoutView *layout; /* NULL in Draft view. Then `first_row` is the first visible row of the sheets, */
@@ -127,7 +128,7 @@ void styles_command(Window *window, int command); /* Apply, Record or Define Sty
 /* page_paint.c */
 void paint_row(Window *window, const Row *row, int screen_row);
 /* Draws a row of a column on a sheet, whose text begins at a column of the screen. `kind` is a row_kind(). */
-void paint_column_row(Window *window, const Row *row, int kind, int screen_row, int left);
+void paint_column_row(Window *window, const Row *row, int kind, int screen_row, int left, int overflow);
 void add_digits(char *text, unsigned number);
 
 /* ruler_tabs.c */

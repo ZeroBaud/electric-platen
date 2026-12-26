@@ -25,7 +25,7 @@ static void write_text(int row, int column, const char *text, int room, Colors c
 void place_bars(Window *window) {
     const int edge = view_settings.window_borders != 0;
     const int room = window->width - edge - (edge || view_settings.vertical_scroll);
-    int row = view_settings.menu != 0, bottom = window->height - 1 - (view_settings.message_bar != 0);
+    int inset, spare, row = view_settings.menu != 0, bottom = window->height - 1 - (view_settings.message_bar != 0);
     window->has_ribbon = view_settings.ribbon;
     window->has_ruler = view_settings.ruler;
     window->has_status_bar = view_settings.status_bar;
@@ -38,8 +38,13 @@ void place_bars(Window *window) {
     if (window->layout) { layout_place(window); return; }
     window->page_width = widest_section(&window->editor->document);
     /* The page stands in the middle, with a column more for the cursor behind a full line. */
-    window->text_width = window->page_width + 1 < room ? window->page_width + 1 : room;
-    window->text_left = edge + (room - window->text_width) / 2;
+    inset = window->page_width + 1 < room ? (room - window->page_width - 1) / 2 : 0;
+    /* Longer lines run into the margin. The page moves aside only if they need its room. */
+    spare = room - window->page_width - 1 - window->overflow;
+    if (inset > spare) inset = spare > 0 ? spare : 0;
+    window->page_width += window->overflow;
+    window->text_width = window->page_width + 1 < room - inset ? window->page_width + 1 : room - inset;
+    window->text_left = edge + inset;
 }
 
 int find_thumb(uint32_t total, uint32_t visible, uint32_t first, int track, int *length) {

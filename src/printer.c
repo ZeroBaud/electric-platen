@@ -1,9 +1,9 @@
-/* Reading printer descriptions. A file is read once from beginning to end, and only its names are kept; the widths of
-   its letters are checked, for printing will need them. */
+/* Reading printer descriptions. A file is read once from beginning to end, and its names are kept; letter widths are loaded only while printed breaks need them. */
 #include "printer.h"
 #include "folder.h"
 #include "memory.h"
 #include "settings.h"
+#include "codepage.h"
 
 #include <fcntl.h>
 #include <string.h>
@@ -15,15 +15,18 @@
 
 enum { WORD_ROOM = 64, END_OF_FILE = -1, FOLDER_ROOM = 260 };
 
-typedef struct { uint8_t number; char name[PRINTER_NAME_ROOM]; } PrinterFont;
+typedef struct { uint8_t number; char name[PRINTER_NAME_ROOM]; uint16_t pitch, every; uint16_t *widths[4]; } PrinterFont;
 typedef struct {
     char name[PRINTER_NAME_ROOM];
     PrinterFont *fonts;
     int count;
+    uint8_t stand_ins[64];
+    int measured;
 } Printer;
 
 /* A description while it is read. */
 typedef struct {
+    int loads_widths;
     int file, used, place;
     int next;                /* The letter to come, or END_OF_FILE. */
     char word[WORD_ROOM];
@@ -32,10 +35,44 @@ typedef struct {
     uint8_t has_pitch[MOST_PRINTER_FONTS], has_widths[MOST_PRINTER_FONTS], is_known[MOST_PRINTER_FONTS]; /* By number. */
 } Description;
 
+static int keep_widths;
+static char chosen_file[PRINTER_NAME_ROOM];
 static Printer chosen;       /* Without fonts it is the built-in TTY. */
 static char *printer_folder; /* With a separator at its end, or NULL if there is none. */
 static char start_message[96 + 2 * PRINTER_NAME_ROOM];
 static const char no_memory[] = "There isn't enough memory for this printer.";
+
+/* Gives back all width tables and font names. */
+static void free_printer(Printer *printer) {
+    int font, style;
+    for (font = 0; font < printer->count; ++font)
+        for (style = 0; style < 4; ++style) memory_free(printer->fonts[font].widths[style]);
+    memory_free(printer->fonts);
+    memset(printer, 0, sizeof *printer);
+}
+
+/* Finds a compact index for letters in either document code page. */
+static int width_index(uint32_t letter) {
+    int byte, index = 256;
+    if (letter < 256) return (int)letter;
+    for (byte = 128; byte < 256; ++byte) {
+        uint32_t known = letter_from_byte((uint8_t)byte, 437);
+        if (known < 256) continue;
+        if (known == letter) return index;
+        ++index;
+    }
+    if (letter == 8215) return index + 1;
+    if (letter == 305) return index; /* Code page 850's dotless i. */
+    return -1;
+}
+
+/* Finds a font already declared in this description. */
+static PrinterFont *font_number(Printer *printer, int number) {
+    int place;
+    for (place = 0; place < printer->count; ++place)
+        if (printer->fonts[place].number == number) return &printer->fonts[place];
+    return NULL;
+}
 
 /* ---- Words of a description ---- */
 
@@ -110,9 +147,12 @@ static const char *read_font(Description *description) {
     fonts = memory_resize(printer->fonts, (size_t)(printer->count + 1) * sizeof *fonts);
     if (!fonts) return no_memory;
     printer->fonts = fonts;
+    memset(&fonts[printer->count], 0, sizeof *fonts);
     fonts[printer->count].number = (uint8_t)number;
     if (!keep_name(fonts[printer->count].name, description->word)) return *description->word ? "Font names must be ASCII" : problem;
     if (!next_number(description, 0, 1000, &pitch) || !next_number(description, 1, 255, &size)) return problem;
+    fonts[printer->count].pitch = (uint16_t)pitch;
+    if (pitch != 10) printer->measured = 1;
     ++printer->count;
     description->is_known[number] = 1;
     description->has_pitch[number] = pitch > 0;
@@ -124,6 +164,8 @@ static const char *read_stand_in(Description *description) {
     long number, first, last;
     const int fine = next_font(description, &number) && next_word(description) && !strcmp(description->word, "for") &&
                      next_number(description, 0, MOST_PRINTER_FONTS - 1, &first) && next_number(description, first, MOST_PRINTER_FONTS - 1, &last);
+    if (fine) for (; first <= last; ++first)
+        if (!description->is_known[first]) description->printer.stand_ins[first] = (uint8_t)number;
     return fine ? NULL : "Invalid stand-in font";
 }
 
@@ -132,6 +174,8 @@ static const char *read_every_letter(Description *description) {
     long number, width;
     if (!next_font(description, &number) || !next_number(description, 1, 5000, &width)) return "Invalid font width";
     description->has_widths[number] = 1;
+    description->printer.measured = 1;
+    font_number(&description->printer, (int)number)->every = (uint16_t)width;
     return NULL;
 }
 
@@ -149,18 +193,31 @@ static const char *read_widths(Description *description) {
     static const char problem[] = "Invalid font widths";
     const char *word = description->word;
     long number, letter, width;
-    int is_regular, count = 0;
+    int is_regular, style;
+    uint32_t count = 0;
+    PrinterFont *font;
     if (!next_font(description, &number) || !next_word(description)) return problem;
     is_regular = !strcmp(word, "regular");
     if (!is_regular && strcmp(word, "bold") && strcmp(word, "italic") && strcmp(word, "bold-italic")) return problem;
+    style = is_regular ? 0 : !strcmp(word, "bold") ? 1 : !strcmp(word, "italic") ? 2 : 3;
+    font = font_number(&description->printer, (int)number);
+    if (description->loads_widths && !font->widths[style]) {
+        font->widths[style] = memory_resize(NULL, 352u * sizeof(uint16_t));
+        if (!font->widths[style]) return no_memory;
+        memset(font->widths[style], 0, 352u * sizeof(uint16_t));
+    }
     if (!next_number(description, 32, 0x10FFFFL, &letter)) return problem;
     for (;; ++count) {
         while (at_blank(description)) step(description);
         if (description->next == '\n' || description->next == END_OF_FILE) break;
         if (!next_number(description, 1, 5000, &width)) return problem;
+        if (description->loads_widths) {
+            int index = width_index((uint32_t)letter + count);
+            if (index >= 0 && index < 352) font->widths[style][index] = (uint16_t)width;
+        }
     }
     if (!count) return problem;
-    if (is_regular && letter == 32) description->has_widths[number] = 1; /* It has at least a space. */
+    if (is_regular && letter == 32) { description->has_widths[number] = 1; description->printer.measured = 1; } /* It has at least a space. */
     return NULL;
 }
 
@@ -201,13 +258,15 @@ static const char *read_lines(Description *description) {
 }
 
 /* Reads a file of the folder. The printer's fonts are to be freed if this returns NULL. */
-static const char *read_printer(const char *file, Printer *printer) {
+static const char *read_printer(const char *file, Printer *printer, int loads_widths) {
     Description *description = memory_resize(NULL, sizeof *description);
     char *path = memory_resize(NULL, FOLDER_ROOM + PRINTER_NAME_ROOM);
     const char *problem = no_memory;
     memset(printer, 0, sizeof *printer);
     if (description && path) {
         memset(description, 0, sizeof *description);
+        description->loads_widths = loads_widths;
+        { int code; for (code = 0; code < 64; ++code) description->printer.stand_ins[code] = (uint8_t)code; }
         strcpy(path, printer_folder);
         strcat(path, file);
         description->file = open(path, O_RDONLY | O_BINARY);
@@ -215,7 +274,7 @@ static const char *read_printer(const char *file, Printer *printer) {
         else {
             problem = read_lines(description);
             close(description->file);
-            if (problem) memory_free(description->printer.fonts);
+            if (problem) free_printer(&description->printer);
             else *printer = description->printer;
         }
     }
@@ -261,10 +320,10 @@ const char *printer_list(PrinterList *list) {
     if (!list->names) return no_memory;
     for (number = 0; number < list->count; ++number) {
         Printer printer;
-        const char *problem = read_printer(list->files[number], &printer);
+        const char *problem = read_printer(list->files[number], &printer, 0);
         if (problem) return problem;
         strcpy(list->names[number], printer.name);
-        memory_free(printer.fonts);
+        free_printer(&printer);
     }
     return NULL;
 }
@@ -277,10 +336,11 @@ void printer_list_free(PrinterList *list) {
 
 const char *printer_choose(const char *file) {
     Printer printer;
-    const char *problem = read_printer(file, &printer);
+    const char *problem = read_printer(file, &printer, 0);
     if (problem) return problem;
-    memory_free(chosen.fonts);
+    free_printer(&chosen);
     chosen = printer;
+    strcpy(chosen_file, file);
     return NULL;
 }
 
@@ -312,9 +372,9 @@ static int choose_by_name(const char *name) {
     folder_read(printer_folder, take_file, &list);
     for (number = 0; number < list.count && !found; ++number) {
         Printer printer;
-        if (read_printer(list.files[number], &printer)) continue;
+        if (read_printer(list.files[number], &printer, 0)) continue;
         found = !strcmp(printer.name, name);
-        if (found) { memory_free(chosen.fonts); chosen = printer; } else memory_free(printer.fonts);
+        if (found) { free_printer(&chosen); chosen = printer; strcpy(chosen_file, list.files[number]); } else free_printer(&printer);
     }
     printer_list_free(&list);
     return found;
@@ -343,7 +403,7 @@ const char *printer_begin(const char *program) {
 }
 
 void printer_end(void) {
-    memory_free(chosen.fonts);
+    free_printer(&chosen);
     memory_free(printer_folder);
     memset(&chosen, 0, sizeof chosen);
     printer_folder = NULL;
@@ -365,4 +425,53 @@ const char *printer_font_name(int number) {
     int place;
     for (place = 0; place < printer_font_count(); ++place) if (printer_font(place, &name) == number) return name;
     return NULL;
+}
+
+/* Reports whether this printer changes the usual screen measurement. */
+int printer_is_measured(void) { return chosen.measured; }
+
+/* Loads widths only for the time that printed breaks need them. */
+const char *printer_breaks(int enabled) {
+    Printer printer;
+    const char *problem;
+    int font, style;
+    keep_widths = enabled && chosen.measured;
+    if (!keep_widths) {
+        for (font = 0; font < chosen.count; ++font)
+            for (style = 0; style < 4; ++style) {
+                memory_free(chosen.fonts[font].widths[style]);
+                chosen.fonts[font].widths[style] = NULL;
+            }
+        return NULL;
+    }
+    problem = read_printer(chosen_file, &printer, 1);
+    if (problem) { printer_breaks(0); return problem; }
+    free_printer(&chosen);
+    chosen = printer;
+    return NULL;
+}
+
+/* Whether the shared breaker can use the loaded printer widths. */
+int printer_breaks_active(void) { return keep_widths && chosen.measured; }
+
+/* Measures one Unicode letter with the same style and fallback rules as C++. */
+int printer_letter_width(int number, int bold, int italic, int half_points, uint32_t letter) {
+    PrinterFont *font;
+    const uint16_t *widths;
+    int width, index;
+    if (!chosen.count) return 144;
+    font = font_number(&chosen, number >= 0 && number < 64 ? chosen.stand_ins[number] : 0);
+    if (!font) font = chosen.fonts;
+    widths = font->widths[0];
+    if (!font->every && (!widths || !widths[32])) return 1440 / (font->pitch ? font->pitch : 1);
+    width = font->every;
+    if (!width) {
+        const uint16_t *own = font->widths[(bold ? 1 : 0) + (italic ? 2 : 0)];
+        if (own && own[32]) widths = own;
+        index = width_index(letter);
+        width = index >= 0 && index < 352 ? widths[index] : 0;
+        if (!width) width = widths[48] ? widths[48] : 600;
+    }
+    width = (int)(((int32_t)width * half_points + 50) / 100);
+    return width > 0 ? width : 1;
 }

@@ -414,6 +414,22 @@ static void show_cursor_column(Window *window, int column) {
     paint_empty_window(window);
 }
 
+/* Makes room for the longest line in view. */
+static void follow_long_lines(Window *window) {
+    int longest = window->overflow, number;
+    if (window->layout) longest = layout_overflow(window);
+    else for (number = 0; number < window->row_count; ++number) {
+        const Row *row = &window->rows[number];
+        const int overflow = row->is_empty || row->part || row->is_page_rule ? 0 : line_overflow(&window->breaker, &row->line);
+        if (overflow > longest) longest = overflow;
+    }
+    if (longest <= window->overflow) return;
+    window->overflow = longest;
+    place_bars(window);
+    for (number = 0; number < window->row_count; ++number) window->rows[number].painted_at = -1;
+    paint_empty_window(window);
+}
+
 /* Finds the rows to show in Draft view, and among them the cursor's. */
 static void find_rows(Window *window) {
     int tries = 0;
@@ -428,6 +444,7 @@ static void find_rows(Window *window) {
 static void draw_window(Window *window) {
     int column, place, row;
     if (window->layout) layout_find_cursor(window); else find_rows(window);
+    if (printer_breaks_active()) follow_long_lines(window);
     column = column_of(window, &window->rows[window->cursor_row].line, window->cursor);
     place = window->line_left + column;
     if (!window->is_scrolled) show_cursor_column(window, place);
@@ -501,7 +518,7 @@ void show_from_start(Window *window) {
     window->top_part = -32767; /* From its first row, whatever that is. */
     window->top_is_rule = 0;
     pages_begin(&window->pages, &window->editor->document);
-    window->is_selecting = window->first_column = window->is_scrolled = 0;
+    window->is_selecting = window->first_column = window->is_scrolled = window->overflow = 0;
     window->wanted_column = -1;
     if (window->layout) layout_restart(window);
     if (!resize_window(window)) forget_rows(window);
@@ -846,12 +863,29 @@ static void use_font_list(Window *window, int property) {
     if (!resize_window(window)) forget_rows(window);
 }
 
+/* Applies the remembered printer breaks and restarts the visible window. */
+static void apply_printed_breaks(Window *window) {
+    static char message[128];
+    const char *problem = printer_breaks(view_settings.printed_breaks);
+    uint32_t cursor = window->cursor, anchor = window->anchor;
+    show_from_start(window);
+    window->cursor = cursor;
+    window->anchor = anchor;
+    if (problem) window->message = problem;
+    else if (view_settings.printed_breaks && !printer_is_measured()) {
+        strcpy(message, "No change with ");
+        strcat(message, printer_name());
+        strcat(message, ": all its letters are one screen column wide");
+        window->message = message;
+    }
+}
+
 /* File > Printer Setup. */
 static void use_printer_box(Window *window) {
     Backdrop backdrop;
     backdrop.draw = redraw_all;
     backdrop.context = window;
-    printer_box(&backdrop, &window->message);
+    if (printer_box(&backdrop, &window->message)) apply_printed_breaks(window);
     redraw_all(window);
 }
 
@@ -861,6 +895,11 @@ static uint32_t use_command(Window *window, int command) {
     uint32_t from, to;
     if (command != COMMAND_NONE) window->is_scrolled = 0;
     selection_range(window, &from, &to);
+    if (command == COMMAND_PRINTED_BREAKS) {
+        view_settings.printed_breaks = !view_settings.printed_breaks;
+        apply_printed_breaks(window);
+        if (!view_save()) window->message = settings_failure();
+    }
     if (command == COMMAND_RULER) window->has_ruler = !window->has_ruler;
     if (command == COMMAND_RIBBON) window->has_ribbon = !window->has_ribbon;
     if (command == COMMAND_STATUS_BAR) window->has_status_bar = !window->has_status_bar;
@@ -913,6 +952,7 @@ static uint32_t use_menu(Window *window, uint32_t key) {
     usable[COMMAND_PASTE] = edit_can_paste();
     usable[COMMAND_FIND_NEXT] = search_is_ready(window);
     usable[COMMAND_SELECT_ALL] = window->editor->document.length > 0;
+    usable[COMMAND_PRINTED_BREAKS] += view_settings.printed_breaks;
     usable[COMMAND_LAYOUT] += window->layout != NULL;
     usable[COMMAND_RULER] += window->has_ruler;
     usable[COMMAND_RIBBON] += window->has_ribbon;

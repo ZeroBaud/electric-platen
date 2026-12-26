@@ -38,6 +38,7 @@ typedef struct {
     uint8_t keeps;       /* KEEP_LINES if its paragraph starts here and must stay together, KEEP_NEXT if it ends here. */
     /* Rows above and below the text that belong to this line. */
     uint8_t has_notes_rule, has_border_above, has_border_below;
+    uint8_t is_printed;                /* It breaks where the printer will, and can be longer than the page is wide. */
     uint8_t has_column_break;          /* In Layout view the text goes on in the next column. */
     int blank_above, blank_below, outside_below; /* The last are outside the paragraph's frame. */
     int picture_rows, picture_width;   /* The box that stands for a picture, or 0. */
@@ -63,6 +64,8 @@ typedef struct {
     const uint32_t *long_pages;
     int has_page_field;      /* 1 once a line with a page's number was found. */
     char field[20];          /* The value of the field asked for last. */
+    int uses_screen_breaks;  /* 1 while Layout view asks for lines beside other text, which longer ones would cover. */
+    int breaks_as_printed;   /* 1 if the paragraph found last is one whose lines can break as the printer will. */
     int layout_width;        /* In Layout view the columns that the next lines may take, and then `page` is their page. 0 in Draft. */
 } LineBreaker;
 
@@ -85,6 +88,7 @@ const ParagraphShape *paragraph_shape(LineBreaker *breaker, unsigned format); /*
 
 /* A line's rows are numbered: 0 has the text, or a picture's top; rows above it are below zero. */
 enum { ROW_TEXT, ROW_BLANK, ROW_OUTSIDE, ROW_BORDER_ABOVE, ROW_BORDER_BELOW, ROW_NOTES_RULE, ROW_PICTURE };
+int line_overflow(LineBreaker *breaker, const TextLine *line); /* How many columns it runs into the margin, or 0. */
 int rows_above(const TextLine *line);
 int rows_below(const TextLine *line);
 int row_kind(const TextLine *line, int part);

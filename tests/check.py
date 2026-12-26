@@ -17,16 +17,35 @@ WINDOW = 'mouse dialog drop_list file_commands lines sheets layout_view pages li
 FLAGS = '-std=c99 -D_XOPEN_SOURCE=700 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-pie -no-pie'.split()
 
 
-def run(command, *, allowed=(0,), full=None):
+def run(command, *, allowed=(0,), full=None, env=None):
     """Run a child, rejecting unexpected status codes and sanitizer diagnostics."""
     if full is not None:
         # Set limits in the child shell; preexec_fn is unsafe in a threaded runner.
         command = ['bash', '-c', 'trap "" XFSZ; ulimit -f "$1"; shift; exec "$@"', 'full', str(full), *command]
-    result = subprocess.run(list(map(str, command)), capture_output=True, timeout=90)
+    result = subprocess.run(list(map(str, command)), capture_output=True, timeout=90, env=env)
     if result.returncode not in allowed or result.stderr:
         raise RuntimeError('%s (exit %d)\n%s%s' % (' '.join(map(str, command)), result.returncode,
                            result.stdout.decode(errors='replace'), result.stderr.decode(errors='replace')))
     return result
+
+
+def compare_breaks(work, files):
+    """Compare all measured starts, identifying unchanged screen-break differences."""
+    for path in files:
+        if Path(path).read_bytes()[:2] != bytes.fromhex('31be'):
+            continue
+        actual = run([work / 'breaks_check', path]).stdout.splitlines()
+        expected = run([work / 'breaks_reference', path]).stdout.splitlines()
+        if actual == expected:
+            continue
+        screen_environment = dict(os.environ, EP_SCREEN_BREAKS='1')
+        screen_actual = run([work / 'breaks_check', path], env=screen_environment).stdout.splitlines()
+        screen_expected = run([work / 'breaks_reference', path], env=screen_environment).stdout.splitlines()
+        differences = set(actual) ^ set(expected)
+        if differences != (set(screen_actual) ^ set(screen_expected)):
+            raise RuntimeError('New printed-break differences: ' + str(path))
+        print('%s: %d existing screen-break differences (see tests/breaks.md).' %
+              (path, len(differences)), flush=True)
 
 
 def pool_run(pool, tasks):
@@ -152,6 +171,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix='ep-check-') as directory:
         work = Path(directory)
         os.environ['TEMP'] = str(work)
+        os.environ['HOME'] = str(work)
+        os.environ['XDG_CONFIG_HOME'] = str(work)
         os.environ['ASAN_OPTIONS'] = 'detect_leaks=1:halt_on_error=1'
         os.environ['UBSAN_OPTIONS'] = 'halt_on_error=1:print_stacktrace=1'
         with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
@@ -169,12 +190,14 @@ def main():
             core = [objects['src', part] for part in CORE]
             names = ['resave', 'backup_check', 'measure', 'style_key_check']
             tasks = [(link_program, (compiler, 'tests/%s.c' % name, work / name, core)) for name in names]
+            tasks.append((link_program, (compiler, 'tests/breaks_check.c', work / 'breaks_check',
+                          core + [objects['src', part] for part in ('lines', 'printer')])))
             tasks.append((link_program, (compiler, 'tests/pages_check.c', work / 'pages_check',
-                          core + [objects['src', part] for part in ('lines', 'pages')])))
+                          core + [objects['src', part] for part in ('lines', 'pages', 'printer')])))
             tasks.append((link_program, (compiler, 'tests/sheets_check.c', work / 'sheets_check',
-                          core + [objects['src', part] for part in ('lines', 'sheets')])))
+                          core + [objects['src', part] for part in ('lines', 'sheets', 'printer')])))
             tasks.append((link_program, (compiler, 'tests/edit_check.c', work / 'edit_check',
-                          core + [objects['src', part] for part in ('lines', 'sheets', 'lists')])))
+                          core + [objects['src', part] for part in ('lines', 'sheets', 'lists', 'printer')])))
             tasks.append((link_program, (compiler, 'tests/window_check.c', work / 'window_check',
                           core + [objects['src', part] for part in WINDOW])))
             tasks.append((link_program, (compiler, 'tests/preferences_check.c', work / 'preferences_check',
@@ -182,6 +205,9 @@ def main():
             reference_library = Path('var/build-cpp-050/libep_core.a')
             has_color_reference = reference_library.exists() and shutil.which('g++')
             if has_color_reference:
+                tasks.append((run, (['g++', '-std=c++20', '-Iarchive/cpp/src', *FLAGS[1:],
+                                     'tests/breaks_reference.cpp', reference_library,
+                                     '-o', work / 'breaks_reference'],)))
                 tasks.append((run, (['g++', '-std=c++20', *FLAGS[1:], 'tests/colors_reference.cpp',
                                      *[objects['src', part] for part in ('color_math', 'colors', 'memory', 'color_file',
                                                                        'settings', 'view_file', 'view_settings')],
@@ -191,7 +217,9 @@ def main():
             _, failed = pool_run(pool, tasks)
             if failed:
                 return 1
-            tasks = []
+            tasks = [(expect_same, (work / 'breaks_check', []))]
+            if has_color_reference:
+                tasks.append((compare_breaks, (work, files)))
             randomizer = random.Random(550384)
             for number in range(300):
                 data = bytearray(Path(randomizer.choice(files)).read_bytes())
@@ -226,6 +254,7 @@ def main():
                         tasks.append((expect_same, (work / 'pages_check', [path, seed])))
                     for seed in ('1', '2', '3'):
                         tasks.append((expect_same, (work / 'sheets_check', [path, seed])))
+                        tasks.append((expect_same, (work / 'sheets_check', [path, seed, '300', 'pdf.epf'])))
             # The long document has page numbers of one to three digits.
             for seed in ('1', '2', '3'):
                 tasks.append((expect_same, (work / 'pages_check', ['demos/SHOPBOOK.DOC', seed, '300'])))

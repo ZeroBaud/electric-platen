@@ -128,7 +128,12 @@ Steps:
    **Built:** the start-up screen, simpler than the C++ version's picture: a box with a small typewriter, as `start_screen.c`. It shows
    for three seconds if no file is named; any key ends it and does nothing else. About shows the same box. It says "Development version"
    until the C version can do all that the C++ version could.
-   Next: Printed Line Breaks. "Customize..." is gray in Preferences, as in the C++ version. "Preview Screen..." comes with Print Preview.
+   **Built:** Printed Line Breaks. Lines in both views break where the chosen printer will break them, and may run into the margin.
+   `printer.c` keeps the letter widths while it is on, 5,632 bytes for PDF. Columns, lines beside frames, pictures and paragraphs whose
+   looks come from a style keep the screen's breaks, as in the C++ version. How far the longest line runs out is known only for the lines
+   seen so far, so the page can move aside when a longer one comes into view: finding it beforehand would mean reading the whole document.
+   **Better than the C++ version:** after a frame ends, the lines break as printed again at once. `tests/breaks.md` tells how it is checked.
+   "Customize..." is gray in Preferences, as in the C++ version. "Preview Screen..." comes with Print Preview.
    **Asked for by the maintainer, 2026-12-25:** Preferences gets a switch to show or hide hidden text, such as the `.c.` and `.i.` marks,
    as Word 5.5 had. The C++ version always showed it. It must take the letters out of the lines, so it changes line breaks and pages.
 7. Fonts and Print Preview, as a piece that is loaded only when needed.

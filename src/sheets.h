@@ -91,7 +91,9 @@ TextLine piece_line(Sheets *sheets, const Sheet *sheet, const SheetPiece *piece)
 void piece_facts(Sheets *sheets, const Sheet *sheet, const SheetPiece *piece, uint32_t *next, unsigned *format);
 LineBreaker *sheets_breaker(Sheets *sheets);
 /* Where the paper of a section stands: its left edge and the column behind its right one, seen from cell 0. */
-void sheet_span(const SheetSection *section, int *left, int *right);
+void sheet_span(const SheetSection *section, int overflow, int *left, int *right); /* See sheets_overflow(). */
+/* How far the longest line known runs into the margin, if lines break as the printer will. */
+int sheets_overflow(const Sheets *sheets);
 void sheet_section(const Document *document, uint32_t place, SheetSection *section);
 const SheetSection *sheets_section(Sheets *sheets, uint32_t place); /* The same, but remembers the last one. */
 int widest_sheet(const Document *document);   /* The columns of the widest section, all side by side. */

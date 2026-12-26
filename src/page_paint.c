@@ -18,7 +18,7 @@ typedef struct {
     int screen_row;
     int left, width;       /* The columns of the screen for the text, */
     int first;             /* and which column of the text is the first of them. */
-    int page_width;        /* How wide rules are, and what must be cleared. */
+    int page_width;        /* How wide rules are. */
     int is_column;         /* 1 in Layout view. */
 } Painter;
 
@@ -32,6 +32,11 @@ static void fill_page(const Painter *painter, int column, int count, uint32_t le
     if (count > painter->width - column) count = painter->width - column;
     if (count == 1) screen_letter(painter->screen_row, painter->left + column, letter, colors);
     else if (count > 0) screen_fill(painter->screen_row, painter->left + column, count, letter, colors);
+}
+
+/* Clears the rest of a row. */
+static void clear_behind(const Painter *painter, int column) {
+    fill_page(painter, column, painter->first + painter->width - column, ' ', color_for(COLOR_PAGE));
 }
 
 /* Draws a text of plain letters. */
@@ -224,7 +229,7 @@ static void paint_rule(const Painter *painter, uint32_t stroke, const char *labe
     fill_page(painter, 0, column, stroke, colors);
     write_page(painter, column, label, colors);
     fill_page(painter, column + length, width - column - length, stroke, colors);
-    fill_page(painter, width, painter->page_width + 1 - width, ' ', color_for(COLOR_PAGE));
+    clear_behind(painter, width);
 }
 
 /* Draws a page or section break. */
@@ -273,7 +278,7 @@ static void paint_frame(const Painter *painter, const ParagraphShape *shape, int
     if (is_rule) {
         fill_page(painter, 0, left, ' ', color_for(COLOR_PAGE));
         fill_page(painter, left, right - left, is_solid ? (is_top ? 0x2584 : 0x2580) : strokes[ACROSS], colors);
-        fill_page(painter, right, painter->page_width + 1 - right, ' ', color_for(COLOR_PAGE));
+        clear_behind(painter, right);
         for (number = 0; number < shape->tab_count && !is_solid; ++number) {
             const ScreenTab *tab = &shape->tabs[number];
             if (tab->kind == TAB_BAR && tab->column >= left && tab->column < right)
@@ -391,7 +396,7 @@ static void paint_picture(const Painter *painter) {
     const uint16_t *strokes = frame_strokes[0];
     Colors colors = color_for(COLOR_PAGE);
     fill_page(painter, 0, left, ' ', colors);
-    fill_page(painter, right + 1, painter->page_width - right, ' ', colors);
+    clear_behind(painter, right + 1);
     if (row->selected_from < row->selected_to) colors = color_reversed(colors);
     fill_page(painter, left, width, is_top || is_bottom ? strokes[ACROSS] : ' ', colors);
     fill_page(painter, left, 1, strokes[is_top ? TOP_LEFT : is_bottom ? BOTTOM_LEFT : SIDE], colors);
@@ -425,7 +430,7 @@ static void paint_text(const Painter *painter, int kind) {
             fill_page(painter, column++, 1, 0x00B6, row->selected_mark ? color_reversed(empty) : empty);
         else if (row->selected_mark) fill_page(painter, column++, 1, ' ', color_reversed(empty));
     }
-    fill_page(painter, column, painter->first + painter->width - column, ' ', empty);
+    clear_behind(painter, column);
 }
 
 /* Draws the window's left edge, and clears what is outside the page. */
@@ -459,7 +464,7 @@ void paint_row(Window *window, const Row *row, int screen_row) {
     painter.left = window->text_left;
     painter.width = window->text_width;
     painter.first = window->first_column;
-    painter.page_width = window->page_width;
+    painter.page_width = window->page_width - window->overflow;
     if (row->is_empty) {
         paint_margins(window, row, screen_row, 0);
         screen_fill(screen_row, window->text_left, window->text_width, ' ', color_for(COLOR_PAGE));
@@ -480,11 +485,11 @@ void paint_row(Window *window, const Row *row, int screen_row) {
     paint_parts(&painter, &shape, kind);
 }
 
-void paint_column_row(Window *window, const Row *row, int kind, int screen_row, int left) {
+void paint_column_row(Window *window, const Row *row, int kind, int screen_row, int left, int overflow) {
     const int window_end = window->width - 1; /* The scroll bar's column. */
     ParagraphShape shape;
     Painter painter;
-    int right = left + row->line.page_width + 1;
+    int right = left + row->line.page_width + 1 + overflow;
     memset(&painter, 0, sizeof painter);
     painter.window = window;
     painter.row = row;
