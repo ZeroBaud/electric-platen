@@ -36,7 +36,8 @@ Still to come: printing on paper. Commands that aren't ready are grey in the men
 | Windows | Not ready yet |
 
 On DOS it has been tried only in the DOSBox-X emulator so far, not on a real PC.
-If you try it on one, please [tell us how it went](https://github.com/ZeroBaud/electric-platen/issues).
+The ARM versions passed our checks in an emulator, but haven't been tried on a real Raspberry Pi.
+If you try either, please [tell us how it went](https://github.com/ZeroBaud/electric-platen/issues).
 
 **Keep a copy of documents that matter to you.** Saving also keeps the previous version, with the ending `.BAK`.
 
@@ -45,7 +46,15 @@ If you try it on one, please [tell us how it went](https://github.com/ZeroBaud/e
 Download it from the [releases page](https://github.com/ZeroBaud/electric-platen/releases/latest):
 
 - **DOS:** `ep-0.6.0-dos.zip`. Unpack it into a folder such as `C:\EP` and type `EP`.
-- **Linux** on a 64-bit PC: `ep-0.6.0-linux-x86_64.tar.gz`. Unpack it anywhere and type `./ep` in its folder.
+- **Linux:** unpack the file for your computer anywhere and type `./ep` in its folder.
+
+  | Computer | File |
+  |---|---|
+  | PC (Intel or AMD, 64-bit) | `ep-0.6.0-linux-x86_64.tar.gz` |
+  | Raspberry Pi 3 or later with a 64-bit system, other 64-bit ARM | `ep-0.6.0-linux-aarch64.tar.gz` |
+  | Raspberry Pi 2 or later with a 32-bit system | `ep-0.6.0-linux-armhf.tar.gz` |
+
+  On a Raspberry Pi, `getconf LONG_BIT` says whether the system has 64 or 32 bits. For a Pi 1 or the first Zero, build it yourself.
 
 There is nothing to install. The manual and the example documents are included.
 
