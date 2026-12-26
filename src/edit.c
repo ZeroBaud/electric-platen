@@ -710,7 +710,7 @@ static uint32_t note_number_at(TextReader *reader, uint32_t place) {
 }
 
 /* The format of the letter that a new one at this place takes after. Behind a footnote's number that is the text before
-   the number, which is raised itself. */
+   the number, which is raised itself, or if the paragraph begins with the number, the text or mark behind it. */
 static unsigned neighbour_format(const Editor *editor, uint32_t place) {
     TextReader reader;
     if (editor->typing_format >= 0) return (unsigned)editor->typing_format;
@@ -720,6 +720,7 @@ static unsigned neighbour_format(const Editor *editor, uint32_t place) {
         if (number == NO_ROOM) { --place; break; }
         place = number;
     }
+    while (place < editor->document.length && note_number_at(&reader, place) != NO_ROOM) ++place;
     return format_at(&reader, place);
 }
 
