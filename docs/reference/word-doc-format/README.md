@@ -44,10 +44,8 @@ Checked 2026-12-21 against all 8 Word binary samples.
 
 Five of the 13 `.DO$` samples (and README.DOC) are plain DOS text despite the name.
 
-Not yet tested: whether Word 5.5 itself opens Electric Platen's files. They
-follow the Write layout and the patterns of Word's own files, and read back
-identically, but only Word (or another independent reader, such as libwps's
-`wps2text`) can confirm it.
+Word 5.5 itself has opened files saved by Electric Platen. What was checked that way, and
+what wasn't, is in [COVERAGE.md](COVERAGE.md).
 
 ## Short and empty CHP records (milestone 4)
 
@@ -133,8 +131,7 @@ A section's properties belong to its ending break; a label describing the
 following section therefore reads the next ending break's properties.
 
 Electric Platen **reads** the section table, distinguishes section breaks
-from user page breaks, and reads column counts for labels. It does not yet
-lay out newspaper columns or page dimensions. Damaged section counts,
+from user page breaks, and lays out the columns and page sizes. Damaged section counts,
 positions, lengths or pointers discard section metadata, leaving text,
 character formatting and paragraph formatting available.
 

@@ -15,11 +15,10 @@ for this project. The names are short so they work on MS-DOS too.
 | `REPORT.DOC` | Footnotes, an annotation, a bookmark, page breaks, a header and a footer |
 | `SHOPBOOK.DOC` | The long one, 165 pages: contents, index, 141 notes, 22 tables, 21 linked pictures, columns, a wide page and its own `SHOPBOOK.STY` |
 
-`REPORT.DOC` now repeats its header on later pages and its footer on every page in Layout.
-Draft marks their source paragraphs with H/F; Format > Header/Footer edits them.
+Press Ctrl+L in `REPORT.DOC` to see its header and footer on the pages. Draft view marks their paragraphs with H and F.
 
-`TYPEWRTR.SCR` is the newsletter's picture. For now a box marks its place. `SHOPBOOK.DOC` uses it too,
-with `SPOOL.SCR` and `CHART.SCR`. Its text is made up, to test long and complicated documents.
+`TYPEWRTR.SCR` is the newsletter's picture. `SHOPBOOK.DOC` uses it too, with `SPOOL.SCR` and `CHART.SCR`; its text is made up, to
+test long and complicated documents. While you write, a box marks a picture's place. File > Print Preview shows the picture.
 
 ```
 build/ep demos/NEWSLET.DOC
@@ -27,18 +26,7 @@ build/ep demos/NEWSLET.DOC
 
 ## Changing them
 
-The documents were written by `make_demos.cpp` of the C++ version, which is under the tag `v0.5.0`. Change it, not the files,
-and build it there; it writes them into the folder it is given:
+`make check` opens and saves all of them, and `tests/saved.txt` has the sum of each saved file. Renew the sums after changing a
+demo ([how](../CONTRIBUTING.md#build-and-check)).
 
-```
-cmake -S . -B build
-cmake --build build
-build/make_demos demos
-build/demo_tests
-build/style_tests
-```
-
-`demo_tests` checks the general demos; `style_tests` checks `STYLES.DOC` and
-`PLATEN.STY`. They check opening, displayed properties, editing and unchanged
-saving. A new feature gets a place in one of the demos, or a new one, together
-with a check in the corresponding test program.
+All but `SHOPBOOK.DOC` were first written by a program of the old C++ version, `archive/cpp/make_demos.cpp`.

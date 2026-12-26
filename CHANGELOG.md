@@ -1,0 +1,65 @@
+# Changes
+
+Newest first. Each version has a tag, such as `v0.6.0`, except 0.4.2.
+
+## 0.6.0 (2026-12-26)
+
+The program was converted from C++ to C, and now fits a DOS PC with 384 KB of memory.
+
+- The document stays on the disk, so its length hardly matters. Undo has no limit but the disk.
+- New: File > Save as PDF, and a quality for Print Preview (Quick or Fine).
+- The lines of joined table rows are joined.
+- Plain text keeps its letters and line ends.
+- `docs/design.md` lists the [differences](docs/design.md#differences) from the C++ version.
+
+## 0.5.0 (2026-12-25)
+
+The last C++ version.
+
+- Print Preview draws real letters, sizes and pictures, in terminals with Sixel and on DOS.
+- View > Printed Line Breaks breaks lines where the chosen printer will.
+- The printer is remembered. Tab stops show as line corners.
+
+## 0.4.2a (2026-12-25)
+
+- Word files without stored margins are no longer shifted (#54).
+
+## 0.4.2 (2026-12-25)
+
+- Print Preview, and fonts with real letter widths.
+
+## 0.4.1 (2026-12-24)
+
+- Styles work without attaching a sheet first, through a built-in Normal sheet.
+- The ribbon shows and sets the alignment; the status bar shows the style.
+
+## 0.4.0 (2026-12-24)
+
+- The Format menu is finished: Header/Footer, Position, tab stops on the ruler, and style sheets.
+
+## 0.3.2 (2026-12-24)
+
+- Layout keeps the printed page's width in any window (#53).
+
+## 0.3.1 (2026-12-24)
+
+- Positioned pictures and paragraphs keep their place when saved (#52). Long Word files open on DOS (#51).
+
+## 0.3.0 (2026-12-24)
+
+- The Insert menu, and Paragraph, Tabs, Borders, Margins and Section in the Format menu.
+- Files are saved as Word 5.5 files, so that Word heeds all settings (#48, #49). Page Down in Layout is fixed (#50).
+- Seven demo documents.
+
+## 0.2.0 (2026-12-24)
+
+- Lists of fonts and sizes (#15). The mouse works inside tmux and screen.
+
+## 0.1.0 (2026-12-24)
+
+- The mouse.
+
+## 0.0.2 to 0.0.11 (2026-12-21 to 2026-12-24)
+
+- The first versions: the editor, Word 5.5's screen, Word for DOS files without loss, undo, search, color schemes, Draft and Layout view, and the
+  first DOS program.
