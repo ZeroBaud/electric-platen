@@ -12,6 +12,8 @@ saves Word for DOS (`.DOC`) documents and plain text.
 
 ## What it does
 
+Do you have old Word for DOS files? Electric Platen opens, edits and saves Word 5.5 for DOS `.DOC` documents on Linux and on DOS.
+
 - **Opens and saves Word for DOS documents** up to Word 5.5, with their formatting, footnotes, bookmarks and style sheets.
   Plain text files too.
 - **Looks and works like Word 5.5:** pull-down menus, a ribbon with fonts and sizes, a ruler, dialog boxes and the mouse.

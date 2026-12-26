@@ -200,6 +200,8 @@ It knows nothing of screens or printers. Whatever shows or writes the page only 
 - **Linux:** Sixel pictures, if the terminal has them. In tmux it may need `allow-passthrough`; the bottom line says so.
 - Other screens show the pages as text, with every line where it will fall.
 - Pages are counted in the background, with the number so far in the top row. End waits for the count and shows it in a box.
+- On DOS, scrolling moves the rows that stay in view inside the video memory (`graphic_move`), and only the others are drawn. Pages
+  stand at every fourth row there, so that mixed colors still fit together.
 - Only the pages in view are kept, and where each page starts. When memory runs short, the letters and the picture kept for speed
   are given back (`memory_short`), and then the strips get smaller.
 - Quick puts letters at whole dots and draws pictures grainy; Fine takes longer.

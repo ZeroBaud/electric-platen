@@ -384,6 +384,7 @@ void page_image_close(PageImage *image) {
 int page_image_rows(const PageImage *image) { return image->capacity; }
 /* Return the last strip's palette indices. */
 const uint8_t *page_image_dots(const PageImage *image) { return image->dots; }
+uint8_t *page_image_room(PageImage *image) { return image->dots; }
 void page_image_quick(PageImage *image) { image->is_quick = 1; }
 int page_image_has_colors(const PageImage *image) { return image->has_colors; }
 /* Report a letter or font failure to the caller. */

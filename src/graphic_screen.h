@@ -14,6 +14,9 @@ int graphic_step(void);        /* The rows of a strip must be a multiple of this
 int graphic_show(int row, int rows, const uint8_t *dots);
 /* Shows only some columns of a strip, both numbers a multiple of 8. Only where graphic_covers_text() is 1. */
 int graphic_show_part(int row, int rows, int left, int width, const uint8_t *dots);
+/* Moves whole rows to another place on the screen, which is faster than drawing them. `room` is for this many rows of dots.
+   0 if the screen can't do that. */
+int graphic_move(int from, int to, int rows, uint8_t *room, int room_rows);
 void graphic_use_colors(void); /* Before the first strip with more than grays. */
 void graphic_forget(void);     /* The screen was cleared. */
 void graphic_close(void);      /* Draw the text screen anew afterwards. */

@@ -24,7 +24,8 @@ static const char no_memory[] = "there isn't enough memory for pictures";
 
 /* A page in view. */
 typedef struct {
-    PageList list;
+    unsigned number;
+    PageList list;         /* What is printed on the rows being drawn. */
     int32_t left, top, width, paper_width, paper_height; /* On the screen in dots, and the paper in twips. */
 } ShownPage;
 
@@ -37,6 +38,12 @@ typedef struct {
     int32_t place;         /* Twips from the first page's top to the window's. */
     unsigned page;         /* The one that takes up the middle. */
     unsigned strip_bytes;  /* For the dots of a strip. */
+    int good_from, good_until; /* The rows of the screen that already show the pages below, if it has no text. */
+    unsigned seen_pages[MOST_SHOWN]; /* Where the pages were when they were drawn last. */
+    int32_t seen_tops[MOST_SHOWN];
+    int seen_count;
+    unsigned titled_page, titled_count; /* What the title says, */
+    int is_titled;         /* if it was drawn. */
     char path[PATH_ROOM];  /* Of a picture. */
     const char *problem;
 } GraphicView;
@@ -95,25 +102,41 @@ static void place_view(GraphicView *view) {
 
 /* ---- Drawing ---- */
 
-/* Lists what is printed on the visible parts of the pages. Returns how many there are. */
-static int list_pages(GraphicView *view, ShownPage *shown) {
-    enum { HIGHEST_LETTER = 1280, LOWEST_LETTER = 640 }; /* Twips that a large letter reaches above and below its line. */
+/* Finds the pages in view and their places on the screen. Returns how many there are. */
+static int place_pages(GraphicView *view, ShownPage *shown) {
     Preview *preview = view->preview;
     const int32_t room = twips_of(view, view->height);
     unsigned page = page_at(view, view->place);
     int count = 0;
     for (; page < preview->count && count < MOST_SHOWN && top_of(view, page) < view->place + room; ++page, ++count) {
-        const int32_t from = view->place - top_of(view, page) - LOWEST_LETTER - PRINT_ROW, until = view->place + room - top_of(view, page) + HIGHEST_LETTER;
         ShownPage *next = &shown[count];
         memset(next, 0, sizeof *next);
+        next->number = page;
         if (!print_paper(preview->pages, page, &next->paper_width, &next->paper_height)) break;
-        page_list_record(&next->list, preview->pages, page, from > 0 ? from : 0, until);
-        if (next->list.has_failed) view->problem = no_memory;
         next->width = dots_of(view, next->paper_width);
         next->left = (view->width - next->width) / 2;
-        next->top = view->bar + EDGE + dots_of(view, top_of(view, page) - view->place);
+        /* The distance between two pages is always the same, so that all can be moved together. */
+        if (count) next->top = next[-1].top + dots_of(view, top_of(view, page) - top_of(view, page - 1));
+        else {
+            next->top = dots_of(view, top_of(view, page) - view->place);
+            if (view->bar) next->top &= ~(int32_t)3; /* Mixed colors repeat every four rows. */
+            next->top += view->bar + EDGE;
+        }
     }
     return count;
+}
+
+/* Lists what is printed on the pages between two rows of the screen. */
+static void list_pages(GraphicView *view, ShownPage *shown, int count, int from, int until) {
+    enum { HIGHEST_LETTER = 1280, LOWEST_LETTER = 640 }; /* Twips that a large letter reaches above and below its line. */
+    int number;
+    for (number = 0; number < count; ++number) {
+        ShownPage *page = &shown[number];
+        const int32_t first = twips_of(view, from - page->top) - LOWEST_LETTER - PRINT_ROW, last = twips_of(view, until - page->top) + HIGHEST_LETTER;
+        if (last <= 0 || first >= page->paper_height) continue;
+        page_list_record(&page->list, view->preview->pages, page->number, first > 0 ? first : 0, last);
+        if (page->list.has_failed) view->problem = no_memory;
+    }
 }
 
 static const char *keys_of(const GraphicView *view) {
@@ -135,39 +158,101 @@ static void draw_bars(const GraphicView *view) {
     page_image_write(view->image, keys_of(view), MARGIN, bottom + view->bar - FOOT, SIZE, 0);
 }
 
-/* Draws and shows strips between two rows. Stops when a key is pressed, unless they are few. */
-static void draw_strips(GraphicView *view, const ShownPage *shown, int count, int from, int until) {
-    const int step = graphic_step(), most = page_image_rows(view->image) / step * step;
-    int row, number;
-    for (row = from; row < until && !view->problem; row += most) {
-        const int rows = until - row < most ? until - row : most;
-        if (count && row > from && screen_key_waiting()) return; /* The next picture is wanted sooner. */
-        page_image_strip(view->image, row, rows);
-        for (number = 0; number < count; ++number) {
-            const ShownPage *page = &shown[number];
-            page_list_play(&page->list, page_image_page(view->image, page->left, page->top, (int)page->width, page->paper_width, page->paper_height));
-        }
-        if (view->bar) draw_bars(view);
-        if (page_image_has_colors(view->image)) graphic_use_colors();
-        if (page_image_failed(view->image)) view->problem = no_memory;
-        else if (!graphic_show(row, rows, page_image_dots(view->image))) view->problem = "the screen didn't take the picture";
+/* Draws and shows a strip. */
+static void draw_strip(GraphicView *view, const ShownPage *shown, int count, int row, int rows) {
+    int number;
+    page_image_strip(view->image, row, rows);
+    for (number = 0; number < count; ++number) {
+        const ShownPage *page = &shown[number];
+        page_list_play(&page->list, page_image_page(view->image, page->left, page->top, (int)page->width, page->paper_width, page->paper_height));
     }
+    if (view->bar) draw_bars(view);
+    if (page_image_has_colors(view->image)) graphic_use_colors();
+    if (page_image_failed(view->image)) view->problem = no_memory;
+    else if (!graphic_show(row, rows, page_image_dots(view->image))) view->problem = "the screen didn't take the picture";
 }
 
-/* Draws all that is in view. */
-static void draw_view(GraphicView *view) {
-    ShownPage *shown = memory_resize(NULL, MOST_SHOWN * sizeof *shown);
-    int count, number;
-    if (!shown) { view->problem = no_memory; return; }
-    count = list_pages(view, shown);
-    draw_strips(view, shown, count, 0, view->height + 2 * view->bar);
+/* Draws the pages between two rows, beginning at the rows that are good already. Stops when a key is pressed, if it may. */
+static void draw_rows(GraphicView *view, ShownPage *shown, int count, int from, int until, int is_upward, int may_stop) {
+    const int step = graphic_step(), most = page_image_rows(view->image) / step * step;
+    int done = 0, number;
+    list_pages(view, shown, count, from, until);
+    while (done < until - from && !view->problem) {
+        const int rows = until - from - done < most ? until - from - done : most;
+        const int row = is_upward ? until - done - rows : from + done;
+        if (done && may_stop && screen_key_waiting()) break; /* The next picture is wanted sooner. */
+        draw_strip(view, shown, count, row, rows);
+        if (view->problem) break;
+        done += rows;
+        if (view->bar && is_upward) view->good_from = row;
+        if (view->bar && !is_upward) view->good_until = row + rows;
+    }
     for (number = 0; number < count; ++number) page_list_free(&shown[number].list);
+}
+
+/* The screen has to be drawn as a whole. */
+static void forget_picture(GraphicView *view) { view->good_from = view->good_until = view->seen_count = view->is_titled = 0; }
+
+/* Moves what stays in view to its new place, and notes which rows are good then. */
+static void keep_picture(GraphicView *view, const ShownPage *shown, int count) {
+    const int first = view->bar, last = view->bar + view->height;
+    int32_t shift = 0;
+    int number, seen, is_found = 0;
+    for (number = 0; number < count; ++number)
+        for (seen = 0; seen < view->seen_count; ++seen)
+            if (view->seen_pages[seen] == shown[number].number) { shift = view->seen_tops[seen] - shown[number].top; is_found = 1; }
+    if (is_found && shift && shift < view->height && shift > -view->height) {
+        const int from = view->good_from - (int)shift > first ? view->good_from - (int)shift : first;
+        const int until = view->good_until - (int)shift < last ? view->good_until - (int)shift : last;
+        is_found = from < until && graphic_move(from + (int)shift, from, until - from, page_image_room(view->image), page_image_rows(view->image));
+        view->good_from = from;
+        view->good_until = until;
+    } else if (shift) is_found = 0;
+    if (!is_found || view->good_from >= view->good_until) view->good_from = view->good_until = first;
+    for (number = 0; number < count; ++number) { view->seen_pages[number] = shown[number].number; view->seen_tops[number] = shown[number].top; }
+    view->seen_count = count;
+}
+
+/* Draws the title or the keys, which may take more than one strip. */
+static void draw_bar(GraphicView *view, int from) {
+    const int until = from + view->bar, most = page_image_rows(view->image);
+    int row;
+    for (row = from; row < until && !view->problem; row += most) draw_strip(view, NULL, 0, row, until - row < most ? until - row : most);
+}
+
+/* Draws the title, if it is part of the picture and says something else now; the first time also the keys. */
+static void draw_title(GraphicView *view) {
+    const unsigned counted = view->preview->is_counted ? (unsigned)-1 : view->preview->count;
+    const int bottom = view->bar + view->height;
+    if (view->is_titled && view->titled_page == view->page && view->titled_count == counted) return;
+    draw_bar(view, 0);
+    if (!view->is_titled) draw_bar(view, bottom);
+    view->is_titled = !view->problem;
+    view->titled_page = view->page;
+    view->titled_count = counted;
+}
+
+/* Draws all that is in view and isn't on the screen yet. */
+static void draw_view(GraphicView *view) {
+    const int first = view->bar, last = view->bar + view->height;
+    ShownPage *shown = memory_resize(NULL, MOST_SHOWN * sizeof *shown);
+    int count, may_stop = 1;
+    if (!shown) { view->problem = no_memory; return; }
+    count = place_pages(view, shown);
+    if (view->bar) {
+        keep_picture(view, shown, count);
+        draw_title(view);
+        /* A few rows are always finished: else none would be left to move while a key is held down. */
+        may_stop = view->height - (view->good_until - view->good_from) > view->height / 4;
+        if (view->good_from > first && !view->problem) draw_rows(view, shown, count, first, view->good_from, 1, may_stop);
+        if (view->good_until < last && !view->problem) draw_rows(view, shown, count, view->good_until, last, 0, may_stop);
+    } else draw_rows(view, shown, count, first, last, 0, 1);
     memory_free(shown);
 }
 
 /* Shows the page's number, which changes when all are counted. */
 static void show_place(GraphicView *view) {
-    if (view->bar) { draw_strips(view, NULL, 0, 0, view->bar); return; }
+    if (view->bar) { draw_title(view); return; }
     preview_bars(view->preview, view->page, keys_of(view));
     screen_show();
 }
@@ -211,6 +296,7 @@ static uint32_t count_all(GraphicView *view) {
             show_counting(view); /* If that fails, the pages are drawn again, or shown as text. */
             result = preview_count_step(view->preview);
         }
+        forget_picture(view); /* The box took away a part of it. */
         return result;
     }
     result = preview_count_all(view->preview);
@@ -251,6 +337,7 @@ static int use_key(GraphicView *view, uint32_t key) {
     if (key == 'w' || key == 'W') {
         view->is_whole = !view->is_whole;
         choose_scale(view);
+        forget_picture(view);
         view->place = top_of(view, view->page); /* The page looked at, from its top. */
     }
     return GO_ON;
@@ -284,6 +371,7 @@ static int save_memory(GraphicView *view) {
 static int show_pages(GraphicView *view) {
     int result = GO_ON;
     choose_scale(view);
+    forget_picture(view);
     view->place = top_of(view, view->preview->first_page);
     while (result == GO_ON) {
         place_view(view);

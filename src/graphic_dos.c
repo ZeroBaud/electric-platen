@@ -212,8 +212,8 @@ void graphic_use_colors(void) {
     has_colors = 1;
 }
 
-/* Copy a row across VESA windows, using bank units of the reported granularity. */
-static int bank_row(const uint8_t *dots, unsigned row, unsigned left, unsigned width) {
+/* Copy a row across VESA windows, using bank units of the reported granularity: to the screen, or from it. */
+static int bank_row(uint8_t *dots, unsigned row, unsigned left, unsigned width, int is_reading) {
     uint32_t place = (uint32_t)row * stride + left;
     unsigned remaining = width;
     dots += left;
@@ -225,7 +225,8 @@ static int bank_row(const uint8_t *dots, unsigned row, unsigned left, unsigned w
             if (video_call(0x4F05, window_number, 0, bank) != 0x004F) return 0;
             current_bank = bank;
         }
-        _fmemcpy(MK_FP(window_segment, (unsigned)inside), dots, count);
+        if (is_reading) _fmemcpy(dots, MK_FP(window_segment, (unsigned)inside), count);
+        else _fmemcpy(MK_FP(window_segment, (unsigned)inside), dots, count);
         dots += count; place += count; remaining -= count;
     }
     return 1;
@@ -255,7 +256,7 @@ int graphic_show_part(int row, int rows, int left, int width, const uint8_t *dot
     unsigned plane;
     if (!opened || row < 0 || rows < 1 || row > screen_height - rows) return 0;
     for (; rows; --rows, ++row, dots += screen_width) {
-        if (colors == 256) { if (!bank_row(dots, (unsigned)row, (unsigned)left, (unsigned)width)) return 0; continue; }
+        if (colors == 256) { if (!bank_row((uint8_t *)dots, (unsigned)row, (unsigned)left, (unsigned)width, 0)) return 0; continue; }
         plan_row(dots, dither + (size_t)(row & 3) * PAGE_COLORS, planes);
         for (plane = 0; plane < 4; ++plane) {
             outpw(0x3C4, (0x100U << plane) | 2);
@@ -263,6 +264,36 @@ int graphic_show_part(int row, int rows, int left, int width, const uint8_t *dot
         }
     }
     if (colors == 16) outpw(0x3C4, 0x0F02);
+    return 1;
+}
+
+/* Copies bytes one by one: in the video card's write mode 1 each stands for eight dots in all four planes. */
+static void copy_bytes(void __far *to, const void __far *from, unsigned count);
+#pragma aux copy_bytes = "cld" "rep movsb" parm [es di] [ds si] [cx] modify [cx si di];
+
+/* The rows are moved in an order in which none is overwritten before it was read. */
+int graphic_move(int from, int to, int rows, uint8_t *room, int room_rows) {
+    const int is_down = to > from;
+    int done, number;
+    if (!opened || rows < 1 || room_rows < 1 || from < 0 || to < 0 || from > screen_height - rows || to > screen_height - rows) return 0;
+    if (colors == 16) {
+        outpw(0x3C4, 0x0F02);
+        outpw(0x3CE, 0x0105); /* Write mode 1: a byte read is kept in the card, and written from there. */
+        for (done = 0; done < rows; ++done) {
+            number = is_down ? rows - 1 - done : done;
+            copy_bytes(MK_FP(0xA000, (unsigned)(to + number) * 80), MK_FP(0xA000, (unsigned)(from + number) * 80), 80);
+        }
+        outpw(0x3CE, 0x0005);
+        return 1;
+    }
+    if ((mode_info[2 + window_number] & 7) != 7) return 0; /* What the window shows can't be read. */
+    for (done = 0; done < rows; done += room_rows) {
+        const int count = rows - done < room_rows ? rows - done : room_rows, first = is_down ? rows - done - count : done;
+        for (number = 0; number < count; ++number)
+            if (!bank_row(room + (size_t)number * (size_t)screen_width, (unsigned)(from + first + number), 0, (unsigned)screen_width, 1)) return 0;
+        for (number = 0; number < count; ++number)
+            if (!bank_row(room + (size_t)number * (size_t)screen_width, (unsigned)(to + first + number), 0, (unsigned)screen_width, 0)) return 0;
+    }
     return 1;
 }
 int graphic_show(int row, int rows, const uint8_t *dots) { return graphic_show_part(row, rows, 0, screen_width, dots); }

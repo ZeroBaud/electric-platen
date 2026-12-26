@@ -206,6 +206,11 @@ int graphic_show_part(int row, int rows, int left, int width, const uint8_t *dot
     return 0; /* Boxes are text here. */
 }
 
+int graphic_move(int from, int to, int rows, uint8_t *room, int room_rows) {
+    (void)from; (void)to; (void)rows; (void)room; (void)room_rows;
+    return 0;
+}
+
 /* The caller draws its text screen anew, which also removes the pictures. */
 void graphic_close(void) { graphic_forget(); passes = 0; }
 

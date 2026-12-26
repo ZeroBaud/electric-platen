@@ -27,6 +27,7 @@ const PrintOutput *page_image_page(PageImage *image, int32_t left, int32_t top, 
 void page_image_bar(PageImage *image, int32_t top, int32_t bottom, uint8_t color); /* Across the whole picture. */
 void page_image_write(PageImage *image, const char *text, int left, int32_t baseline, int size, int is_bold);
 const uint8_t *page_image_dots(const PageImage *image);
+uint8_t *page_image_room(PageImage *image); /* The memory for a strip's dots, to use for something else between two strips. */
 void page_image_quick(PageImage *image); /* Letters begin at whole dots, and pictures are grainy: both take much less time. */
 int page_image_has_colors(const PageImage *image); /* 1 if a picture had more than grays. */
 int page_image_failed(const PageImage *image); /* 1 if a letter couldn't be drawn. */

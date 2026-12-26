@@ -2,6 +2,10 @@
 
 Newest first. Each version has a tag, such as `v0.6.0`, except 0.4.2.
 
+## Not released yet
+
+- Print Preview on DOS scrolls much faster: only the rows that come into view are drawn (#72).
+
 ## 0.6.1 (2026-12-26)
 
 - Print Preview says how many pages it has counted so far, also in a box after End, which Esc cancels (#71).
