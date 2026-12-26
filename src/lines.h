@@ -40,7 +40,9 @@ typedef struct {
     uint8_t has_notes_rule, has_border_above, has_border_below;
     uint8_t is_printed;                /* It breaks where the printer will, and can be longer than the page is wide. */
     uint8_t has_column_break;          /* In Layout view the text goes on in the next column. */
-    int blank_above, blank_below, outside_below; /* The last are outside the paragraph's frame. */
+    int blank_above, blank_below, outside_below; /* The last are outside the paragraph's frame, */
+    int outside_above;                 /* and so are the first few of `blank_above`. */
+    uint16_t meets_above, meets_below; /* 1 + the format of the paragraph whose frame touches this one's upper or lower line, or 0. */
     int picture_rows, picture_width;   /* The box that stands for a picture, or 0. */
 } TextLine;
 

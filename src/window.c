@@ -76,12 +76,23 @@ static void line_up_rows(Window *window, int number, uint32_t start, int part) {
 static int is_same_space(const Row *row, const TextLine *line, int part) {
     const TextLine *old = &row->line;
     return row->is_typed_in && part && row->part == part && !line->picture_rows && !old->picture_rows && row_kind(old, part) == row_kind(line, part) &&
-        old->format == line->format && old->page_width == line->page_width && old->break_kind == line->break_kind;
+        old->format == line->format && old->page_width == line->page_width && old->break_kind == line->break_kind &&
+        old->meets_above == line->meets_above && old->meets_below == line->meets_below;
+}
+
+/* 1 if a frame's line stands at the edge of a page, away from the frame that touches it in the text. */
+static int is_at_page_edge(const TextLine *line, int part, const Row *row) {
+    if ((!line->meets_above && !line->meets_below) || !part) return 0;
+    return part < 0 ? row->page_line == 1 : row->page_line == (unsigned)line->page_height;
 }
 
 /* Gives a row its line and which of that line's rows it is. */
 static void set_row(Row *row, const TextLine *line, int part, int is_page_rule, const PagePoint *point) {
     row->page_line = point->page ? (int)point->used < line->page_height ? point->used + 1u : (unsigned)line->page_height : 0;
+    if (row->is_apart != is_at_page_edge(line, part, row)) {
+        row->is_apart = !row->is_apart;
+        row->painted_at = -1;
+    }
     if (row->is_known && row->part == part && row->is_page_rule == is_page_rule && row->page == point->page &&
         !memcmp(&row->line, line, sizeof *line)) return;
     if (row->is_page_rule || is_page_rule || row->is_empty || !is_same_space(row, line, part)) row->painted_at = -1;

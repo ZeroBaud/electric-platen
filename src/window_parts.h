@@ -23,6 +23,7 @@ typedef struct {
     int is_typed_in;      /* 1 if `line` only lacks a letter that was just typed or erased in it. */
     int painted_at;       /* Which row of the screen shows it, or -1. */
     int is_empty;         /* 1 below the end of the text. */
+    int is_apart;         /* 1 if a page begins or ends here, so that no frame above or below touches this one. */
 } Row;
 
 enum { MESSAGE_ROOM = 160 };

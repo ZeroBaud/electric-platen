@@ -16,6 +16,7 @@ typedef struct {
     int16_t part, row, left, width; /* `row` and `left` are the screen's. */
     int16_t overflow;          /* How far it may run into the margin. */
     uint8_t kind, flags;
+    uint8_t is_apart;          /* 1 if the frame that touches this one in the text stands elsewhere. */
     uint8_t is_on_edge;        /* 1 if it stands on the edge of the paper. */
     uint8_t must_draw, is_kept; /* What comparing the two lists says of a new row, and of an old one. */
 } Tile;
@@ -288,6 +289,16 @@ static int is_shown(const Window *window, const SheetPiece *piece) {
     return byte == LETTER_BREAK;
 }
 
+/* 1 if a frame's upper or lower line doesn't stand right below or above the row that comes before or after it in the text. */
+static int is_apart(const Sheet *sheet, size_t number) {
+    const SheetPiece *piece = &sheet->pieces[number], *other;
+    const int step = piece->kind == ROW_BORDER_ABOVE ? -1 : 1;
+    if (piece->kind != ROW_BORDER_ABOVE && piece->kind != ROW_BORDER_BELOW) return 0;
+    if (step < 0 ? !number : number + 1 == sheet->count) return 1;
+    other = piece + step;
+    return other->row != piece->row + step || other->left != piece->left || other->width != piece->width;
+}
+
 /* Notes the visible rows of a sheet. */
 static void add_tiles(Window *window, const Sheet *sheet, uint32_t from, uint32_t to) {
     struct LayoutView *layout = window->layout;
@@ -312,6 +323,7 @@ static void add_tiles(Window *window, const Sheet *sheet, uint32_t from, uint32_
         tile->kind = piece->kind;
         tile->flags = piece->flags;
         tile->page = sheet->number;
+        tile->is_apart = (uint8_t)is_apart(sheet, number);
         tile->top = sheet->top;
         tile->is_on_edge = !piece->row || piece->row > sheet->height;
         tile->selected_from = from > tile->start ? from : tile->start;
@@ -324,7 +336,7 @@ static void add_tiles(Window *window, const Sheet *sheet, uint32_t from, uint32_
 static int is_same_tile(const Tile *one, const Tile *other) {
     return one->start == other->start && (one->next == other->next || !shows_letters(one)) && one->part == other->part && one->row == other->row &&
         one->left == other->left && one->width == other->width && one->format == other->format && one->page == other->page &&
-        one->kind == other->kind && one->flags == other->flags &&
+        one->kind == other->kind && one->flags == other->flags && one->is_apart == other->is_apart &&
         one->selected_from == other->selected_from && one->selected_to == other->selected_to;
 }
 
@@ -384,6 +396,7 @@ static size_t paint_tiles(Window *window, const Sheet *sheet, size_t number, uin
         row.line.page_width = tile->width;
         row.part = tile->part;
         row.page = tile->page;
+        row.is_apart = tile->is_apart;
         select_in_row(&row, from, to);
         paint_column_row(window, &row, tile->kind, tile->row, tile->left, tile->overflow);
     }
