@@ -1,5 +1,6 @@
 /* Layout view works out only the sheets an edit can have changed. This edits a document at random and compares its sheets with
  * those of a fresh start: sheets_check FILE [SEED [STEPS]]. */
+#include "../src/printer.h"
 #include "../src/edit.h"
 #include "../src/sheets.h"
 #include "../src/sections.h"
@@ -122,6 +123,10 @@ int main(int count, char **arguments) {
     random_state = seed;
     editor_begin(&editor, &document);
     styles_load(&editor, arguments[1]);
+    if (count > 4) { /* Lines as this printer breaks them. */
+        printer_begin("ep");
+        if (printer_choose(arguments[4]) || printer_breaks(1) || !printer_breaks_active()) { puts("no such printer"); return 2; }
+    }
     sheets = sheets_begin(&editor.document);
     for (step = 1; step <= steps && okay; ++step) {
         uint32_t from, behind;
@@ -137,6 +142,7 @@ int main(int count, char **arguments) {
     }
     if (!okay) printf("step %u seed %u\n", step - 1, seed);
     sheets_free(sheets);
+    printer_end();
     editor_free(&editor);
     clipping_free();
     styles_close();

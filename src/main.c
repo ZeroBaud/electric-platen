@@ -51,6 +51,8 @@ static const char *run(const char *program, const char *path) {
     view_load();
     color_load();
     message = printer_begin(program);
+    { const char *width_problem = printer_breaks(view_settings.printed_breaks);
+      if (width_problem) message = width_problem; }
     settings_release();
     problem = styles_load(&editor, path);
     if (problem) message = problem;

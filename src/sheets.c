@@ -2,6 +2,7 @@
 #include "sheets.h"
 #include "memory.h"
 #include "paragraph_extras.h"
+#include "printer.h"
 #include "styles.h"
 #include <string.h>
 
@@ -55,6 +56,7 @@ struct Sheets {
     uint32_t marked;
     Frame frames[MOST_FRAMES], found[MOST_FRAMES]; /* Those text runs around, and those met on the way. */
     int frame_count, found_count;
+    int overflow;                  /* How far the longest line runs into the margin. */
     SheetSection section;          /* The one looked up last. */
     int has_section;
     Sheet kept[SHEETS_KEPT];
@@ -126,11 +128,13 @@ void sheet_section(const Document *document, uint32_t place, SheetSection *secti
     section->number_left = section_setting(bytes, NUMBER_SETTINGS, NUMBER_LEFT) - section_setting(bytes, MARGIN_SETTINGS, MARGIN_LEFT);
 }
 
-void sheet_span(const SheetSection *section, int *left, int *right) {
+void sheet_span(const SheetSection *section, int overflow, int *left, int *right) {
     const int paper = SHEET_EDGE - section->left_margin;
     *left = smaller(0, paper);
-    *right = larger(section->whole + 2 * SHEET_EDGE, paper + section->paper_width);
+    *right = larger(section->whole + 2 * SHEET_EDGE + (section->count == 1 ? overflow : 0), paper + section->paper_width);
 }
+
+int sheets_overflow(const Sheets *sheets) { return sheets->overflow; }
 
 int widest_sheet(const Document *document) {
     SheetSection section;
@@ -186,7 +190,9 @@ static int own_width(Sheets *sheets, uint32_t place) {
 /* Breaks a line in some number of columns, or 0 for its own. */
 static TextLine break_line(Sheets *sheets, uint32_t start, int width) {
     TextLine line;
-    sheets->breaker.layout_width = width ? width : own_width(sheets, start);
+    const int own = own_width(sheets, start);
+    sheets->breaker.layout_width = width ? width : own;
+    sheets->breaker.uses_screen_breaks = sheets->breaker.layout_width != own || sheets_section(sheets, start)->count > 1;
     line = line_from(&sheets->breaker, start);
     sheets->breaker.layout_width = 0;
     return line;
@@ -195,6 +201,8 @@ static TextLine break_line(Sheets *sheets, uint32_t start, int width) {
 /* Notes what the flow needs of a line. */
 static void note_line(Sheets *sheets, FlowLine *line, const TextLine *text, int wanted) {
     const ParagraphShape *shape = paragraph_shape(&sheets->breaker, text->format);
+    const int overflow = line_overflow(&sheets->breaker, text);
+    if (overflow > sheets->overflow) sheets->overflow = overflow;
     line->start = text->start;
     line->next = text->final ? NOWHERE : text->next;
     line->wanted = (int16_t)wanted;
@@ -218,7 +226,7 @@ static size_t line_slot(uint32_t start, int wanted) { return (size_t)((start + (
 
 /* The place up to which the text can change how a line breaks: words behind it could fit on it. */
 static uint32_t line_reach(const FlowLine *line) {
-    return line->next == NOWHERE ? NOWHERE : line->next + 2u * (uint32_t)line->width + 2;
+    return line->next == NOWHERE ? NOWHERE : line->next + (printer_breaks_active() ? 8u : 2u) * (uint32_t)line->width + 2;
 }
 
 /* Finds a line; `wanted` is a width or 0. */
@@ -519,6 +527,7 @@ static void place_break(Flow *flow, const FlowLine *line) {
 
 /* Places a row of ordinary text in the free part of a row. */
 static void place_body(Flow *flow, FlowLine *line, int part) {
+    const uint32_t whole_next = line->next;
     if (!part && !(line->flags & IS_PICTURE) && flow->free_width != flow->section.width) *line = line_at(flow->sheets, line->start, flow->free_width);
     if (line->flags & IS_POSITIONED) note_frame(flow, line, part, flow->free_left);
     put_piece(flow, line, part, flow->row, flow->free_left, part || (line->flags & IS_PICTURE) ? flow->free_width : line->width, 0);
@@ -527,6 +536,10 @@ static void place_body(Flow *flow, FlowLine *line, int part) {
     flow->has_body = 1;
     if (!(line->flags & IS_POSITIONED)) flow->bottom = larger(flow->bottom, flow->row);
     next_row(flow, line, part);
+    if (!part && line->wanted && line->next != whole_next && flow->at.part == FIRST_ROW && !(line->flags & IS_LAST) && printer_breaks_active()) {
+        flow->at.part = 0; /* The rows for tall letters stand above the whole line, not above each part of it. */
+        flow->at.width = 0;
+    }
     if (!part && (line->flags & ENDS_COLUMN)) { flow->forced_column = 1; flow->row = flow->top + flow->height; }
 }
 

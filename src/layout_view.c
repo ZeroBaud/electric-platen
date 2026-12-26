@@ -14,6 +14,7 @@ typedef struct {
     uint32_t top;              /* The upper edge of its sheet. */
     unsigned format, page;
     int16_t part, row, left, width; /* `row` and `left` are the screen's. */
+    int16_t overflow;          /* How far it may run into the margin. */
     uint8_t kind, flags;
     uint8_t is_on_edge;        /* 1 if it stands on the edge of the paper. */
     uint8_t must_draw, is_kept; /* What comparing the two lists says of a new row, and of an old one. */
@@ -74,10 +75,10 @@ void layout_restart(Window *window) {
 }
 
 void layout_place(Window *window) {
-    const int room = window->width - window_left() - (view_settings.window_borders || view_settings.vertical_scroll), columns = widest_sheet(&window->editor->document) + 2 * SHEET_EDGE;
+    const int room = window->width - window_left() - (view_settings.window_borders || view_settings.vertical_scroll), columns = widest_sheet(&window->editor->document) + window->overflow + 2 * SHEET_EDGE;
     int left, right, inset, widest;
     /* The first sheet decides where all of them stand. */
-    sheet_span(sheets_section(window->layout->sheets, 0), &left, &right);
+    sheet_span(sheets_section(window->layout->sheets, 0), window->overflow, &left, &right);
     right = right > columns ? right - columns : 0;
     inset = (room - columns + left - right) / 2 - left; /* Where the paper doesn't fit, each margin loses about the same. */
     widest = room - columns - 1;
@@ -226,7 +227,7 @@ static void paint_edges(const Window *window, int screen_row, int row, int botto
 static void paint_paper_row(const Window *window, const Sheet *sheet, int row, int screen_row) {
     const int bottom = sheet->height + 1, end = window_end(window);
     int left, right, first, last;
-    sheet_span(&sheet->section, &left, &right);
+    sheet_span(&sheet->section, window->overflow, &left, &right);
     left += origin_of(window);
     right += origin_of(window);
     first = left < 0 ? 0 : left;
@@ -260,7 +261,7 @@ static void paint_paper(Window *window) {
 static uint32_t paper_sum(Window *window) {
     const Sheet *sheet = first_sheet(window);
     uint32_t sum = add_to_sum(2166136261ul, window->first_row);
-    sum = add_to_sum(sum, (uint32_t)(origin_of(window) + 1000));
+    sum = add_to_sum(add_to_sum(sum, (uint32_t)(origin_of(window) + 1000)), (uint32_t)window->overflow);
     for (; sheet; sheet = next_sheet(window, sheet)) {
         const SheetSection *section = &sheet->section;
         sum = add_to_sum(add_to_sum(add_to_sum(sum, sheet->top), (uint32_t)sheet->height), (uint32_t)is_last(sheet));
@@ -302,6 +303,7 @@ static void add_tiles(Window *window, const Sheet *sheet, uint32_t from, uint32_
         tile->row = (int16_t)(window->text_top + (int)(row - window->first_row));
         tile->left = (int16_t)left;
         tile->width = piece->width;
+        tile->overflow = (int16_t)(sheet->section.count == 1 ? window->overflow : 0);
         tile->kind = piece->kind;
         tile->flags = piece->flags;
         tile->page = sheet->number;
@@ -323,7 +325,8 @@ static int is_same_tile(const Tile *one, const Tile *other) {
 
 /* 1 if two rows share a cell, with the one on each side that belongs to a frame. */
 static int touches(const Tile *one, const Tile *other) {
-    return one->row == other->row && one->left - 1 <= other->left + other->width && other->left - 1 <= one->left + one->width;
+    return one->row == other->row && one->left - 1 <= other->left + other->width + other->overflow &&
+        other->left - 1 <= one->left + one->width + one->overflow;
 }
 
 /* Finds a row among those drawn, beginning at a likely place. Returns its number, or their count. */
@@ -377,7 +380,7 @@ static size_t paint_tiles(Window *window, const Sheet *sheet, size_t number, uin
         row.part = tile->part;
         row.page = tile->page;
         select_in_row(&row, from, to);
-        paint_column_row(window, &row, tile->kind, tile->row, tile->left);
+        paint_column_row(window, &row, tile->kind, tile->row, tile->left, tile->overflow);
     }
     return number;
 }
@@ -525,6 +528,12 @@ static void move_sheets(Window *window, int rows) {
         const uint32_t wanted = window->first_row + (uint32_t)rows, last = last_first_row(window, wanted);
         if (window->first_row < last) window->first_row = wanted < last ? wanted : last;
     }
+}
+
+int layout_overflow(Window *window) {
+    const Sheet *sheet;
+    for (sheet = first_sheet(window); sheet; ) sheet = next_sheet(window, sheet); /* Those in view get known. */
+    return sheets_overflow(window->layout->sheets);
 }
 
 /* The visible row of text nearest to a row of the document, in the cursor's column if possible. */

@@ -24,5 +24,6 @@ void layout_move_by_screen(Window *window, int is_up);
 void layout_scroll(Window *window, int rows);
 void layout_scroll_to_thumb(Window *window, int thumb);
 uint32_t layout_place_under_mouse(Window *window);
+int layout_overflow(Window *window);      /* How far the longest line known runs into the margin. */
 int layout_count(Window *window);         /* Lays out one more sheet. Returns 1 when all are known. */
 #endif

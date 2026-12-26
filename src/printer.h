@@ -24,4 +24,8 @@ typedef struct {
 const char *printer_list(PrinterList *list);   /* Returns what is wrong, or NULL. Free the list in either case. */
 void printer_list_free(PrinterList *list);
 const char *printer_choose(const char *file);  /* The same. The printer before stays if this one can't be read. */
+int printer_letter_width(int font, int bold, int italic, int half_points, uint32_t letter);
+int printer_is_measured(void);
+int printer_breaks_active(void);
+const char *printer_breaks(int enabled);
 #endif

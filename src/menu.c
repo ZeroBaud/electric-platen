@@ -40,7 +40,7 @@ static const Item items_1[] = {
 };
 static const Item items_2[] = {
     {"&Layout", COMMAND_LAYOUT, "Edits the page with its columns side by side", "Ctrl+L"},
-    {"&Printed Line Breaks", COMMAND_NONE, "Breaks lines where the chosen printer will", ""},
+    {"&Printed Line Breaks", COMMAND_PRINTED_BREAKS, "Breaks lines where the chosen printer will", ""},
     {"&Ruler", COMMAND_RULER, "Shows a fixed-pitch ruler above the text", ""},
     {"Ri&bbon", COMMAND_RIBBON, "Shows the current character format", ""},
     {"&Status Bar", COMMAND_STATUS_BAR, "Shows the document position", ""},

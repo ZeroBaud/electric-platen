@@ -443,6 +443,10 @@ A generated list does not update itself as you type.
 
 ## 11. Settings
 
+View > Printed Line Breaks breaks lines, in Draft and Layout view, where the chosen printer will break them.
+Letters still occupy one screen cell, so such lines can run into the margin. The choice is remembered as `printed_breaks`.
+TTY leaves the breaks unchanged. If memory is short, screen breaks stay in use.
+
 On DOS, `ep.ini` is beside EP.EXE. On Linux it is
 `$XDG_CONFIG_HOME/electric-platen/ep.ini`, or `~/.config/electric-platen/ep.ini` when XDG_CONFIG_HOME is unset.
 Edit it while Electric Platen is closed. For example:
@@ -521,8 +525,8 @@ Saving also uses `EPSAVnnn.TMP` beside the destination. Preserve your document a
 
 ## 13. Not built yet
 
-The permanently grey commands are File > Print and Print Preview;
-View > Printed Line Breaks; and Utilities > Spelling and Word Count.
+The permanently grey commands are File > Print and Print Preview, and
+Utilities > Spelling and Word Count.
 Their displayed shortcuts do not enable them. Customize in Preferences is grey too.
 Pictures are shown as boxes with their names. Footnotes stand at the end of the text in both views, not at the foot
 of each page. There is one document window.
