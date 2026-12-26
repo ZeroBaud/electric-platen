@@ -1,0 +1,30 @@
+# Builds the Linux version and runs `make check` on a fresh computer at GitHub, for every push to main and every pull request.
+# CONTRIBUTING.md explains it. It uses plain commands only, no ready-made actions by others.
+name: Linux check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch: # A button on the Actions page starts it by hand.
+
+permissions: {} # It only reads what is public.
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Get the source
+        run: |
+          git init --quiet .
+          git fetch --quiet --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout --quiet FETCH_HEAD
+      - name: Install ncurses
+        run: |
+          sudo apt-get update --quiet
+          sudo apt-get install --yes --quiet libncurses-dev
+      - name: Build without warnings
+        run: make -j4 CFLAGS="-O2 -g -Werror"
+      - name: Run the checks
+        run: make check

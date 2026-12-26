@@ -357,8 +357,7 @@ section margin origin even when a running header reserves more body space.
 
 ### Style display (2026-12-24)
 
-The existing style-sheet reader/writer is reused. The maintainer's observations in
-`var/work/styles/FACTS.md` establish one-byte odd references (stc*2+1), empty
+The maintainer's observations in Word 5.5 (kept outside the repository) establish one-byte odd references (stc*2+1), empty
 character runs inheriting paragraph-style letters, implicit Normal (30), and full
 direct properties with fStyled clear and the style number retained. The Word-made
 `word/sa.DOC`, `sb.DOC` and `sc.DOC` are checked in place by `style_tests FOLDER`;

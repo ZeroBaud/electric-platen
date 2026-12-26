@@ -36,7 +36,7 @@ It asks about changes too.
 
 ## 3. The screen
 
-This is an 80-column capture of LETTER.DOC, with colours omitted. The document is a supplied example.
+This is an 80-column capture of LETTER.DOC, with colors omitted. The document is a supplied example.
 
 ```text
   File   Edit   View   Insert   Format   Utilities                        Help
@@ -492,9 +492,9 @@ Tab and Shift+Tab visit Scheme, Part, OK, Cancel and Reset this part. On Scheme,
 the scheme, and an initial jumps through names. On Part, arrows, PgUp/PgDn and Home/End choose a part.
 Letters a to p choose foreground; Shift plus a letter chooses background where that part has its own.
 Bold and Underline also accept s for Same as document text. Formatting and breaks use the document background.
-Reset this part restores only that part from the last scheme. A warning names identical colours and blocks OK;
-Hard to read is advisory. Click controls and colour names, Shift-click for background, or use the list's wheel
-and scroll marker. Colors OK saves independently: cancelling Preferences afterwards keeps the accepted colours.
+Reset this part restores only that part from the last scheme. A warning names identical colors and blocks OK;
+Hard to read is advisory. Click controls and color names, Shift-click for background, or use the list's wheel
+and scroll marker. Colors OK saves independently: cancelling Preferences afterwards keeps the accepted colors.
 Colors Cancel restores the palette in use when Colors opened. Customize remains unavailable.
 
 Mouse, splash screen, tabs and the usual window furniture start on; paragraph marks and spaces start off.

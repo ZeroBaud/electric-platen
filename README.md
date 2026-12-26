@@ -3,23 +3,9 @@
 A full-screen word processor in the style of Word 5.5 for DOS. It opens and
 saves Word for DOS (`.DOC`) documents and plain text.
 
-Draft view, shortened and without colours:
+![The screen: a newsletter in three columns, in Layout view](docs/pictures/layout.png)
 
-```
-  File   Edit   View   Insert   Format   Utilities                        Help
-  Font   Fixed 10 cpi ▼   Size   12 pt    ▼                        B   I   U
-                                   LETTER.DOC
-▏      Dear neighbor,                                                          ↑
-▏                                                                              █
-▏      Thank you for the lovely evening ...                                    █
-                         [text area shortened here]
-▏                                                                              ↓
-▏
- Page 1 of 1   │ Line 1   Col 1                                            TTY
- Esc  Menus    Ctrl+S  Save    Ctrl+F  Search
-```
-
-**[User's manual](docs/manual.md)** · **[Example documents](demos/README.md)** · **[What is planned](https://github.com/users/ZeroBaud/projects/5)**
+**[User's manual](docs/manual.md)** · **[Example documents](demos/README.md)** · **[Changes](CHANGELOG.md)** · **[What is planned](https://github.com/users/ZeroBaud/projects/5)**
 
 > Version 0.6.0. It doesn't print on paper yet, but it saves the pages as PDF. Since this version it fits an ordinary DOS PC;
 > the C++ program it was converted from ended with [0.5.0](https://github.com/ZeroBaud/electric-platen/tree/v0.5.0).
@@ -37,6 +23,8 @@ Draft view, shortened and without colours:
 - **Handles long documents:** a book of 165 pages is no trouble on a PC with 384 KB of memory.
 - **Shows the printed pages** in Print Preview, with real letters and pictures where the screen can, and **saves them as a PDF file.**
 
+![The same newsletter in Print Preview, with its picture](docs/pictures/preview.png)
+
 Still to come: printing on paper. Commands that aren't ready are grey in the menus.
 
 ## What you need
@@ -52,9 +40,18 @@ If you try it on one, please [tell us how it went](https://github.com/ZeroBaud/e
 
 **Keep a copy of documents that matter to you.** Saving also keeps the previous version, with the ending `.BAK`.
 
-## Try it
+## Get it
 
-There is nothing to download yet, so you build it yourself. On Linux you need a C compiler, `make` and ncurses:
+Download it from the [releases page](https://github.com/ZeroBaud/electric-platen/releases/latest):
+
+- **DOS:** `ep-0.6.0-dos.zip`. Unpack it into a folder such as `C:\EP` and type `EP`.
+- **Linux** on a 64-bit PC: `ep-0.6.0-linux-x86_64.tar.gz`. Unpack it anywhere and type `./ep` in its folder.
+
+There is nothing to install. The manual and the example documents are included.
+
+## Build it yourself
+
+On Linux you need a C compiler, `make` and ncurses:
 
 ```
 make
@@ -106,7 +103,7 @@ Published palettes (intermediate shades are our own):
 
 The app-inspired schemes are our own designs.
 
-## Licence
+## License
 
 GNU General Public License version 3 or later ([COPYING](COPYING)), with one
 added term: the "Original author: ZeroBaud" credit in the About box must be
@@ -116,7 +113,7 @@ Electric Platen is not made by or connected with Microsoft and contains no
 Microsoft code. Some tests use Microsoft's Word 5.5 sample documents, which
 are not included: see [tests/samples/word55/README.md](tests/samples/word55/README.md).
 
-## For developers
+## Contributing
 
-How it works, and why: [docs/design.md](docs/design.md). `make check` runs the tests and needs Python 3.
-The old C++ version is kept in `archive/cpp`.
+Bug reports and tests on real DOS PCs are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+[docs/design.md](docs/design.md) explains how the program works, and why. [AGENTS.md](AGENTS.md) has the rules for AI coding assistants.
