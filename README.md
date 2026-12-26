@@ -36,8 +36,7 @@ Still to come: printing on paper. Commands that aren't ready are grey in the men
 | Windows | Not ready yet |
 
 On DOS it has been tried only in the DOSBox-X emulator so far, not on a real PC.
-The ARM versions passed our checks in an emulator, but haven't been tried on a real Raspberry Pi.
-If you try either, please [tell us how it went](https://github.com/ZeroBaud/electric-platen/issues).
+If you try it on one, please [tell us how it went](https://github.com/ZeroBaud/electric-platen/issues).
 
 **Keep a copy of documents that matter to you.** Saving also keeps the previous version, with the ending `.BAK`.
 
