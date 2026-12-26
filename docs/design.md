@@ -108,7 +108,12 @@ Steps:
    `ep.ini` leaves the mouse alone. After scrolling with the mouse the cursor stays where it was; the next key goes back to it.
    **Differences from the C++ version:** the first click or key in the status bar's list of styles isn't lost; a click beside the text counts
    as one on the nearest end of the line.
-   Next: search and replace, then help, About, settings and colours. **Asked for by the maintainer, 2026-12-25:**
+   Also Search, Find Next and Replace: `search.c` finds and replaces, `search_commands.c` has the box. A table says for each letter whether a match
+   can start with it, so the 165 pages of `demos/SHOPBOOK.DOC` are searched in about 3 seconds on a slow 386; Word 5.5 takes 4 to 5.
+   Replace All is one step for Undo. Each replacement is an edit of its own: 7,553 in that document take over a minute there, where Word 5.5
+   stopped for lack of memory. Finding a place in a long text now begins where the last edit was. **Better than the C++ version:** replacing says if
+   the new text has a letter that the document can't hold.
+   Next: help, About, settings and colours. **Asked for by the maintainer, 2026-12-25:**
    - Preferences gets a switch to show or hide hidden text, such as the `.c.` and `.i.` marks, as Word 5.5 had. The C++ version
      always showed it.
    - **Built:** the start-up screen, simpler than the C++ version's picture: a box with a small typewriter, as `start_screen.c`. It shows

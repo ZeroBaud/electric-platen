@@ -7,6 +7,7 @@
 #include "../src/entries.h"
 #include "../src/insert.h"
 #include "../src/memory.h"
+#include "../src/search.h"
 #include "../src/settings.h"
 #include "../src/store.h"
 #include "../src/style_files.h"
@@ -336,6 +337,107 @@ static const char *random_list(Editor *editor, uint32_t *cursor) {
     return result < 0 && result != EDIT_BLOCKED && result != EDIT_WRONG_LETTER ? "marking went wrong" : NULL;
 }
 
+/* The whole text, for a plain search to compare with. */
+static uint8_t *whole_text(const Document *document) {
+    uint8_t *bytes = malloc(document->length + 1);
+    TextReader reader;
+    uint32_t place;
+    reader_begin(&reader, document, 0);
+    for (place = 0; place < document->length; ++place) bytes[place] = (uint8_t)text_byte(&reader, place);
+    return bytes;
+}
+
+/* 1 if a match starts here, found the plain way. The text to find is ASCII. */
+static int plain_match(const Search *search, const uint8_t *text, uint32_t length, uint32_t place) {
+    const uint32_t end = place + (uint32_t)search->wanted.length;
+    int number;
+    if (end > length) return 0;
+    for (number = 0; number < search->wanted.length; ++number) {
+        int here = text[place + (uint32_t)number], there = search->wanted.letters[number];
+        if (!search->match_case && here >= 'A' && here <= 'Z') here += 32;
+        if (!search->match_case && there >= 'A' && there <= 'Z') there += 32;
+        if (here != there) return 0;
+    }
+    return !search->whole_word || ((!place || !(search->kinds[text[place - 1]] & 2)) && (end == length || !(search->kinds[text[end]] & 2)));
+}
+
+/* Compares one search with the plain way of doing it. `*near` is where the last one found something: the next starts there
+   or beside it. */
+static const char *check_find(Search *search, const Document *document, const uint8_t *text, uint32_t *near) {
+    const uint32_t length = document->length;
+    const uint32_t beside = *near + random_below(3), start = *near != NO_ROOM && beside && beside <= length ? beside - 1 : random_place(document);
+    uint32_t found = 0, number, expected = NO_ROOM;
+    int wrapped = 0, is_found;
+    search->up = (int)random_below(2);
+    is_found = search_find(search, document, start, &found, &wrapped);
+    for (number = 0; number < length && expected == NO_ROOM; ++number) {
+        const uint32_t place = search->up ? (start + length - 1 - number) % length : (start + number) % length;
+        if (plain_match(search, text, length, place)) expected = place;
+    }
+    if (is_found != (expected != NO_ROOM)) return is_found ? "found what isn't there" : "didn't find what is there";
+    *near = random_below(4) ? expected : NO_ROOM;
+    if (!is_found) return NULL;
+    if (found != expected) return "found another place than the nearest";
+    return wrapped != (search->up ? found >= start : found < start) ? "wrong about going round" : NULL;
+}
+
+/* Replaces all of something that is in the text, and compares with the plain way. */
+static const char *random_search(Editor *editor, uint32_t *cursor) {
+    static const char *const others[] = {"", "x", "the longer replacement", "AN"};
+    static Search search;
+    const Document *document = &editor->document;
+    static const char touching[] = "-to--to--to-";
+    const char *problem = NULL, *other = others[random_below(4)];
+    const int touches = !random_below(3);
+    uint32_t before, length, from = random_place(document), near = NO_ROOM;
+    uint8_t *text, *expected, *changed;
+    uint32_t place, used = 0;
+    long count = 0, result;
+    int number;
+    if (touches) { /* Matches that touch are judged by what stood there before. */
+        *cursor = from;
+        for (number = 0; touching[number]; ++number) {
+            result = edit_letter(editor, cursor, (uint32_t)touching[number]);
+            if (result == EDIT_NO_ROOM) return "a typed mark ran out of room";
+            if (result != EDIT_DONE) return NULL;
+        }
+        from = *cursor - 4;
+    }
+    before = document_sum(document, 1);
+    length = document->length;
+    text = whole_text(document);
+    memset(&search, 0, sizeof search);
+    search.match_case = (int)random_below(2);
+    search.whole_word = (int)random_below(2);
+    for (number = 0; number < (touches ? 4 : 2 + (int)random_below(4)) && from + (uint32_t)number < length; ++number) {
+        const uint8_t byte = text[from + (uint32_t)number];
+        if (byte < 32 || byte > 126) break;
+        search.wanted.letters[search.wanted.length++] = byte;
+    }
+    if (search.wanted.length < 2) { free(text); return NULL; }
+    for (number = 0; other[number]; ++number) search.replacement.letters[search.replacement.length++] = (uint8_t)other[number];
+    for (number = 0; number < 12 && !problem; ++number) problem = check_find(&search, document, text, &near);
+    expected = malloc((size_t)length * 12 + 32);
+    for (place = 0; place < length;) {
+        if (!plain_match(&search, text, length, place)) { expected[used++] = text[place++]; continue; }
+        memcpy(expected + used, other, strlen(other));
+        used += (uint32_t)strlen(other);
+        place += (uint32_t)search.wanted.length;
+        ++count;
+    }
+    result = problem ? count : search_replace_all(&search, editor, cursor);
+    if (result == EDIT_NO_ROOM) problem = document_sum(document, 1) != before ? "a refused replacement changed the document" : "replacing ran out of room";
+    else if (!problem && result != count) problem = "replaced another number of matches";
+    else if (!problem) {
+        changed = whole_text(document);
+        if (document->length != used || memcmp(changed, expected, used)) problem = "replacing all gave another text";
+        free(changed);
+    }
+    free(text);
+    free(expected);
+    return problem;
+}
+
 static const char *random_step(void) {
     const int which = (int)random_below(2);
     Editor *editor = &editors[which];
@@ -353,6 +455,7 @@ static const char *random_step(void) {
     else if (action < 96) return random_clip(editor, cursor);
     else if (action < 97 && random_below(4) == 1) return random_insert(editor, cursor);
     else if (action < 97 && random_below(4) == 2) return random_list(editor, cursor);
+    else if (action < 97 && !random_below(4)) return random_search(editor, cursor);
     else if (action < 97 && !random_below(4)) return random_below(9) ? random_layout(editor, *cursor) : random_style(editor, *cursor);
     else { *cursor = random_place(&editor->document); edit_cursor_moved(editor); }
     return result == EDIT_NO_ROOM ? "edit ran out of room" : result < 0 && result != EDIT_BLOCKED ? "unexpected refusal" : NULL;

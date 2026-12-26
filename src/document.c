@@ -142,8 +142,10 @@ static size_t read_block(const Document *document, size_t block, Piece *pieces) 
 
 /* Finds the block that holds a place, and where that block starts. The end of the text belongs to the last one. */
 static size_t find_block(const Document *document, uint32_t place, uint32_t *start) {
-    size_t block = 0;
-    *start = 0;
+    size_t block = document->near_block;
+    *start = document->near_start;
+    if (place < *start / 2) { block = 0; *start = 0; }
+    while (place < *start) *start -= document->blocks[--block].length;
     while (block + 1 < document->block_count && place >= *start + document->blocks[block].length)
         *start += document->blocks[block++].length;
     return block;
@@ -288,6 +290,8 @@ int pieces_put(Document *document, uint32_t from, uint32_t to, const PieceSource
     memory_free(writer.blocks);
     if (!done) return 0;
     document->length = document->length - (to - from) + writer.added;
+    document->near_block = first < document->block_count ? first : 0;
+    document->near_start = first < document->block_count ? first_start : 0;
     for (file = 1; file < MOST_FILES; ++file) if (writer.files >> file & 1) keep_file(document, (unsigned)file);
     return 1;
 }

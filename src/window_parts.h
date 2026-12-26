@@ -25,6 +25,8 @@ typedef struct {
 } Row;
 
 enum { MESSAGE_ROOM = 160 };
+typedef struct SearchBox SearchBox;
+
 typedef struct {
     Editor *editor;
     char path[PATH_ROOM]; /* Where Save writes, or empty. */
@@ -43,6 +45,7 @@ typedef struct {
     int wanted_column;    /* For moving up and down past short lines, or -1. */
     const char *message;  /* Shown once in the bottom row, or NULL. */
     char notice[80];      /* Room for a message that has a name in it. */
+    struct SearchBox *search; /* Made when it is first used, or NULL. */
     int mouse_selects;    /* 1 while the mouse is held down in the text. */
     int is_edge_drag;     /* 1 while it is held at an edge, where the text goes on moving; `edge_event` is where. */
     MouseEvent edge_event;
@@ -104,6 +107,10 @@ void toggle_letters(Window *window, int property);
 
 /* window_mouse.c */
 int window_mouse(Window *window); /* Returns a command to carry out, or COMMANDS to open the menu there. */
+
+/* search_commands.c */
+void search_command(Window *window, int command); /* COMMAND_SEARCH, COMMAND_FIND_NEXT or COMMAND_REPLACE. */
+int search_is_ready(const Window *window); /* 1 if there is something to find again. */
 
 /* insert_commands.c */
 void insert_command(Window *window, int command); /* COMMAND_BREAK to COMMAND_CONTENTS. */

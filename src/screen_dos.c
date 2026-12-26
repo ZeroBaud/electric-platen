@@ -72,6 +72,8 @@ void screen_use_mouse(int wanted) {
     hidden_column = registers.x.cx >> 3;
 }
 
+static int alt_held, alt_alone, alt_tapped; /* Alt is down; no other key came since; it was let go alone. */
+
 /* Looks whether the mouse did something, and notes it in `next_event`. The driver counts presses and releases, so a quick click
    isn't lost while the program is drawing. */
 static int mouse_waiting(void) {
@@ -398,7 +400,18 @@ static int key_waiting(void)
     return !(registers.x.flags & 0x40);
 }
 
-int screen_key_waiting(void) { return !saved_picture || key_waiting() || mouse_waiting(); }
+/* 1 if Alt was pressed and let go with no other key, which opens the menus. The BIOS makes no key of that, but
+   keeps the state of Alt in bit 3 of 0040:0017. Alt with digits types a letter on release: that key is waiting then. */
+static int alt_was_tapped(void)
+{
+    const int is_down = (PEEK_BYTE(0x417) & 8) != 0;
+    if (is_down && !alt_held) alt_alone = 1;
+    if (!is_down && alt_held && alt_alone && !key_waiting()) alt_tapped = 1;
+    alt_held = is_down;
+    return alt_tapped;
+}
+
+int screen_key_waiting(void) { return !saved_picture || key_waiting() || alt_was_tapped() || mouse_waiting(); }
 
 /* The BIOS counts 18.2 times a second at 0040:006C, so 2 in a tenth are near enough. */
 int screen_key_within(int tenths)
@@ -419,6 +432,12 @@ uint32_t screen_key(void)
     if (!saved_picture) return KEY_NONE;
     while (!screen_key_waiting()) dos_idle();
     mouse_in_use = !key_waiting();
+    alt_alone = 0;
+    if (mouse_in_use && alt_tapped) {
+        mouse_in_use = alt_tapped = 0;
+        return KEY_F10;
+    }
+    alt_tapped = 0;
     if (mouse_in_use) {
         mouse = next_event;
         event_ready = 0;
@@ -446,9 +465,12 @@ uint32_t screen_key(void)
             if (scan == 0x0f) return KEY_SHIFT + 9;
             if (scan == 0x44) return KEY_F10;
             if (scan == 0x3c) return KEY_F2;
+            if (scan == 0x3d) return KEY_F3;
             if (scan == 0x3e) return KEY_F4;
         }
     }
+    if (registers.h.al == 8 && registers.h.ah == 0x23) return KEY_CONTROL_BACKSPACE; /* The H key, not Backspace. */
+    if (registers.h.al == 9 && registers.h.ah == 0x17) return 20; /* Ctrl+I isn't Tab here: italic, as Ctrl+T. */
     if (registers.h.al && (registers.h.al != 0xe0 || !registers.h.ah))
         return letter_from_byte(registers.h.al, 437);
     {

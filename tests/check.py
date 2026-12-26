@@ -12,8 +12,8 @@ import subprocess
 import tempfile
 import time
 
-CORE = 'utf8 memory store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files settings folder_linux edit insert picture_file entries'.split()
-WINDOW = 'mouse dialog drop_list file_commands lines pages lists menu box form_fields printer font_lists format_box paragraph_boxes section_boxes ruler_tabs insert_boxes list_boxes insert_commands style_commands style_boxes style_forms colors bars page_paint window window_mouse'.split()
+CORE = 'utf8 memory store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files settings folder_linux edit search insert picture_file entries'.split()
+WINDOW = 'mouse dialog drop_list file_commands lines pages lists menu box form_fields printer font_lists format_box paragraph_boxes section_boxes ruler_tabs insert_boxes list_boxes insert_commands style_commands style_boxes style_forms colors bars page_paint window window_mouse search_commands'.split()
 FLAGS = '-std=c99 -D_XOPEN_SOURCE=700 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-pie -no-pie'.split()
 
 

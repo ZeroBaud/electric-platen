@@ -47,6 +47,8 @@ typedef struct { uint32_t place; uint32_t length; uint16_t count; } PieceBlock; 
 typedef struct {
     PieceBlock *blocks;        /* In the order of the text. */
     size_t block_count, block_room;
+    size_t near_block;         /* Where the last edit was, and where that block starts: finding a place begins there. */
+    uint32_t near_start;
     uint32_t length;           /* Of all text, in bytes. */
     uint32_t main_end;         /* Where the footnotes' texts begin, or `length`. */
     /* If the last section has a format, Word closes it with a break and an empty paragraph, and that break

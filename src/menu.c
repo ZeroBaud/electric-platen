@@ -20,6 +20,11 @@ static const Item items_0[] = {
     {"", COMMAND_NONE, "", ""},
     {"E&xit", COMMAND_EXIT, "Leaves Electric Platen", "Ctrl+Q"},
 };
+#if defined(__DOS__) || defined(__MSDOS__)
+#define REPLACE_KEY "Ctrl+H"
+#else
+#define REPLACE_KEY "" /* In a terminal that is Backspace. */
+#endif
 static const Item items_1[] = {
     {"&Undo", COMMAND_UNDO, "Reverses the last change", "Ctrl+Z"},
     {"Re&do", COMMAND_REDO, "Restores the last undone change", "Ctrl+Y"},
@@ -29,9 +34,9 @@ static const Item items_1[] = {
     {"&Paste", COMMAND_PASTE, "Inserts the clipboard's text", "Ctrl+V"},
     {"Select &All", COMMAND_SELECT_ALL, "Selects the whole document", "Ctrl+A"},
     {"", COMMAND_NONE, "", ""},
-    {"&Search...", COMMAND_NONE, "Finds text", "Ctrl+F"},
-    {"Find &Next", COMMAND_NONE, "Repeats the search", "F3"},
-    {"&Replace...", COMMAND_NONE, "Finds and replaces text", ""},
+    {"&Search...", COMMAND_SEARCH, "Finds text", "Ctrl+F"},
+    {"Find &Next", COMMAND_FIND_NEXT, "Repeats the search", "F3"},
+    {"&Replace...", COMMAND_REPLACE, "Finds and replaces text", REPLACE_KEY},
 };
 static const Item items_2[] = {
     {"&Layout", COMMAND_NONE, "Edits the page with its columns side by side", "Ctrl+L"},
@@ -183,6 +188,7 @@ static const char *disabled_reason(const Item *item) {
     case COMMAND_REDO: return "nothing to redo";
     case COMMAND_CUT: case COMMAND_COPY: return "select text first";
     case COMMAND_PASTE: return "nothing copied yet";
+    case COMMAND_FIND_NEXT: return "search for something first";
     case COMMAND_SELECT_ALL: return "the document is empty";
     default: return "not built yet";
     }

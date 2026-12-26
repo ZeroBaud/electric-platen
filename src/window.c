@@ -13,7 +13,7 @@
 #include <string.h>
 
 enum { SMALLEST_HEIGHT = 25, SMALLEST_WIDTH = 80 };
-static const char usual_message[] = " Esc  Menus    Ctrl+S  Save";
+static const char usual_message[] = " Esc  Menus    Ctrl+S  Save    Ctrl+F  Search";
 static Window *asking_window; /* The one that asks for a missing disk. */
 
 /* ---- Finding the lines ---- */
@@ -830,6 +830,10 @@ static uint32_t use_command(Window *window, int command) {
     redraw_all(window);
     if (command == COMMAND_SAVE_AS) save_command(window, 1);
     if (command == COMMAND_FONT || command == COMMAND_FONT_SIZE) use_font_list(window, command == COMMAND_FONT ? FONT_NUMBER : SIZE_HALF_POINTS);
+    if (command >= COMMAND_SEARCH && command <= COMMAND_REPLACE) {
+        search_command(window, command);
+        if (command != COMMAND_FIND_NEXT && !resize_window(window)) forget_rows(window); /* The box is still on the screen. */
+    }
     if (command == COMMAND_PRINTER_SETUP) use_printer_box(window);
     if (command >= COMMAND_BREAK && command <= COMMAND_CONTENTS) insert_command(window, command);
     if (command == COMMAND_RULER_TABS) set_ruler_tabs(window, from, to);
@@ -855,6 +859,7 @@ static uint32_t use_menu(Window *window, uint32_t key) {
     usable[COMMAND_UNDO] = window->editor->done != NO_CHANGE;
     usable[COMMAND_REDO] = window->editor->redo != NO_CHANGE;
     usable[COMMAND_PASTE] = edit_can_paste();
+    usable[COMMAND_FIND_NEXT] = search_is_ready(window);
     usable[COMMAND_SELECT_ALL] = window->editor->document.length > 0;
     usable[COMMAND_RULER] += window->has_ruler;
     usable[COMMAND_RIBBON] += window->has_ribbon;
@@ -870,7 +875,8 @@ static uint32_t use_menu(Window *window, uint32_t key) {
 
 /* Does what a key asks. Returns 0 if that is to leave. */
 static int use_key(Window *window, uint32_t key) {
-    enum { SELECT_ALL_KEY = 1, BOLD_KEY = 2, NEW_KEY = 14, OPEN_KEY = 15, QUIT_KEY = 17, SAVE_KEY = 19, UNDERLINE_KEY = 21 };
+    enum { SELECT_ALL_KEY = 1, BOLD_KEY = 2, NEW_KEY = 14, OPEN_KEY = 15, QUIT_KEY = 17, SAVE_KEY = 19, UNDERLINE_KEY = 21,
+           DOUBLE_UNDERLINE_KEY = 4, SEARCH_KEY = 6, STRIKE_KEY = 11, ITALIC_KEY = 20 };
     if (key == KEY_MOUSE) {
         const int command = window_mouse(window);
         key = command == COMMANDS ? use_menu(window, KEY_MOUSE) : command == COMMAND_NONE ? KEY_NONE : use_command(window, command);
@@ -887,6 +893,12 @@ static int use_key(Window *window, uint32_t key) {
     else if (key == SELECT_ALL_KEY) select_all(window);
     else if (key == KEY_F2 || key == KEY_F4) use_font_list(window, key == KEY_F2 ? FONT_NUMBER : SIZE_HALF_POINTS);
     else if (key == BOLD_KEY || key == UNDERLINE_KEY) toggle_letters(window, key == BOLD_KEY ? BOLD : UNDERLINE);
+    else if (key == ITALIC_KEY) toggle_letters(window, ITALIC);
+    else if (key == DOUBLE_UNDERLINE_KEY) toggle_letters(window, DOUBLE_UNDERLINE);
+    else if (key == STRIKE_KEY) toggle_letters(window, STRIKE);
+    else if (key == SEARCH_KEY) use_command(window, COMMAND_SEARCH);
+    else if (key == KEY_F3) use_command(window, COMMAND_FIND_NEXT);
+    else if (key == KEY_CONTROL_BACKSPACE) use_command(window, COMMAND_REPLACE);
     else if (key == 3 || key == 24 || key == 22) clipping_key(window, key);
     else if (is_cursor_key(key)) {
         const int is_shifted = key >= KEY_SHIFT;
@@ -953,6 +965,7 @@ void window_run(Editor *editor, const char *path, const char *message) {
     store_ask = NULL;
     asking_window = NULL;
     pages_free(&window->pages);
+    memory_free(window->search);
     memory_free(window->rows);
     memory_free(window);
 }

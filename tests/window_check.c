@@ -23,6 +23,8 @@ static struct { uint32_t letter; Colors colors; } cells[HEIGHT + 1][WIDTH], reme
 static int height = HEIGHT, step, keys_pressed, wrong, list_keys;
 static int cursor_row, cursor_column, remembered_row, remembered_column;
 static uint32_t last_key;
+static uint32_t box_keys[8]; /* What is still to be typed in the Search or Replace box. */
+static int box_key_count;
 static const Document *checked_document;
 static int wrong_text;
 
@@ -72,7 +74,7 @@ static uint32_t random_key(void) {
                                       KEY_PAGE_DOWN, KEY_CONTROL_HOME, KEY_CONTROL_END, KEY_SHIFT + KEY_UP, KEY_SHIFT + KEY_DOWN,
                                       KEY_SHIFT + KEY_LEFT, KEY_SHIFT + KEY_RIGHT, KEY_SHIFT + KEY_HOME,
                                       KEY_SHIFT + KEY_END, KEY_SHIFT + KEY_PAGE_UP, KEY_SHIFT + KEY_PAGE_DOWN,
-                                      KEY_SHIFT + KEY_CONTROL_HOME, KEY_SHIFT + KEY_CONTROL_END, KEY_F2, KEY_F4,
+                                      KEY_SHIFT + KEY_CONTROL_HOME, KEY_SHIFT + KEY_CONTROL_END, KEY_F2, KEY_F4, 6, KEY_F3, KEY_CONTROL_BACKSPACE,
                                       2, 21, 13, 9, 25, 26, 26, 24, 3, 22};
     const int choice = rand() % 100;
     if (last_key >= KEY_SHIFT + KEY_UP && last_key <= KEY_SHIFT + KEY_CONTROL_END && choice < 35) {
@@ -219,6 +221,18 @@ static uint32_t random_mouse(void) {
     return KEY_MOUSE;
 }
 
+/* Gets ready what to type in the box for finding or replacing, the last key first. */
+static void plan_box(int replaces) {
+    static const char letters[] = "etaons";
+    box_key_count = 0;
+    box_keys[box_key_count++] = 27; 
+    if (!replaces) box_key_count = 0;
+    box_keys[box_key_count++] = !replaces ? 13 : rand() % 8 ? KEY_ALT + 'r' : KEY_ALT + 'a';
+    if (replaces) { box_keys[box_key_count++] = (uint32_t)('a' + rand() % 26); box_keys[box_key_count++] = 9; }
+    box_keys[box_key_count++] = (uint32_t)letters[rand() % 6];
+    box_keys[box_key_count++] = (uint32_t)letters[rand() % 6];
+}
+
 /* A random key, then two changes of height, over and over. */
 uint32_t screen_key(void) {
     if (keys_pressed > keys_wanted) return 'n'; /* To the question whether to save. */
@@ -228,9 +242,11 @@ uint32_t screen_key(void) {
         ++keys_pressed;
         step = 3;
         last_key = rand() % 4 ? random_key() : random_mouse();
+        if (last_key == 6 || last_key == KEY_CONTROL_BACKSPACE) plan_box(last_key != 6);
         if (last_key == KEY_F2 || last_key == KEY_F4) list_keys = 1 + rand() % 4;
         return last_key;
     }
+    if (box_key_count) return box_keys[--box_key_count];
     if (list_keys) return --list_keys ? KEY_DOWN : rand() % 4 ? 13 : 27; /* In the list that this key dropped. */
     if (step == 3) {
         memcpy(remembered, cells, sizeof cells);
