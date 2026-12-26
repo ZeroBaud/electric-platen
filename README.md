@@ -19,8 +19,18 @@ Draft view, shortened and without colours:
  Esc  Menus    F1  About    Ctrl+S  Save    Ctrl+F  Search
 ```
 
-Version 0.4.0. Early days: editing and Word files work, printing does not yet.
+Version 0.5.0. Editing, Word files and Print Preview work; printing does not yet.
 See [where it stands](#where-it-stands).
+
+**Electric Platen is being converted to C**, because version 0.5.0, in C++, needs too much
+memory for a real DOS PC. The C version runs in 384 KB, so far only on a simulated PC. It will be
+version 0.6.0 when it can do all that 0.5.0 can. Until then 0.5.0 is the one to use, though it is
+no longer developed.
+
+| Branch | Holds |
+|---|---|
+| `main` | Version 0.5.0, in C++; this page describes it |
+| [`c-version`](https://github.com/ZeroBaud/electric-platen/tree/c-version) | The C version, with every finished step; its README says what works so far |
 
 ## Features
 
@@ -89,9 +99,9 @@ See [where it stands](#where-it-stands).
 - A skippable start-up screen, display preferences and 23 colour schemes.
 
 Linux runs in a terminal, including over SSH. Use at least 80 columns by 25 rows.
-MS-DOS now builds and runs on a 386 or better with VGA and the CWSDPMI memory
-extender beside the program. DOS support is early: tried only in DOSBox-X,
-never on a real PC. There is no ready-made DOS program to download.
+On MS-DOS, 0.5.0 needs a 386 or better with VGA, the CWSDPMI memory extender beside
+the program, and more memory than a 4 MB PC has free. It was tried only in DOSBox-X,
+never on a real PC. The C version replaces it there. There is no ready-made DOS program to download.
 Windows has not been built or tried yet.
 
 ## Try it
@@ -101,7 +111,7 @@ a newsletter in columns and a report with footnotes.
 
 ## Where it stands
 
-As of December 24, 2026. The latest version is 0.4.0.
+As of December 25, 2026. The latest version is 0.5.0.
 
 | Part | State |
 |---|---|
@@ -109,9 +119,10 @@ As of December 24, 2026. The latest version is 0.4.0.
 | Word for DOS files, opened and saved | Working; checked against Word 5.5 itself |
 | Insert menu | Finished, in 0.3.0 |
 | Format menu | Finished, in 0.4.0 |
-| Printing | Not started; next |
+| Print Preview | Working, in 0.5.0 |
+| Printing | Not started; comes with the C version |
 | Linux | The main system: built and tested there |
-| MS-DOS | Runs in DOSBox-X at 386 speed; never tried on a real PC |
+| MS-DOS | Runs in DOSBox-X, but needs too much memory for a real PC of the time |
 | Windows | Not built or tried yet |
 
 **If you saved Word files with 0.3.0 or earlier:** those versions lost where positioned
@@ -129,7 +140,7 @@ These do not work yet:
 On a 386, some keys are still slower than in Word 5.5, mostly in long documents and in Layout view.
 Being as fast or faster on every key is a goal ([#28](https://github.com/ZeroBaud/electric-platen/issues/28)).
 
-Next come printing, pictures, a file format of our own, and saving for today's Word.
+Next comes the conversion to C, and after it printing, pictures, a file format of our own, and saving for today's Word.
 What is planned and in progress is on the [project board](https://github.com/users/ZeroBaud/projects/5);
 the reasons are in the [design and roadmap](docs/design.md).
 
