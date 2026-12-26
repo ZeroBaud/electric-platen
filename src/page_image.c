@@ -100,6 +100,22 @@ static void forget_letters(PageImage *image) {
     image->kept_bytes = 0;
 }
 
+static PageImage *giving; /* Whose letters and open picture are given back when memory is short. NULL while they are in use. */
+
+/* Gives back the letters and the open picture. */
+static void make_room(PageImage *image) {
+    forget_letters(image);
+    picture_image_close(image->picture);
+    image->picture = NULL;
+    image->picture_name[0] = 0;
+}
+
+int page_image_give_back(void) {
+    if (!giving || (!giving->kept_bytes && !giving->picture)) return 0;
+    make_room(giving);
+    return 1;
+}
+
 /* Opens the file of a font, unless it is the one that is open. */
 static int select_font(PageImage *image, int kind) {
     static const char *const families[] = {"mono", "sans", "serif"};
@@ -133,10 +149,12 @@ static const LetterImage *letter_dots(PageImage *image, int font, uint16_t lette
     letter_image_free(&kept->image);
     kept->is_used = 0;
     if (image->kept_bytes > image->most_bytes) forget_letters(image);
+    giving = NULL; /* The letter being drawn must not be given back. */
     if (!select_font(image, font) || !letter_shapes_draw(image->font, letter, size, shift, &kept->image)) {
-        forget_letters(image); /* Perhaps that makes enough room. */
-        if (!select_font(image, font) || !letter_shapes_draw(image->font, letter, size, shift, &kept->image)) { image->failed = 1; return NULL; }
+        make_room(image); /* Perhaps that is enough. */
+        if (!select_font(image, font) || !letter_shapes_draw(image->font, letter, size, shift, &kept->image)) { image->failed = 1; giving = image; return NULL; }
     }
+    giving = image;
     kept->letter = letter;
     kept->size = size;
     kept->font = (uint8_t)font;
@@ -291,8 +309,7 @@ static int picture_row(PageImage *image, PictureImage *picture, int32_t row, int
 }
 
 /* Draws the part of a line of a picture that is in the strip. */
-static void picture_part(void *context, const PrintPicture *slice) {
-    PageImage *image = context;
+static void draw_picture(PageImage *image, const PrintPicture *slice) {
     PictureImage *picture;
     const int32_t start = slice->top - (int32_t)slice->part * PRINT_ROW;
     const int32_t left = image->place.left + dots_at(image, slice->left), width = image->place.left + dots_at(image, slice->left + slice->width) - left;
@@ -312,6 +329,13 @@ static void picture_part(void *context, const PrintPicture *slice) {
         if (image->is_quick ? !quick_picture_row(image, picture, row, left, width, from) : !picture_row(image, picture, row, left, width, from, until, sums)) break;
     }
     memory_free(sums);
+}
+
+/* The same, while the picture that is drawn must not be given back. */
+static void picture_part(void *context, const PrintPicture *slice) {
+    giving = NULL;
+    draw_picture(context, slice);
+    giving = context;
 }
 
 /* ---- Strips ---- */
@@ -339,11 +363,15 @@ PageImage *page_image_open(int width, unsigned budget, unsigned long kept_bytes,
     image->output.picture = picture_part;
     for (rows = 0; rows < 256; ++rows) image->darker[rows] = (uint8_t)(PAGE_WHITE - (PAGE_WHITE * rows + 127) / 255);
     if (!select_font(image, 0)) { page_image_close(image); return NULL; }
+    giving = image;
+    memory_short = page_image_give_back;
     return image;
 }
 
 void page_image_close(PageImage *image) {
     if (!image) return;
+    memory_short = NULL;
+    giving = NULL;
     forget_letters(image);
     letter_shapes_close(image->font);
     picture_image_close(image->picture);

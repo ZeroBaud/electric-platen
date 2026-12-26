@@ -5,6 +5,7 @@
 
 typedef union { size_t size; void *alignment; } BlockHeader;
 
+int (*memory_short)(void);
 static unsigned long in_use, most_used;
 
 void *memory_resize(void *block, size_t size) {
@@ -16,8 +17,12 @@ void *memory_resize(void *block, size_t size) {
         return NULL;
     }
     if (size > (size_t)-1 - sizeof *header) return NULL;
-    header = realloc(header, sizeof *header + size);
-    if (!header) return NULL;
+    {
+        BlockHeader *bigger = realloc(header, sizeof *header + size);
+        if (!bigger && memory_short && memory_short()) bigger = realloc(header, sizeof *header + size);
+        if (!bigger) return NULL;
+        header = bigger;
+    }
     header->size = size;
     in_use = in_use - old_size + size;
     if (in_use > most_used) most_used = in_use;

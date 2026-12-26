@@ -7,6 +7,8 @@
    Returns NULL when there is no more memory; the old block then stays valid. */
 void *memory_resize(void *block, size_t size);
 void memory_free(void *block);
+/* What to ask when there is no more memory, or NULL: it gives back what can be made again, and returns 0 if there was nothing. */
+extern int (*memory_short)(void);
 unsigned long memory_in_use(void);  /* Bytes handed out now. */
 unsigned long memory_most_used(void); /* The most there ever was. */
 

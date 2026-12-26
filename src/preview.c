@@ -23,11 +23,40 @@ void preview_count(Preview *preview, unsigned wanted, int may_stop) {
     }
 }
 
-void preview_count_all(Preview *preview) {
-    if (preview->is_counted) return;
-    hint_draw("Counting the pages...    Any key  Stop");
-    screen_show();
-    preview_count(preview, MOST_PAGES, 1);
+uint32_t preview_count_step(Preview *preview) {
+    preview_count(preview, preview->count + COUNT_STEP - 1, 1);
+    if (preview->is_counted) return 1;
+    while (screen_key_waiting()) { /* Others are thrown away, such as those of End when it is held down. */
+        const uint32_t key = screen_key();
+        if (key == 27 || key == KEY_RESIZED) return key;
+    }
+    return 0;
+}
+
+void preview_counted_text(const Preview *preview, char *text) {
+    *text = 0;
+    add_digits(text, preview->count);
+    strcat(text, preview->count == 1 ? " page so far" : " pages so far");
+}
+
+uint32_t preview_count_all(Preview *preview) {
+    enum { HEIGHT = 5, WIDTH = 34 };
+    uint32_t result = preview->is_counted;
+    char text[PLACE_ROOM];
+    int rows, columns, top, left;
+    if (result) return result;
+    screen_size(&rows, &columns);
+    top = (rows - HEIGHT) / 2;
+    left = (columns - WIDTH) / 2;
+    panel_draw(top, left, HEIGHT, WIDTH, "Counting the pages");
+    hint_draw("Esc  Cancel");
+    while (!result) {
+        preview_counted_text(preview, text);
+        screen_write(top + 2, left + 3, text, strlen(text), color_for(COLOR_BOX)); /* It only gets longer. */
+        screen_show();
+        result = preview_count_step(preview);
+    }
+    return result;
 }
 
 int32_t preview_top(const Preview *preview, unsigned page, int gap) { return (int32_t)(preview->tops[page] + (uint32_t)page * (unsigned)gap); }
@@ -43,15 +72,21 @@ unsigned preview_page_at(const Preview *preview, int32_t row, int gap) {
 }
 
 void preview_place(const Preview *preview, unsigned page, char *text) {
-    strcpy(text, "Page ");
+    *text = 0;
+    if (!preview->is_counted) {
+        strcpy(text, "Counting pages: ");
+        add_digits(text, preview->count);
+        strcat(text, "    ");
+    }
+    strcat(text, "Page ");
     add_digits(text, page + 1);
     if (!preview->is_counted) return;
-    strcat(text, " of ");
+    strcat(text, print_failed(preview->pages) ? " of at least " : " of "); /* Without memory the rest can't be counted. */
     add_digits(text, preview->count);
 }
 
 void preview_bars(const Preview *preview, unsigned page, const char *keys) {
-    char place[32];
+    char place[PLACE_ROOM];
     int height, width, length;
     screen_size(&height, &width);
     preview_place(preview, page, place);
@@ -72,9 +107,22 @@ int preview_close_clicked(const Preview *preview) {
     return mouse_pressed() && mouse_inside(0, width - 4, 1, 3);
 }
 
+/* Says that the pages up to the cursor are being worked out, and how many are done. */
+static void show_preparing(unsigned pages) {
+    char text[64] = "Preparing the pages";
+    if (pages) { strcat(text, ": "); add_digits(text, pages); }
+    strcat(text, "...    Esc  Cancel");
+    hint_draw(text);
+    screen_show();
+}
+
 /* Finds the page with the cursor. Returns 0 if the user doesn't want to wait for that. */
 static int find_first_page(Preview *preview) {
-    while (!print_reaches(preview->pages, preview->window->cursor)) if (screen_key_waiting() && screen_key() == 27) return 0;
+    unsigned pages = 0;
+    while (!print_reaches(preview->pages, preview->window->cursor)) {
+        if (screen_key_waiting() && screen_key() == 27) return 0;
+        if (++pages % COUNT_STEP == 0) show_preparing(pages);
+    }
     preview->first_page = print_page_with(preview->pages, preview->window->cursor);
     preview_count(preview, preview->first_page, 0);
     if (preview->first_page >= preview->count) preview->first_page = preview->count ? preview->count - 1 : 0;
@@ -103,8 +151,7 @@ static const char *show_pages(Window *window) {
 void preview_command(Window *window) {
     const int has_layout = window->layout != NULL;
     const char *problem;
-    hint_draw("Preparing the pages...    Esc  Cancel");
-    screen_show();
+    show_preparing(0);
     if (has_layout) layout_end(window); /* Its sheets need the memory. */
     problem = printer_breaks(1);
     if (!problem) problem = show_pages(window);

@@ -213,9 +213,10 @@ void graphic_use_colors(void) {
 }
 
 /* Copy a row across VESA windows, using bank units of the reported granularity. */
-static int bank_row(const uint8_t *dots, unsigned row) {
-    uint32_t place = (uint32_t)row * stride;
-    unsigned remaining = (unsigned)screen_width;
+static int bank_row(const uint8_t *dots, unsigned row, unsigned left, unsigned width) {
+    uint32_t place = (uint32_t)row * stride + left;
+    unsigned remaining = width;
+    dots += left;
     while (remaining) {
         unsigned bank = (unsigned)(place / granularity), count;
         uint32_t inside = place - (uint32_t)bank * granularity, available = window_size - inside;
@@ -248,22 +249,23 @@ static void plan_row(const uint8_t *dots, const uint16_t *colors, uint8_t planes
     }
 }
 
-/* Show just the supplied strip in banked or planar video memory. */
-int graphic_show(int row, int rows, const uint8_t *dots) {
+/* Show some columns of the supplied strip in banked or planar video memory. */
+int graphic_show_part(int row, int rows, int left, int width, const uint8_t *dots) {
     static uint8_t planes[4][80];
     unsigned plane;
     if (!opened || row < 0 || rows < 1 || row > screen_height - rows) return 0;
     for (; rows; --rows, ++row, dots += screen_width) {
-        if (colors == 256) { if (!bank_row(dots, (unsigned)row)) return 0; continue; }
+        if (colors == 256) { if (!bank_row(dots, (unsigned)row, (unsigned)left, (unsigned)width)) return 0; continue; }
         plan_row(dots, dither + (size_t)(row & 3) * PAGE_COLORS, planes);
         for (plane = 0; plane < 4; ++plane) {
             outpw(0x3C4, (0x100U << plane) | 2);
-            _fmemcpy(MK_FP(0xA000, (unsigned)row * 80), planes[plane], 80);
+            _fmemcpy(MK_FP(0xA000, (unsigned)row * 80 + (unsigned)left / 8), planes[plane] + left / 8, (unsigned)width / 8);
         }
     }
     if (colors == 16) outpw(0x3C4, 0x0F02);
     return 1;
 }
+int graphic_show(int row, int rows, const uint8_t *dots) { return graphic_show_part(row, rows, 0, screen_width, dots); }
 /* Restore the previous text mode, rows, active page and cursor. The caller draws the letters again. */
 void graphic_close(void) {
     if (!opened) return;

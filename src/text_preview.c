@@ -224,8 +224,7 @@ static int use_key(Preview *preview, View *view, uint32_t key) {
     if (key == KEY_RIGHT) ++view->first_column;
     if (key == KEY_HOME) view->first_row = 0;
     if (key == KEY_END) {
-        preview_count_all(preview);
-        view->first_row = preview_top(preview, preview->count - 1, GAP);
+        if (preview_count_all(preview) == 1) view->first_row = preview_top(preview, preview->count - 1, GAP);
     }
     return 1;
 }
@@ -253,9 +252,10 @@ void text_preview(Preview *preview, const char *reason) {
         page = preview_page_at(preview, view.first_row + view.height / 2, GAP); /* The one that takes up the middle. */
         preview_bars(preview, page, shown_keys);
         screen_show();
-        if (!preview->is_counted) {
-            preview_count(preview, (unsigned)-1, 1);
-            if (preview->is_counted) { preview_bars(preview, page, shown_keys); screen_show(); }
+        while (!preview->is_counted && !screen_key_waiting()) {
+            preview_count(preview, preview->count + COUNT_STEP - 1, 1);
+            preview_bars(preview, page, shown_keys);
+            screen_show();
         }
         key = screen_key();
     } while (use_key(preview, &view, key));

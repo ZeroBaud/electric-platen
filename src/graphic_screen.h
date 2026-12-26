@@ -12,6 +12,8 @@ int graphic_covers_text(void); /* 1 if no rows of text stay visible, 0 if the fi
 int graphic_step(void);        /* The rows of a strip must be a multiple of this, except for the last one's. */
 /* Shows a strip: colors by their numbers in page_image.h. 0 if that failed. */
 int graphic_show(int row, int rows, const uint8_t *dots);
+/* Shows only some columns of a strip, both numbers a multiple of 8. Only where graphic_covers_text() is 1. */
+int graphic_show_part(int row, int rows, int left, int width, const uint8_t *dots);
 void graphic_use_colors(void); /* Before the first strip with more than grays. */
 void graphic_forget(void);     /* The screen was cleared. */
 void graphic_close(void);      /* Draw the text screen anew afterwards. */

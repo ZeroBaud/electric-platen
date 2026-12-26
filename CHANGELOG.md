@@ -2,6 +2,11 @@
 
 Newest first. Each version has a tag, such as `v0.6.0`, except 0.4.2.
 
+## 0.6.1 (2026-12-26)
+
+- Print Preview says how many pages it has counted so far, also in a box after End, which Esc cancels (#71).
+- On a DOS PC with 384 KB, Print Preview of a long document no longer falls back to text after End.
+
 ## 0.6.0 (2026-12-26)
 
 The program was converted from C++ to C, and now fits a DOS PC with 384 KB of memory.
