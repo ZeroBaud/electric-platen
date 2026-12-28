@@ -4,6 +4,7 @@ Newest first. Each version has a tag, such as `v0.6.0`, except 0.4.2.
 
 ## Not released yet
 
+- The fonts of Print Preview take 0.3 MB instead of 4.3, and look the same.
 - Print Preview on DOS scrolls much faster: only the rows that come into view are drawn (#72).
 
 ## 0.6.1 (2026-12-26)
