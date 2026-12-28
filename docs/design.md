@@ -248,13 +248,13 @@ Every code cites its manual and page, and is marked documented, emulated or test
 | HP PCL | LaserJet and compatibles |
 | PostScript | PostScript lasers |
 
-The first will be those that can be checked on real paper: both teletypes, Tandy DP and Epson FX. The others are written from manuals and marked as not
-tested until someone prints with them.
+The first will be those that can be checked on real paper: both teletypes and Tandy DP. The others are written from manuals and marked as not
+tested until someone prints with them. The [roadmap](#roadmap) has the order.
 
 ## Differences
 
-The C version should look and behave like the C++ version, and where that did something wrong or not at all, like Word 5.5.
-These differences are meant.
+The program began as a close copy of the way Word 5.5 looks and works. It keeps that look, but new parts do what makes sense to today's
+users. These differences are meant.
 
 **Better than both, or new**
 
@@ -321,7 +321,12 @@ The order isn't settled. The largest open part is printing on paper. Numbers are
 
 **Printing and pages**
 
-- Printing on paper ([#31](https://github.com/ZeroBaud/electric-platen/issues/31)), then more printers, and Print Merge.
+- Printing on paper ([#31](https://github.com/ZeroBaud/electric-platen/issues/31)), in this order:
+  1. The Print box, and plain text for almost any older printer: to a file, the printer port or a print queue.
+  2. Tandy DMP-133, with codes that were tested on paper.
+  3. Today's printers on Linux: the pages go to the print queue as a PDF.
+  4. Epson FX, marked as not tested on paper until someone prints with it.
+  5. Later: pictures on dot-matrix printers, LaserJet, PostScript, and Print Merge.
 - Footnotes at the foot of their page ([#29](https://github.com/ZeroBaud/electric-platen/issues/29)); marks other than numbers.
 - Pictures ([#30](https://github.com/ZeroBaud/electric-platen/issues/30)): more kinds, and changing the size of one already there.
 - Settings that are kept in the file but don't show yet: line numbers, mirror margins and side-by-side paragraphs.

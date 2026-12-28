@@ -50,6 +50,6 @@ typedef struct {
 void walk_entries(EntryWalk *walk, const Document *document, int kind);
 int next_entry(EntryWalk *walk, NewText *text, Entry *entry); /* 0 when there are no more. */
 
-int is_hidden_at(TextReader *reader, uint32_t place);
+int is_hidden_at(TextReader *reader, uint32_t place); /* 1 for hidden text. */
 extern const char *const list_markers[2][2]; /* The first and last line of a list, by LIST_. */
 #endif

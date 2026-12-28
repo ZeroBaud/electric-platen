@@ -5,6 +5,7 @@
 #include "edit.h"
 
 enum { BREAK_PAGE, BREAK_COLUMN, BREAK_NEXT_PAGE, BREAK_SAME_PAGE, BREAK_EVEN_PAGE, BREAK_ODD_PAGE };
+/* Puts in a break of a BREAK_ kind. */
 int insert_break(Editor *editor, uint32_t *cursor, uint32_t from, uint32_t to, int kind);
 
 /* ---- Footnotes and annotations ---- */

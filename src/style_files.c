@@ -20,6 +20,7 @@ static char message[NAME_ROOM + 100];   /* A problem with a name in it. */
 
 /* ---- Names ---- */
 
+/* 1 for what stands between the parts of a path. */
 static int is_divider(char letter) { return letter == '/' || letter == '\\' || letter == ':'; }
 
 /* Small letters for comparing names. */
@@ -87,6 +88,7 @@ int style_normal_path(char *path, size_t room) { return settings_beside("NORMAL.
 
 /* ---- Finding a file whose name may be written in other letters ---- */
 
+/* What is looked for in a folder, and where its real name goes. */
 typedef struct { const char *wanted; char *found; size_t room; int is_folder; } NameSearch;
 
 /* Takes the first name, in the order of the alphabet, that matches but for capitals. */
@@ -218,6 +220,7 @@ const char *styles_load(Editor *editor, const char *document_path) {
     return result;
 }
 
+/* Attaches the Normal sheet: the user's own, or the built-in one. */
 const char *styles_attach_normal(Editor *editor, uint32_t cursor) {
     const char *problem = NULL;
     char *path = memory_resize(NULL, PATH_ROOM);
@@ -244,6 +247,7 @@ static const char *stored_name(const char *document_path, const char *path, char
     return problem;
 }
 
+/* Reads a sheet and attaches it under the name that the document is to store. */
 const char *styles_attach_file(Editor *editor, uint32_t cursor, const char *document_path, const char *path) {
     char name[NAME_ROOM];
     StyleSheet *sheet;

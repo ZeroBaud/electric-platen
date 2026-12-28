@@ -3,6 +3,7 @@
 #include "utf8.h"
 #include <string.h>
 
+/* Where the list stands: `visible` rows of it, below its field or above. */
 typedef struct { int top, left, width, visible, below; } DropPlace;
 
 /* Keep a selection or a list edge within its bounds. */

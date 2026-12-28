@@ -37,6 +37,7 @@ static uint8_t paragraph_byte(const uint8_t *bytes, size_t length, size_t place)
     return place == 0 ? 60 : place == 2 ? 30 : place == 10 || place == 20 ? 240 : 0;
 }
 
+/* One property of letters, from Word's format bytes. */
 int letter_property(const uint8_t *bytes, size_t length, int property) {
     const BitField field = letter_fields[property];
     const int stored = (letter_byte(bytes, length, field.place) & field.mask) >> field.shift;
@@ -46,6 +47,7 @@ int letter_property(const uint8_t *bytes, size_t length, int property) {
     return stored;
 }
 
+/* One property of a paragraph, from Word's format bytes. */
 int paragraph_property(const uint8_t *bytes, size_t length, int property) {
     const int flags = paragraph_byte(bytes, length, 1);
     int place;
@@ -60,6 +62,7 @@ int paragraph_property(const uint8_t *bytes, size_t length, int property) {
     return (int)value;
 }
 
+/* 1 if a property may have such a value. */
 int letter_property_allowed(int property, int value) {
     if (property == FONT_NUMBER) return value >= 0 && value <= 63;
     if (property == SIZE_HALF_POINTS) return value >= 1 && value <= 255;
@@ -67,6 +70,7 @@ int letter_property_allowed(int property, int value) {
     return value == 0 || value == 1;
 }
 
+/* The same for paragraphs. */
 int paragraph_property_allowed(int property, int value) {
     if (property == ALIGNMENT) return value >= 0 && value <= 3;
     if (property == KEEP_TOGETHER || property == KEEP_WITH_NEXT) return value == 0 || value == 1;

@@ -69,11 +69,14 @@ struct Sheets {
     Sheet kept[SHEETS_KEPT];
 };
 
+/* The document that is laid out. */
 static const Document *document_of(const Sheets *sheets) { return sheets->breaker.text.document; }
+/* The larger or smaller of two numbers, and of two places in the text. */
 static int larger(int one, int other) { return one > other ? one : other; }
 static int smaller(int one, int other) { return one < other ? one : other; }
 static uint32_t larger_place(uint32_t one, uint32_t other) { return one > other ? one : other; }
 static uint32_t smaller_place(uint32_t one, uint32_t other) { return one < other ? one : other; }
+/* A number, or the nearest one between two limits. */
 static int within(int value, int lowest, int highest) { return value < lowest ? lowest : value > highest ? highest : value; }
 
 /* ---- Sections ---- */
@@ -83,6 +86,7 @@ static int cells_from(int32_t twips, int size) {
     enum { WIDEST = 31680 }; /* Word's widest paper. */
     return size == 1 && twips > WIDEST ? WIDEST : (int)((twips + size / 2) / size);
 }
+/* A number of two bytes in a section's settings. */
 static int32_t stored_number(const uint8_t *section, int place) { return section[place] | (int32_t)section[place + 1] << 8; }
 
 /* Where the section around a place starts. */
@@ -385,9 +389,11 @@ typedef struct {
     long rows;                     /* Of the text, frames left out. */
 } Flow;
 
+/* 1 if a row is at or behind a limit in the text. */
 static int is_reached(const FlowPlace *place, const FlowPlace *limit) {
     return place->start > limit->start || (place->start == limit->start && place->part >= limit->part);
 }
+/* 1 if two rows are the same, and broken in the same width. */
 static int is_same_place(const FlowPlace *one, const FlowPlace *other) {
     return one->start == other->start && one->part == other->part && (one->width == other->width || one->part == FIRST_ROW);
 }
@@ -456,6 +462,7 @@ static int find_row(Flow *flow) {
     return 0;
 }
 
+/* The number of a line's first row: those of space above the text count below 0. */
 static int first_part(const FlowLine *line) { return -(int)line->above; }
 
 /* 1 if a row begins a paragraph that must stay together. */
@@ -1539,6 +1546,7 @@ static int is_beside_frame(const Sheet *sheet, uint32_t from, uint32_t to) {
     return sheet->tried_count > MOST_TRIED && from <= sheet->narrow_until && to >= sheet->narrow_from;
 }
 
+/* The line that starts at a place, if it was broken before in this width and is still kept; or NULL. */
 static const FlowLine *kept_line(const Sheets *sheets, uint32_t start, int wanted) {
     const FlowLine *line = &sheets->lines[line_slot(start, wanted)];
     return line->start == start && line->wanted == wanted ? line : NULL;

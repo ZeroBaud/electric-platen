@@ -32,6 +32,13 @@ extern const char *const papers[];
 extern const int paper_sizes[3][2];
 extern const int margin_properties[];
 
+/* What each does is said in form_fields.c. By their names:
+   _value and _read   turn what a field shows into a number,
+   _write, _inches    turn a number into what a field shows,
+   _allowed, _valid   are 1 if a typed text can be used,
+   _choices           are the lists that fields offer,
+   _changed           keep fields together that depend on each other,
+   _field, _fields    fill in fields before a box is shown. */
 int character_value(int field, const char *text, int *value);
 int paragraph_value(int field, const char *text, int *value);
 void setup_field(BoxField *field, const char *label, const char *heading, int kind, const char *const *choices, int (*allowed)(int, const char *));

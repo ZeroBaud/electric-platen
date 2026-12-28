@@ -27,6 +27,7 @@ typedef struct {
     int code_page, is_full;
 } Clipping;
 
+/* What these do is said at each of them in edit.c. */
 int store_links(const Link *links, size_t count, StoredList *list);
 int make_mark(Piece *piece, unsigned letters, unsigned paragraphs);
 void begin_replacement(const Document *document, Replacement *edit, uint32_t from, uint32_t to);

@@ -10,12 +10,14 @@ static const char no_memory[] = "There isn't enough memory to open this document
 static const char lost_sections[] = "The list of sections in the file is damaged.";
 static const char unknown_parts[] = "The file has parts that Electric Platen doesn't know.";
 
+/* A Word file while it is opened. */
 typedef struct {
     Document *document;
-    const char *problem;
+    const char *problem;           /* Why it can't be opened, or NULL. */
     int file;
-    uint32_t file_size, text_end;
-    uint8_t header[PAGE_SIZE], bytes[2048];
+    uint32_t file_size, text_end;  /* The text ends at `text_end`; the formats follow. */
+    uint8_t header[PAGE_SIZE];     /* The first page. */
+    uint8_t bytes[2048];           /* For whatever is read just now. */
 } Reader;
 
 /* Copies a small table record; its view lasts until the next record is requested. */

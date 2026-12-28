@@ -37,7 +37,17 @@ struct LetterShapes {
     int block, oldest;           /* The one used last, and the next to be replaced. */
     uint8_t blocks[BLOCKS][BLOCK_BYTES];
 };
-typedef struct { LetterShapes *font; Edge *edges; size_t room; unsigned count; int size, shift, parts, failed; int16_t left, right, top, bottom; } Drawing;
+/* A letter while its outline is worked out. */
+typedef struct {
+    LetterShapes *font;
+    Edge *edges;         /* The outline as straight lines, */
+    size_t room;         /* room for so many, */
+    unsigned count;      /* and so many there are. */
+    int size, shift;     /* Of the letter, and how far it stands to the right: both in 64ths of a dot. */
+    int parts;           /* So many lines stand for a curve. */
+    int failed;          /* 1 without memory, or if the font is damaged. */
+    int16_t left, right, top, bottom; /* The letter's outermost places. */
+} Drawing;
 
 /* Makes the block with a place in the file the current one, and reads it if it isn't in memory. */
 static int find_block(LetterShapes *font, uint32_t place) {
@@ -226,6 +236,7 @@ static unsigned glyph_byte(Glyph *glyph) {
     if (glyph->next == glyph->end) { glyph->is_broken = 1; return 0; }
     return *glyph->next++;
 }
+/* The next number of two bytes, the higher one first. */
 static int glyph_word(Glyph *glyph) {
     const unsigned high = glyph_byte(glyph);
     return (int16_t)(high << 8 | glyph_byte(glyph));
@@ -490,7 +501,11 @@ int letter_shapes_draw(LetterShapes *font, uint32_t letter, int32_t size, int sh
     int result;
     memset(image, 0, sizeof *image); memset(&drawing, 0, sizeof drawing);
     if (!font || size < 1 || size > 8192 || shift < 0 || shift > 63) return 0;
-    font->failed = 0; drawing.font = font; drawing.size = (int)size; drawing.shift = shift; drawing.left = 1; /* Behind the right side: nothing yet. */
+    font->failed = 0;
+    drawing.font = font;
+    drawing.size = (int)size;
+    drawing.shift = shift;
+    drawing.left = 1; /* Behind the right side: nothing yet. */
     drawing.parts = (int)(size / 64 / 6);
     if (drawing.parts < 3) drawing.parts = 3;
     if (drawing.parts > 10) drawing.parts = 10;

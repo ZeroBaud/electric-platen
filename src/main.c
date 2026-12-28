@@ -76,6 +76,7 @@ static const char credits[] = "Electric Platen. Original author: ZeroBaud. GNU G
     "at https://github.com/open-watcom/open-watcom-v2\n\n";
 #endif
 
+/* Reads the command line, sets everything up, and lets the user edit until the end. */
 int main(int argument_count, char **arguments) {
     const char *problem = "Give the name of one document, or none.";
 #ifdef __WATCOMC__

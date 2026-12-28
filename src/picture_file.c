@@ -129,7 +129,12 @@ int picture_link_name(char *name, size_t room, const char *picture, const char *
 }
 
 /* What is looked for in a folder. */
-typedef struct { const char *wanted; char *path; size_t room; int is_found; } PictureSearch;
+typedef struct {
+    const char *wanted;  /* The name. */
+    char *path;          /* The folder; the name that was found goes behind it. */
+    size_t room;         /* For the path. */
+    int is_found;
+} PictureSearch;
 
 /* Takes the file whose name differs only in capitals and small letters. Returns 0 to stop. */
 static int take_picture(void *context, const FolderEntry *entry) {

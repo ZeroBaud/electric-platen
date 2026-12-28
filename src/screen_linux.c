@@ -66,7 +66,7 @@ static short cube_color(const uint8_t *wanted) {
 /* The terminal's number for one of our sixteen colors. */
 static short terminal_color(int number) { return show_wanted ? cube_color(wanted_colors[number]) : terminal_colors[number]; }
 
-/* Reinstall pairs after a live colour change, including cached paragraph shades. */
+/* Reinstall pairs after a live color change, including cached paragraph shades. */
 void screen_refresh_colors(void) {
     int background, foreground;
     if (!opened) return;

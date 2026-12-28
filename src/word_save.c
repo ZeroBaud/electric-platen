@@ -136,9 +136,12 @@ typedef enum {
 /* One paragraph at a time, with separate source and output places. */
 typedef struct {
     TextReader reader;
-    uint32_t next, source, end, start, letters;
+    uint32_t next, source, end; /* In the document: the next paragraph, where this one starts, and the end of its letters. */
+    uint32_t start, letters;    /* In the file: where it starts, and how many letters it has. */
     unsigned paragraph_format;
-    int begun, finished, main_done, has_notes;
+    int begun, finished;        /* 1 after the first paragraph was found, and after the last. */
+    int main_done;              /* 1 once the main text has ended; footnotes follow it. */
+    int has_notes;
     Ending ending;
 } Walk;
 
@@ -356,11 +359,12 @@ static void write_paragraph_formats(Writer *writer) {
 
 /* ---- Footnotes, bookmarks and sequences. How the tables look is told in word_links.c. ---- */
 
+/* The document's links, for writing the tables of footnotes, bookmarks and sequences. */
 typedef struct {
     const Link *links;
     size_t count;
-    size_t kinds[SEQUENCE_REFERENCE + 1];
-    uint16_t *names;
+    size_t kinds[SEQUENCE_REFERENCE + 1]; /* How many there are of each kind. */
+    uint16_t *names;                      /* The different names in them. */
     unsigned name_count;
     const Document *document;
 } LinkList;

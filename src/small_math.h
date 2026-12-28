@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #ifdef __WATCOMC__
+/* first * second, with all 32 bits. */
 int32_t product_of(int first, int second);
 #pragma aux product_of = "imul dx" parm [ax] [dx] value [dx ax];
 /* The quotient must fit in 16 bits. */

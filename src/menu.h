@@ -14,7 +14,7 @@ enum { COMMAND_NONE, COMMAND_SAVE, COMMAND_EXIT, COMMAND_UNDO, COMMAND_REDO, COM
        COMMANDS };
 enum { OTHER_LABEL = 3 }; /* For menu_run(): usable, but the command does its opposite now and is called so. */
 
-void menu_bar_draw(void);
+void menu_bar_draw(void); /* The row of titles, with no menu open. */
 /* The menu a key opens: F10 or Alt alone selects the bar, Alt and a letter opens a menu. -1 for other keys. */
 int menu_for_key(uint32_t key);
 int menu_under_mouse(void); /* The menu whose title is there, or -1. */

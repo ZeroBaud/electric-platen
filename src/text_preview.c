@@ -17,11 +17,11 @@ typedef struct {
 
 /* The letters in one row of a paper. */
 typedef struct {
-    int32_t top;
+    int32_t top;     /* Where the row is on the page, in twips. */
     PrintRun *runs;
-    int count;
-    size_t room;
-    int has_failed;
+    int count;       /* Of the runs, and */
+    size_t room;     /* for how many there is memory. */
+    int has_failed;  /* 1 without memory. */
 } PaperRow;
 
 /* Where a paper is on the screen. */

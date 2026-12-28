@@ -17,7 +17,7 @@ enum { KEY_NONE = 0, KEY_UP = 0x110000, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_HOME,
 
 int screen_open(void);   /* 0 if there is no usable screen. */
 void screen_use_mouse(int wanted); /* Takes the mouse, if there is one, or gives it back. */
-void screen_refresh_colors(void); /* Applies changed resident colour tables. */
+void screen_refresh_colors(void); /* Applies changed resident color tables. */
 void screen_close(void); /* Puts back what was there: mode, colors, cursor. */
 void screen_size(int *rows, int *columns);
 /* Letters outside the screen are cut off. A letter the screen hasn't got shows as '?'. */

@@ -180,9 +180,9 @@ typedef struct {
     BoxField fields[4];
     PictureFile picture;
     Editor *editor;
-    uint32_t *cursor, from, to;
-    char name[260];
-    int result;
+    uint32_t *cursor, from, to; /* `from` up to `to` is the selection. */
+    char name[260];             /* The picture's file, as the user gave it. */
+    int result;                 /* An EDIT_ result, once OK was chosen. */
 } PictureDraft;
 
 /* Scale proportions without a wide product, rounding to the nearest twip. */
@@ -247,7 +247,11 @@ int picture_box(const Backdrop *backdrop, Editor *editor, uint32_t *cursor, uint
         memory_free(draft); return EDIT_NOTHING;
     }
     if (!picture_link_name(draft->name, sizeof draft->name, path, document_path)) { memory_free(draft); return EDIT_NO_ROOM; }
-    draft->editor = editor; draft->cursor = cursor; draft->from = from; draft->to = to; extras.context = draft;
+    draft->editor = editor;
+    draft->cursor = cursor;
+    draft->from = from;
+    draft->to = to;
+    extras.context = draft;
     across = draft->picture.across ? draft->picture.across : 1;
     down = draft->picture.across ? draft->picture.down : 1;
     width = text_width > 0 ? text_width : 144;
@@ -269,9 +273,11 @@ int picture_box(const Backdrop *backdrop, Editor *editor, uint32_t *cursor, uint
 typedef struct {
     Bookmark *list;
     TextReader reader;
-    char name[LONGEST_BOOKMARK_NAME + 1], words[81];
-    const char *problem;
-    int count, selected, first, focus, replace;
+    char name[LONGEST_BOOKMARK_NAME + 1]; /* In the field. */
+    char words[81];      /* The text at the bookmark that is being drawn. */
+    const char *problem; /* Shown in the box, or "". */
+    int count, selected, first; /* Of the list: its length, the marked row, and the first one in sight. */
+    int focus, replace;  /* What the keys go to; 1 if the next letter replaces the whole name. */
     size_t caret;
     int top, left; /* Where the box stands. */
 } BookmarkDraft;

@@ -2,9 +2,9 @@
 
 Read README.md and docs/design.md before working. If a `local/` folder exists, read `local/AGENTS.md` too: it holds the maintainer's machine setup and rules, and wins over this file. `local/` is never published or committed.
 
-- **Goals:** Electric Platen looks and works like Word 5.5, runs on a real DOS PC with 384 KB, is about as fast as Word there, and loses nothing the C++ version could do.
-- **This is a conversion, not a new program.** For each part: read the C++ version of it, write it in C to look and behave the same in far less memory, run both side by side, and measure it on DOS. Any difference is a mistake unless the maintainer agreed to it beforehand. Where the C++ version did something wrong or not at all, Word 5.5 decides.
-- The program is the C version in `src/` (design: "The C version"). The C++ version, in `archive/cpp/`, ended with 0.5.0 and is the reference for how the program looks and behaves: screen, menus, keys and boxes. Look there before building any of these. Never delete it.
+- **Goals:** Electric Platen has the look of Word 5.5 and the ease of today's programs, runs on a real DOS PC with 384 KB, is about as fast as Word there, and loses nothing the C++ version could do.
+- **Retro look, modern sense.** Keep the retro look and everything that works. New parts do what makes sense to today's users; they needn't copy Word 5.5 or the C++ version. Improving a finished part is welcome if the maintainer agreed to it first; nothing may get lost by accident. Measure on DOS what could be slow or large.
+- The program is the C version in `src/` (design: "The C version"). The C++ version, in `archive/cpp/`, ended with 0.5.0 and shows how a part looked and behaved before. Look there when something seems wrong or missing. Never delete it.
 - `make`, `make dos` (Open Watcom, 16-bit), and `make check` after any change. C99, no floating point, all memory through `memory.h`, no printf family in the program, no new libraries. Descriptive names, a plain comment on every function. Everything must run on a DOS PC with 384 KB: never load a whole document or keep something in memory for each paragraph (design). `int` has 16 bits on DOS: places in the text are `uint32_t`. Measure DOS memory and speed once per step with `make measure`.
 - Nothing from an outside source, not even a compiler, helper, library or font, without asking the maintainer first.
 - Build only the step you were given; ask the maintainer before anything extra.

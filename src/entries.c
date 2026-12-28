@@ -40,6 +40,7 @@ int text_finish(NewText *text) {
 
 /* ---- Reading marks ---- */
 
+/* 1 if the letter at a place is hidden text. */
 int is_hidden_at(TextReader *reader, uint32_t place) {
     size_t length;
     const uint8_t *bytes;

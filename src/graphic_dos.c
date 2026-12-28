@@ -62,7 +62,10 @@ static unsigned same_groups(const uint8_t *dots, unsigned groups, unsigned color
 static unsigned video_call(unsigned function, unsigned value, unsigned count, unsigned place) {
     union REGS registers;
     memset(&registers, 0, sizeof registers);
-    registers.w.ax = function; registers.w.bx = value; registers.w.cx = count; registers.w.dx = place;
+    registers.w.ax = function;
+    registers.w.bx = value;
+    registers.w.cx = count;
+    registers.w.dx = place;
     int86(0x10, &registers, &registers);
     return registers.w.ax;
 }
@@ -103,6 +106,7 @@ static void load_palette(void) {
 static const char *mode_name(unsigned mode) {
     return mode == 0x10 ? "640x350x16" : mode == 0x12 ? "640x480x16" : mode == 0x101 ? "640x480x256" : mode == 0x103 ? "800x600x256" : "1024x768x256";
 }
+/* 1 if there is a VGA card: only its BIOS answers this call. */
 static int has_vga(void) { return (video_call(0x1A00, 0, 0, 0) & 255) == 0x1A; }
 
 /* 1 if the card has a VESA mode with 256 colors whose memory is reached through a window of at most 64 KB. */
@@ -158,7 +162,10 @@ int graphic_open(const char *mode, const char **reason) {
         *reason = "the video card could not enter graphics mode"; return 0;
     }
     if (colors == 16) video_call(chosen, 0, 0, 0);
-    current_bank = 0xFFFF; opened = 1; load_palette(); return 1;
+    current_bank = 0xFFFF;
+    opened = 1;
+    load_palette();
+    return 1;
 }
 /* Return the graphics width. */
 int graphic_width(void) { return screen_width; }

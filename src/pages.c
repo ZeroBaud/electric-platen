@@ -13,8 +13,10 @@ enum { ODD_PAGE = 3, EVEN_PAGE = 4 };
 #define NOT_NEAR 0xFFFFFFFFul
 #define NEVER 0xFFFFFFFFul
 
+/* The document whose pages are counted. */
 static const Document *document_of(const Pages *pages) { return pages->breaker.text.document; }
 
+/* Where counting begins: the start of the text, at the top of page 1. */
 static PagePoint first_point(void) {
     PagePoint point;
     point.place = 0;
@@ -23,6 +25,7 @@ static PagePoint first_point(void) {
     return point;
 }
 
+/* How many sections end in the document, not counting the last one. */
 static unsigned count_section_ends(const Document *document) {
     unsigned found = 0;
     size_t number;

@@ -63,13 +63,20 @@ typedef struct {
     FileList list;
     int grab[2], double_pick; /* For the mouse. */
     int name_first;           /* How many letters of the name are out of sight at the left. */
-    char folder[PATH_ROOM], name[PATH_ROOM], initial[PATH_ROOM];
-    char destination[PATH_ROOM], child[PATH_ROOM], work[PATH_ROOM], error_text[PATH_ROOM];
-    const char *error;
-    const BoxKind *kind;
-    int saving, type, focus, selected[2], first[2], list_height, width, top, left;
-    int year, month, day;
-    size_t cursor;
+    char folder[PATH_ROOM];   /* The folder that is shown, */
+    char name[PATH_ROOM];     /* what stands in the field for the name, */
+    char initial[PATH_ROOM];  /* and the whole path that the box began with. */
+    char destination[PATH_ROOM], child[PATH_ROOM]; /* Where to go next, and the name to mark there. */
+    char work[PATH_ROOM], error_text[PATH_ROOM];
+    const char *error;        /* Shown in the box; NULL if all is well. */
+    const BoxKind *kind;      /* What sort of file is asked for. */
+    int saving;               /* 1 for Save As, 0 for Open. */
+    int type;                 /* The chosen file type. */
+    int focus;                /* The field, list or button that the keys go to. */
+    int selected[2], first[2]; /* In the list of folders and that of files: the marked row, and the first one in sight. */
+    int list_height, width, top, left;
+    int year, month, day;     /* Today. */
+    size_t cursor;            /* In bytes of the name. */
 } FileBox;
 
 static char last_folder[PATH_ROOM];
@@ -145,6 +152,7 @@ static int list_append(FileList *list, const char *name, const char *destination
     return 1;
 }
 
+/* What reading a folder needs: the list to fill, and which files belong in it. */
 typedef struct { FileList *list; int filter; } ReadContext;
 
 /* Keep folders and matching files in the same pair of growing blocks. */
@@ -404,7 +412,12 @@ static int name_area_draw(FileBox *box) {
     label_draw(box->top + 2, box->left + 3, "File &name", COLOR_BOX);
     well_draw(box->top + 2, box->left + 14, 1, box->width - 17, 0, 0);
     for (place = 0; place < box->cursor; place += size) { name_letter(box->name, place, &size); ++cursor_column; }
-    while (cursor_column >= field_width) { name_letter(box->name, first, &size); first += size; --cursor_column; ++box->name_first; }
+    while (cursor_column >= field_width) {
+        name_letter(box->name, first, &size);
+        first += size;
+        --cursor_column;
+        ++box->name_first;
+    }
     place = first; column = 0;
     while (box->name[place] && column < field_width) {
         uint32_t letter = name_letter(box->name, place, &size);

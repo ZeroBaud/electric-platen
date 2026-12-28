@@ -11,7 +11,11 @@ static StyleSheet **sheets;    /* Number 1 is the first. */
 static size_t sheet_count, sheet_room;
 
 /* The answers given last. Neighbouring text asks for the same few again and again. */
-typedef struct { uint16_t sheet, format, shown; uint8_t kind, is_used; } Answer;
+typedef struct {
+    uint16_t sheet, format; /* What was asked, */
+    uint16_t shown;         /* and the format that it shows as. */
+    uint8_t kind, is_used;
+} Answer;
 enum { ANSWERS = 32 };
 static Answer answers[ANSWERS];
 

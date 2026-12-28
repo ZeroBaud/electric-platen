@@ -1,6 +1,6 @@
 #ifndef EP_COLOR_MODEL_H
 #define EP_COLOR_MODEL_H
-/* Exact saved colours are independent of screen colour numbers. */
+/* Exact saved colors are independent of screen color numbers. */
 #include "colors.h"
 typedef uint32_t ColorValue;
 typedef struct { ColorValue foreground, background; } PartColor;
@@ -9,9 +9,12 @@ enum { PART_TEXT, PART_FRAME, PART_RIBBON, PART_RULER, PART_MENU, PART_MENU_HIGH
        PART_HIGHLIGHTED_LETTER, PART_AUTO_BREAK, PART_USER_BREAK, PART_SECTION_BREAK,
        PART_ITALIC, PART_DOUBLE_UNDERLINE, PART_STRIKE, PART_CAPITALS_BASELINE, PART_HIDDEN,
        PART_COMBINATION, PART_BOLD, PART_UNDERLINE, COLOR_PARTS, COLOR_SCHEMES = 23, COLOR_INHERIT = 16 };
+/* The colors the user chose. */
 typedef struct {
     PartColor parts[COLOR_PARTS];
-    uint8_t scheme, monochrome, scheme_selected;
+    uint8_t scheme;          /* The number of the scheme that they began as. */
+    uint8_t monochrome;      /* 1 if formatting shows as bold and underline instead of in colors. */
+    uint8_t scheme_selected; /* 1 once the user chose a scheme. */
 } Palette;
 extern Palette active_palette;
 void color_scheme(Palette *palette, int scheme);

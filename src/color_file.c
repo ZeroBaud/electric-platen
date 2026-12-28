@@ -3,6 +3,7 @@
 #include "settings.h"
 #include <string.h>
 
+/* What was found while reading: any scheme at all, and one with a name we know. */
 typedef struct { int seen, known; } SchemeRead;
 
 /* Recognise published names and the four historical aliases. */

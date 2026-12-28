@@ -25,6 +25,7 @@ typedef struct {
     int count, next;
 } PrintedPages;
 
+/* Gets ready to go through all entries of a kind with the page numbers they are printed on. */
 static void begin_printed(PrintedPages *printed, Sheets *sheets, const Document *document, int kind) {
     printed->sheets = sheets;
     printed->count = printed->next = 0;
@@ -114,6 +115,7 @@ static void end_piece(ListMaker *list, int letters, int paragraphs) {
     list->line_start = list->text.length;
 }
 
+/* Ends a line of the list, which is a paragraph of its own. */
 static void end_paragraph(ListMaker *list) {
     text_add(&list->text, LETTER_CR);
     text_add(&list->text, LETTER_LF);
@@ -175,6 +177,7 @@ static void add_page(ListMaker *list, uint32_t number, unsigned style, int is_fi
 
 /* ---- Contents ---- */
 
+/* Writes a line of the table of contents for each heading. */
 static void make_contents(ListMaker *list) {
     Entry entry;
     uint32_t number;
@@ -193,8 +196,8 @@ typedef struct { uint32_t next, order, number; uint8_t style, levels; } IndexRec
 /* Reads a record and then its words, letter by letter. */
 typedef struct {
     IndexRecord record;
-    uint32_t place;
-    unsigned count, used;
+    uint32_t place;       /* Of the bytes to read next. */
+    unsigned count, used; /* How many of `bytes` were read, and how many of them were asked for. */
     uint8_t bytes[32];
 } RecordReader;
 
@@ -224,6 +227,7 @@ static uint8_t next_letter(RecordReader *reader) {
     return reader->bytes[reader->used++];
 }
 
+/* The small letter for a capital one of Latin 1; others stay as they are. */
 static uint32_t small_letter_of(uint32_t letter) {
     const int is_capital = (letter >= 'A' && letter <= 'Z') || (letter >= 0xC0 && letter <= 0xDE && letter != 0xD7);
     return is_capital ? letter + 32 : letter;
@@ -361,6 +365,7 @@ static int is_page_named(uint32_t first, uint32_t record) {
     return 0;
 }
 
+/* Writes the index from the sorted entries. Those with the same words share a line, with all their pages. */
 static void make_index(ListMaker *list) {
     uint32_t record = collect_entries(list), before = NO_RECORD, line_first = NO_RECORD, highest = 0;
     unsigned levels = 0; /* Of the line that isn't ended yet. */

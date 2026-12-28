@@ -38,15 +38,16 @@ typedef struct {
 
 /* What takes a page's parts. Any of the functions may be NULL. */
 typedef struct {
-    void *context;
-    void (*run)(void *context, const PrintRun *run);
-    void (*shade)(void *context, const PrintShade *shade);
-    void (*picture)(void *context, const PrintPicture *picture);
+    void *context;         /* Handed to each of the functions. */
+    void (*run)(void *context, const PrintRun *run);             /* Letters that look alike, side by side. */
+    void (*shade)(void *context, const PrintShade *shade);       /* A gray or black area, also a line of a frame. */
+    void (*picture)(void *context, const PrintPicture *picture); /* One row of a picture's box. */
     int32_t from, until;   /* Only the lines that touch this part of the page, in twips. An `until` of 0 is the whole page. */
 } PrintOutput;
 
 typedef struct PrintPages PrintPages;
-/* Lays the document out as it prints, without hidden text, in real letter widths if printer_breaks(1) has loaded any. It must stay unchanged until print_end(). NULL without memory. */
+/* Lays the document out as it prints, without hidden text, in real letter widths if printer_breaks(1) has loaded any.
+   It must stay unchanged until print_end(). NULL without memory. */
 PrintPages *print_begin(const Document *document);
 void print_end(PrintPages *pages);
 /* Finds one more page. Returns 1 when all are known. */

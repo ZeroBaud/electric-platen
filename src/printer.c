@@ -15,13 +15,22 @@
 
 enum { WORD_ROOM = 64, END_OF_FILE = -1, FOLDER_ROOM = 260 };
 
-typedef struct { uint8_t number; char name[PRINTER_NAME_ROOM]; uint8_t shape; uint16_t pitch, every; uint16_t *widths[4]; } PrinterFont;
+typedef struct {
+    uint8_t number;              /* Word's number for it. */
+    char name[PRINTER_NAME_ROOM];
+    uint8_t shape;               /* Its family. */
+    uint16_t pitch;              /* Letters to an inch, or 0 if they have different widths. */
+    uint16_t every;              /* The width that all letters have, or 0. */
+    uint16_t *widths[4];         /* Of each letter: regular, bold, italic, bold italic. NULL until they are needed. */
+} PrinterFont;
+
+/* A printer description. */
 typedef struct {
     char name[PRINTER_NAME_ROOM];
     PrinterFont *fonts;
     int count;
-    uint8_t stand_ins[64];
-    int measured;
+    uint8_t stand_ins[64];       /* For each of Word's font numbers, the one to use instead. */
+    int measured;                /* 1 if lines break differently than with ten letters to an inch. */
 } Printer;
 
 /* A description while it is read. */

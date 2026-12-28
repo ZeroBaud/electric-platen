@@ -30,8 +30,11 @@ struct PrintPages {
     uint8_t taken[MOST_ROWS_NOTED / 8]; /* and the rows where something is in its way. */
 };
 
+/* What breaks the lines of the pages. */
 static LineBreaker *breaker_of(PrintPages *pages) { return sheets_breaker(pages->sheets); }
+/* How page numbers look. */
 static const PrintLook usual_look = {0, 0, 0, 0, 0, 0, NUMBER_HALF_POINTS};
+/* A measurement in the units that lines are broken in. */
 static int in_units(const PrintPages *pages, int32_t twips) { return (int)((twips + pages->unit / 2) / pages->unit); }
 
 /* ---- Runs ---- */
@@ -126,6 +129,7 @@ static int is_inside(const PrintPages *pages, int column) {
 
 /* Where a column of the row is on the paper; a table's line runs through the middle of its cell. */
 static int32_t twips_of(const PrintPages *pages, int column) { return ((int32_t)pages->left + column) * pages->unit; }
+/* The middle of such a cell. */
 static int32_t bar_middle(const PrintPages *pages, int column) { return twips_of(pages, column) + (pages->unit == 1 ? 0 : HALF_CELL); }
 
 /* The paragraph whose frame touches this one's upper or lower line, if the next row of it stands right there on the page; or NULL. */
@@ -424,6 +428,7 @@ static void note_taken(void *context, const PrintRun *run) {
     if (row < MOST_ROWS_NOTED && run->left < pages->number.left + pages->number.width && run->left + run->width > pages->number.left)
         pages->taken[row >> 3] |= (uint8_t)(1 << (row & 7));
 }
+/* 1 if something is in the page number's way in a row. */
 static int is_taken(const PrintPages *pages, int row) { return row < MOST_ROWS_NOTED && pages->taken[row >> 3] >> (row & 7) & 1; }
 
 /* Works out how wide the page number is and where it stands across the page. */

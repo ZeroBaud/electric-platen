@@ -19,8 +19,10 @@ enum { LONGEST_MEASUREMENT = 31680 };
 /* A list of new values has room for either kind. */
 enum { MOST_PROPERTIES = 11 };
 
+/* One property out of a format's bytes. Those that Word left out have their usual value. */
 int letter_property(const uint8_t *bytes, size_t length, int property);
 int paragraph_property(const uint8_t *bytes, size_t length, int property);
+/* 1 if Word can store this value for a property. */
 int letter_property_allowed(int property, int value);
 int paragraph_property_allowed(int property, int value);
 /* Changes a format's own bytes, for which there must be room for 255, and returns their new length. Bytes are only

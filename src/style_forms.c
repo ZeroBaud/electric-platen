@@ -11,17 +11,17 @@
 typedef struct {
     BoxField fields[11];
     char labels[11][64];
-    Style working;
+    Style working;            /* The style as it is in the form, */
     const Backdrop *backdrop;
-    uint8_t bytes[255];
+    uint8_t bytes[255];       /* and its format as Word stores it. */
     size_t length;
-    int form, count;
+    int form, count;          /* Which form, by its STYLE_ number, and how many fields it has. */
     int32_t values[MOST_SECTION_VALUES];
     FormatChange change;
     TabStop stops[MOST_TAB_STOPS];
-    const char *tab_choices[MOST_TAB_STOPS + 2];
+    const char *tab_choices[MOST_TAB_STOPS + 2]; /* The list of stops that the form Tabs offers, and its texts. */
     char tab_labels[MOST_TAB_STOPS][32], note[97];
-    int stop_count, selected;
+    int stop_count, selected; /* How many stops, and the position of the chosen one, or MIXED. */
 } StyleDraft;
 
 /* Assign the first unused letter, reserving action buttons before form fields. */
