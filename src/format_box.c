@@ -23,7 +23,7 @@ int format_box(const Backdrop *backdrop, Editor *editor, uint32_t cursor, uint32
         edit_letter_values(editor, from, to, common);
         edit_letter_values(editor, from, from < to ? from + 1 : from, first);
         character_fields(draft, common, first);
-        accepted = box_choices(backdrop, "Format Character", draft->fields, count);
+        accepted = box_fields(backdrop, "Format Character", draft->fields, count, "You can type any size, such as 10.5");
     }
     for (field = 0; field < MOST_PROPERTIES; ++field) values[field] = MIXED;
     if (accepted) {

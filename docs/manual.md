@@ -3,7 +3,7 @@
 ## 1. What you need
 
 Electric Platen edits one document at a time. It reads and writes Word for DOS documents and plain text.
-This manual describes version 0.6.1.
+This manual describes version 0.6.2.
 
 On DOS, use EP.EXE on a PC with at least 384 KB of memory. A mouse driver is optional.
 On Linux, use ep in a terminal with at least 80 columns and 25 rows. The terminal must support the
@@ -29,7 +29,7 @@ Naming a file skips this screen. Section 11 explains how to switch it off.
 
 Use File > New or Ctrl+N for an empty document. Use File > Exit or Ctrl+Q to leave.
 If you changed the document, the program asks `Save changes to ...?`.
-Choose Yes to save, No to discard the changes, or Cancel to keep working.
+Choose Save, Don't save to discard the changes, or Cancel to keep working.
 Unsaved style sheets have their own questions, before the document question.
 The x at the right of the document title closes the current document and starts an empty one.
 It asks about changes too.
@@ -80,7 +80,7 @@ The status bar shows page, line, column, paragraph style and printer font descri
 The bottom line explains a command or reports what happened. Read it when a command seems to do nothing.
 View > Ruler adds a ruler above the text. View > Ribbon and Status Bar hide or show those bars.
 These choices are remembered. Their defaults are ribbon and status on, ruler off.
-View > Preferences controls the other screen details. Help > About Electric Platen, or F1,
+View > Preferences controls the other screen details. Help > About Electric Platen
 shows the start-up screen's typewriter and credits until a key or click.
 
 ## 4. Menus, boxes and lists
@@ -107,7 +107,7 @@ A mixed check cycles through On, Off and mixed again. Returning to mixed preserv
 Space changes a check box.
 A blank formatting field can likewise mean mixed values. Only changed fields affect the text.
 
-In Character's choice rows, Up and Down move between controls; Space or Left and Right change a choice.
+On a check box, Up and Down also move between controls, and a marked letter needs no Alt.
 Font and size rows open lists with Space. In measurement forms, Down opens a field's list;
 you can also type a value. The initial field contents are selected for replacement.
 Use Left, Right, Home, End, Backspace and Delete to edit within a text field.
@@ -130,7 +130,7 @@ Watch the bottom hint: special boxes such as Bookmark have their own actions.
 6. Select a few words by holding Shift while moving with the arrows. Press Ctrl+B to make them bold.
 7. Press Ctrl+S. In Save As, type `LETTER.DOC` in File name. Leave Save as set to Word.
    Choose Save. The bottom line says `Saved LETTER.DOC (Word document)` and the asterisk goes away.
-8. Press Ctrl+Q when finished. If asked to save later changes, choose Yes.
+8. Press Ctrl+Q when finished. If asked to save later changes, choose Save.
 
 A new Word document starts with Fixed 10 cpi, 12 pt, left alignment and Letter paper.
 Its usual margins are 1.25 inches left and right and 1 inch top and bottom.
@@ -144,7 +144,7 @@ Backspace removes the character before the cursor; Delete removes the one after 
 Either removes selected text. Beside a picture placeholder, deletion can remove the whole link.
 
 Arrows move a character or screen line. Home and End go to the ends of the wrapped line.
-PgUp and PgDn move by a screen. Ctrl+Home and Ctrl+End go to the document's ends.
+Ctrl+Left and Ctrl+Right move by a word. PgUp and PgDn move by a screen. Ctrl+Home and Ctrl+End go to the document's ends.
 Hold Shift with any of these movements to select from your starting point.
 Ctrl+A selects the whole document. Moving without Shift ends selection.
 
@@ -591,6 +591,7 @@ The marked menu and box letters are shown on screen; Alt+letter uses those short
 | Arrows | Text | Move by character or screen line |
 | Home / End | Text | Start / end of wrapped line |
 | PgUp / PgDn | Text | Move by screen |
+| Ctrl+Left / Ctrl+Right | Text | Previous / next word |
 | Ctrl+Home / Ctrl+End | Text | Start / end of document |
 | Shift + movement keys above | Text | Extend selection |
 | Ctrl+A | Text | Select all |
@@ -604,6 +605,7 @@ The marked menu and box letters are shown on screen; Alt+letter uses those short
 | Ctrl+H on DOS | Text | Replace |
 | Ctrl+N / Ctrl+O | Text | New / open |
 | Ctrl+S / Ctrl+Q | Text | Save / exit |
+| F1 | Text | List of keys |
 | F2 / F4 | Text | Font / size list |
 | Esc / F10; Alt alone on DOS | Text | Menu bar |
 | Alt+F/E/V/I/O/U/H | Text or menus | File / Edit / View / Insert / Format / Utilities / Help |

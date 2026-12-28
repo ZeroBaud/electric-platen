@@ -90,7 +90,8 @@ static const Item items_5[] = {
     {"&Word Count", COMMAND_NONE, "Counts words, lines and paragraphs", ""},
 };
 static const Item items_6[] = {
-    {"&About Electric Platen...", COMMAND_ABOUT, "Shows the version and what Electric Platen is", "F1"},
+    {"&Keys...", COMMAND_KEYS, "Lists the keys and what they do", "F1"},
+    {"&About Electric Platen...", COMMAND_ABOUT, "Shows the version and what Electric Platen is", ""},
 };
 static const Menu menus[] = {
     {"&File", ITEMS(items_0)},

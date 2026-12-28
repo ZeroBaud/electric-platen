@@ -164,7 +164,7 @@ int save_command(Window *window, int asks_name) {
 }
 
 int may_close(Window *window) {
-    static const char *const buttons[] = {"&Yes", "&No", "Cancel", NULL};
+    static const char *const buttons[] = {"&Save", "&Don't save", "Cancel", NULL};
     char text[PATH_ROOM + 32];
     int choice;
     if (!may_leave_styles(window)) return 0;

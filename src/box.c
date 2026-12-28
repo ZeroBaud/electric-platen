@@ -76,9 +76,12 @@ static size_t previous_place(const char *text, size_t place) {
     return place;
 }
 
+/* How wide a field of a measurement form is. */
+static int field_width(const BoxField *field) { return field->width ? field->width : TEXT_FIELD_WIDTH; }
+
 /* Draw one field's surface and its reference label or check mark. */
 static void draw_field(FormPlace place, BoxField *field, int row, int focused, int choices, const FormState *state) {
-    int column = place.left + (choices ? 28 : 30), width = choices ? place.width - 31 : 18;
+    int column = place.left + (choices ? 28 : 30), width = choices ? place.width - 31 : field_width(field);
     int use = focused && (choices || state->replace) ? COLOR_BOX_CHOSEN : COLOR_FIELD;
     if (!choices && field->kind == FIELD_CHECK) {
         use = focused ? COLOR_BOX_CHOSEN : COLOR_BOX;
@@ -127,14 +130,16 @@ static void draw_form(const char *title, BoxField *fields, int count, const char
             draw_field(place, &fields[field], place.top + 2 + row, state->focus == field, choices, state);
         if (row >= 0 && row < place.visible)
             control_place(field, place.top + 2 + row, place.left + (choices ? 2 : is_check ? 4 : 30),
-                          choices ? place.width - 4 : is_check ? place.width - 8 : TEXT_FIELD_WIDTH);
+                          choices ? place.width - 4 : is_check ? place.width - 8 : field_width(&fields[field]));
     }
     if (!choices) {
         if (state->invalid >= 0)
             draw_error(place.top + place.height - 5, place.left + 2, place.width - 4, fields[state->invalid].label);
         else if (state->problem) field_text(place.top + place.height - 5, place.left + 2, state->problem, place.width - 4, color_for(COLOR_BOX));
         else if (note) field_text(place.top + place.height - 5, place.left + 2, note, place.width - 4, color_for(COLOR_BOX));
-        hint_draw("Tab  Next    Down  List    Enter  OK    Esc  Cancel");
+        hint_draw(state->focus < count && fields[state->focus].kind == FIELD_CHECK ?
+            "Up/Down  Field    Space  Change    Enter  OK    Esc  Cancel" :
+            "Tab  Next    Down  List    Enter  OK    Esc  Cancel");
     } else if (state->focus < count)
         hint_draw(fields[state->focus].drops_list ?
             "Up/Down  Field    Space  List    Left/Right  Change    Enter  OK    Esc  Cancel" :
@@ -239,13 +244,13 @@ static void edit_field(BoxField *field, FormState *state, uint32_t key) {
 
 /* Puts the caret of the focused text under the mouse, which is on a field that starts at `column`. */
 static void caret_to_mouse(const BoxField *field, FormState *state, int column) {
-    enum { ROOM = TEXT_FIELD_WIDTH - 5 };
+    const int room = field_width(field) - 5;
     const size_t length = strlen(field->value);
     size_t place = 0, size;
     int letters = 0, wanted = mouse.column - column - 1;
     if (wanted < 0) wanted = 0;
     for (; place < state->caret && place < length; place += size, ++letters) letter_at(field->value, length, place, &size);
-    if (letters > ROOM) wanted += letters - ROOM; /* That many are out of sight at the left. */
+    if (letters > room) wanted += letters - room; /* That many are out of sight at the left. */
     for (place = 0; place < length && wanted; place += size, --wanted) letter_at(field->value, length, place, &size);
     state->caret = place;
     state->replace = 0;
@@ -257,7 +262,7 @@ static uint32_t form_click(const BoxField *fields, int count, FormState *state, 
     if (focus != old_focus) focus_on(state, focus);
     if (focus >= count) return 13;
     if (choices || fields[focus].kind == FIELD_CHECK) return ' ';
-    if (fields[focus].kind != FIELD_TEXT || mouse.column >= place.left + 30 + TEXT_FIELD_WIDTH - 3) return KEY_DOWN; /* The list. */
+    if (fields[focus].kind != FIELD_TEXT || mouse.column >= place.left + 30 + field_width(&fields[focus]) - 3) return KEY_DOWN; /* The list. */
     if (focus == old_focus) caret_to_mouse(&fields[focus], state, place.left + 30);
     return KEY_NONE;
 }
@@ -291,7 +296,7 @@ static void choose_field(const Backdrop *backdrop, BoxField *fields, FormState *
     for (number = 0; field->choices[number]; ++number)
         if (!strcmp(field->value, field->choices[number])) selected = number;
     result = drop_list(place.top + 2 + field_row(fields, state->focus, choices) - place.first,
-                       place.left + (choices ? 28 : 30), choices ? place.width - 31 : 18,
+                       place.left + (choices ? 28 : 30), choices ? place.width - 31 : field_width(field),
                        field->choices, selected, field->value, state->focus,
                        choices || field->kind == FIELD_TEXT ? field->allowed : NULL);
     backdrop->draw(backdrop->context);
@@ -356,12 +361,14 @@ static int run_form(const Backdrop *backdrop, const char *title, BoxField *field
         FormPlace place = form_place(fields, count, state.focus, choices, extra);
         uint32_t key;
         int action, old_focus, control;
+        /* In a measurement form the arrows leave a check box, but open the list of a field. */
+        const int is_check = state.focus < count && fields[state.focus].kind == FIELD_CHECK, moves_by_arrows = choices || is_check;
         char previous[sizeof fields[0].value];
         draw_form(title, fields, count, note, &state, place, choices, labels, button_count);
         key = control_key(&control);
         if (key == KEY_MOUSE) key = form_click(fields, count, &state, place, choices, control);
         if (key == KEY_NONE) continue;
-        action = dialog_action(key, !choices && state.focus < count, state.focus >= count);
+        action = dialog_action(key, !choices && !is_check && state.focus < count, state.focus >= count);
         if (key == KEY_RESIZED) { backdrop->draw(backdrop->context); continue; }
         if (action == ACTION_CANCEL) return 0;
         if (action == ACTION_ACCEPT) {
@@ -372,15 +379,17 @@ static int run_form(const Backdrop *backdrop, const char *title, BoxField *field
             } else if (accept_form(fields, count, &state, extras)) return 1;
             continue;
         }
-        if (action == ACTION_NEXT || action == ACTION_PREVIOUS || (choices && (key == KEY_UP || key == KEY_DOWN))) {
+        if (action == ACTION_NEXT || action == ACTION_PREVIOUS || (moves_by_arrows && (key == KEY_UP || key == KEY_DOWN))) {
             int backward = action == ACTION_PREVIOUS || key == KEY_UP;
             focus_on(&state, (state.focus + (backward ? count + button_count - 1 : 1)) % (count + button_count));
             continue;
         }
         if (action == ACTION_SHORTCUT) {
             uint32_t letter = small_letter(key >= KEY_ALT ? key - KEY_ALT : key);
-            if (!choices && letter == 'c') return 0;
-            if (!choices && letter == 'o') {
+            /* On a check box a plain letter only finds a field: it must not close the box by mistake. */
+            const int may_close = !choices && (!is_check || key >= KEY_ALT);
+            if (may_close && letter == 'c') return 0;
+            if (may_close && letter == 'o') {
                 if (accept_form(fields, count, &state, extras)) return 1;
                 continue;
             }

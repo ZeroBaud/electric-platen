@@ -1,6 +1,6 @@
 # Electric Platen design
 
-How Electric Platen works inside, the choices behind it, and what is planned. It describes version 0.6.1.
+How Electric Platen works inside, the choices behind it, and what is planned. It describes version 0.6.2.
 To build it, see the [README](../README.md); to use it, the [manual](manual.md).
 
 - [Aims](#aims)
@@ -325,6 +325,19 @@ The order isn't settled. The largest open part is printing on paper. Numbers are
 
 - Printing on paper ([#31](https://github.com/ZeroBaud/electric-platen/issues/31)), in this order:
   1. The Print box, and plain text for almost any older printer: to a file, the printer port or a print queue.
+     The File menu keeps the choice of a printer, because it decides which fonts there are. The Print box uses the same choice.
+     If the document uses fonts that a newly chosen printer hasn't got, a box names them and offers three ways:
+     - **Cancel:** the old printer stays.
+     - **Keep the fonts:** the document doesn't change, and the pages use substitutes. The font list says so, such as "Times (prints as Courier)".
+     - **Choose other fonts:** the user picks a font of the new printer for each missing one.
+
+     After the last two, lines and pages are laid out anew. Choosing other fonts changes the text of the document, as one step for Undo, but not
+     its style sheet, which other documents may use. The substitute is already filled in for each font.
+
+     Opening a document with fonts that the present printer hasn't got shows a warning box too, not only a line at the bottom. Its buttons are
+     Keep Fonts, Choose Others and Change Printer. So that it stays rare, new users start with the PDF printer, which has Courier, Helvetica and
+     Times, and no longer with TTY. A printer that was chosen before stays. To measure on DOS: memory and speed with PDF as the start.
+     Save as PDF doesn't ask: it uses the PDF fonts only while it saves.
   2. Tandy DMP-133, with codes that were tested on paper.
   3. Today's printers on Linux: the pages go to the print queue as a PDF.
   4. Epson FX, marked as not tested on paper until someone prints with it.

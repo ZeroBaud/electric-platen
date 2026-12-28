@@ -125,6 +125,7 @@ int search_is_ready(const Window *window); /* 1 if there is something to find ag
 void insert_command(Window *window, int command); /* COMMAND_BREAK to COMMAND_CONTENTS. */
 
 /* style_commands.c */
+int is_word_byte(int byte);            /* 1 for what makes up words, in a document's code page: letters, digits and _. */
 int may_leave_styles(Window *window);  /* Asks about style sheets with unsaved changes; 0 to stay. */
 void attach_styles_command(Window *window);
 void styles_command(Window *window, int command); /* Apply, Record or Define Styles, or COMMAND_NONE for the status line's list. */

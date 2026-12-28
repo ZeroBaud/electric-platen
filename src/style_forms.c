@@ -331,7 +331,7 @@ static const char *style_characters(const Backdrop *backdrop, Style *style) {
         for (field = 0; field < LETTER_PROPERTIES; ++field) values[field] = letter_property(bytes->bytes, bytes->length, field);
         character_fields(draft, values, values);
         style_labels(draft->fields, LETTER_PROPERTIES, bytes->labels, "");
-        if (box_choices(backdrop, "Style Characters", draft->fields, LETTER_PROPERTIES)) {
+        if (box_fields(backdrop, "Style Characters", draft->fields, LETTER_PROPERTIES, "You can type any size, such as 10.5")) {
             for (field = 0; field < MOST_PROPERTIES; ++field) values[field] = MIXED;
             for (field = 0; field < LETTER_PROPERTIES; ++field)
                 if (draft->fields[field].changed) character_value(field, draft->fields[field].value, &values[character_properties[field]]);

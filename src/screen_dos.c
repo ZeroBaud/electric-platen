@@ -500,6 +500,8 @@ uint32_t screen_key(void)
         case 0x51: key = KEY_PAGE_DOWN; break;
         case 0x77: key = KEY_CONTROL_HOME; break;
         case 0x75: key = KEY_CONTROL_END; break;
+        case 0x73: key = KEY_CONTROL_LEFT; break;
+        case 0x74: key = KEY_CONTROL_RIGHT; break;
         case 0x53: return KEY_DELETE;
         default: return KEY_NONE;
         }

@@ -168,10 +168,11 @@ void character_fields(FormatDraft *draft, const int *common, const int *first) {
     for (field = 0; field < LETTER_PROPERTIES; ++field) {
         BoxField *entry = &draft->fields[field];
         int property = character_properties[field], value = common[property];
-        setup_field(entry, labels[field], NULL, field < 8 ? FIELD_CHECK : FIELD_CHOICE,
+        setup_field(entry, labels[field], field == 0 ? "Style" : field == 8 ? "Font" : NULL,
+                    field < 8 ? FIELD_CHECK : field == 10 ? FIELD_TEXT : FIELD_CHOICE,
                     field == 8 ? draft->positions : field == 9 ? draft->lists.fonts : field == 10 ? draft->lists.sizes : NULL,
                     field == 10 ? character_allowed : NULL);
-        entry->drops_list = field == 9 || field == 10;
+        if (field >= 8) entry->width = 25; /* "Superscript (+3 pt)" and long font names need more than usual. */
         if (field == 5 || field == 6) entry->exclusive_group = 1;
         if (field == 10) entry->step = step_size;
         if (value == MIXED) continue;

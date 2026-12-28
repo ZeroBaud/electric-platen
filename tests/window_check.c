@@ -74,13 +74,14 @@ void screen_write(int row, int column, const char *text, size_t length, Colors c
 /* Mix clipboard keys into ordinary edits, especially after extending a selection. */
 static uint32_t random_key(void) {
     static const uint32_t others[] = {KEY_UP, KEY_DOWN, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_HOME, KEY_END, KEY_PAGE_UP,
-                                      KEY_PAGE_DOWN, KEY_CONTROL_HOME, KEY_CONTROL_END, KEY_SHIFT + KEY_UP, KEY_SHIFT + KEY_DOWN,
+                                      KEY_PAGE_DOWN, KEY_CONTROL_HOME, KEY_CONTROL_END, KEY_CONTROL_LEFT, KEY_CONTROL_RIGHT,
+                                      KEY_SHIFT + KEY_CONTROL_LEFT, KEY_SHIFT + KEY_CONTROL_RIGHT, KEY_SHIFT + KEY_UP, KEY_SHIFT + KEY_DOWN,
                                       KEY_SHIFT + KEY_LEFT, KEY_SHIFT + KEY_RIGHT, KEY_SHIFT + KEY_HOME,
                                       KEY_SHIFT + KEY_END, KEY_SHIFT + KEY_PAGE_UP, KEY_SHIFT + KEY_PAGE_DOWN,
                                       KEY_SHIFT + KEY_CONTROL_HOME, KEY_SHIFT + KEY_CONTROL_END, KEY_F2, KEY_F4, 6, KEY_F3, KEY_CONTROL_BACKSPACE,
                                       2, 21, 13, 9, 25, 26, 26, 24, 3, 22};
     const int choice = rand() % 100;
-    if (last_key >= KEY_SHIFT + KEY_UP && last_key <= KEY_SHIFT + KEY_CONTROL_END && choice < 35) {
+    if (last_key >= KEY_SHIFT + KEY_UP && last_key <= KEY_SHIFT + KEY_CONTROL_RIGHT && choice < 35) {
         static const uint32_t after_selection[] = {24, 3, 22, 8, KEY_DELETE, 13, 9, 'a'};
         return after_selection[(size_t)rand() % (sizeof after_selection / sizeof *after_selection)];
     }
@@ -246,7 +247,7 @@ static void plan_box(int replaces) {
 
 /* A random key, then two changes of height, over and over. */
 uint32_t screen_key(void) {
-    if (keys_pressed > keys_wanted) return 'n'; /* To the question whether to save. */
+    if (keys_pressed > keys_wanted) return 'd'; /* Don't save. */
     if (step == 2) { compare_screens(); if (finds_words && !shows_layout()) check_text_rows(); }
     if (step == 0 || step == 2) {
         if (keys_pressed == keys_wanted) return keys_pressed++, 17; /* Ctrl+Q */

@@ -15,6 +15,7 @@ typedef struct {
     int (*allowed)(int field, const char *value);
     void (*step)(char *value, int direction); /* Optional full-range choice stepping. */
     int exclusive_group;        /* Choosing On turns other members Off. */
+    int width;                  /* Columns of a field in a measurement form; zero keeps the usual 18. */
     int text_limit;             /* Maximum typed letters; zero keeps the usual 24. */
 } BoxField;
 
