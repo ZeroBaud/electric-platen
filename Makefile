@@ -1,5 +1,5 @@
 # Electric Platen in C: Linux by default, real-mode 16-bit MS-DOS with Open Watcom.
-PARTS = mouse dialog file_box drop_list file_commands utf8 memory scan store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files style_commands style_forms style_boxes edit lines paper_lines sheets layout_view print_pages page_list print_strokes picture_image letter_shapes page_image preview text_preview graphic_preview preview_options pdf_file pdf_command pages colors view_settings view_file color_math color_file color_box preferences menu box form_fields printer settings font_lists format_box paragraph_boxes section_boxes ruler_tabs insert insert_boxes insert_commands picture_file entries lists list_boxes bars page_paint window window_mouse search search_commands start_screen main
+PARTS = mouse dialog file_box drop_list file_commands utf8 memory scan store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files style_commands style_forms style_boxes edit lines paper_lines sheets layout_view print_pages page_list print_strokes picture_image letter_shapes page_image preview text_preview graphic_preview preview_options pdf_file pdf_command pages colors view_settings view_file color_math color_file color_box preferences menu box form_fields printer settings font_lists format_box paragraph_boxes section_boxes ruler_tabs insert insert_boxes insert_commands picture_file entries lists list_boxes bars page_paint window window_mouse search search_commands start_screen key_help main
 HEADERS = $(wildcard src/*.h)
 PRINTERS = $(wildcard printers/*.epf)
 FONTS = $(wildcard fonts/*)
@@ -25,7 +25,7 @@ LOADED_7 = style_forms
 LOADED_8 = format_box paragraph_boxes section_boxes
 LOADED_9 = insert insert_boxes insert_commands picture_file
 LOADED_10 = entries lists list_boxes
-LOADED_11 = start_screen
+LOADED_11 = start_screen key_help
 LOADED_12 = window_mouse ruler_tabs
 LOADED_13 = search search_commands
 LOADED_14 = settings view_file color_math color_file color_box preferences preview_options

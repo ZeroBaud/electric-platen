@@ -83,7 +83,7 @@ static void put_cursor(Window *window, uint32_t place, int extends) {
 /* What a letter belongs to: 0 for the end of a paragraph or page, 1 for words, or else only to its own kind. */
 static int letter_kind(int byte) {
     if (byte < 0 || byte == LETTER_CR || byte == LETTER_LF || byte == LETTER_BREAK || byte == LETTER_COLUMN_BREAK) return 0;
-    if (byte >= 128 || (byte >= '0' && byte <= '9') || (byte >= 'A' && byte <= 'Z') || (byte >= 'a' && byte <= 'z') || byte == '_') return 1;
+    if (is_word_byte(byte)) return 1;
     return byte + 2;
 }
 

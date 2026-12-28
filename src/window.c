@@ -2,6 +2,7 @@
 #include "insert.h"
 #include "window.h"
 #include "format_box.h"
+#include "key_help.h"
 #include "layout_view.h"
 #include "paragraph_boxes.h"
 #include "memory.h"
@@ -22,7 +23,7 @@
 
 enum { SMALLEST_HEIGHT = 25, SMALLEST_WIDTH = 80 };
 static const char layout_message[] = " Esc  Menus    Ctrl+L  Draft    Ctrl+S  Save    Ctrl+F  Search";
-static const char usual_message[] = " Esc  Menus    F1  About    Ctrl+S  Save    Ctrl+F  Search";
+static const char usual_message[] = " Esc  Menus    F1  Keys    Ctrl+S  Save    Ctrl+F  Search";
 static Window *asking_window; /* The one that asks for a missing disk. */
 
 /* ---- Finding the lines ---- */
@@ -668,6 +669,52 @@ static void move_right(Window *window) {
     window->cursor += text_byte(text, window->cursor) == LETTER_CR && text_byte(text, window->cursor + 1) == LETTER_LF ? 2 : 1;
 }
 
+int is_word_byte(int byte) {
+    return byte >= 128 || (byte >= '0' && byte <= '9') || (byte >= 'A' && byte <= 'Z') || (byte >= 'a' && byte <= 'z') || byte == '_';
+}
+
+/* What a letter is when the cursor moves by words. */
+enum { PART_END, PART_SPACE, PART_WORD, PART_SIGN };
+
+/* The part that the letter at a place belongs to: a paragraph's or page's end, a space, a word, or a run of other signs. */
+static int part_at(TextReader *text, uint32_t place) {
+    const int letter = text_byte(text, place);
+    if (letter < 0 || (letter >= LETTER_LF && letter <= LETTER_COLUMN_BREAK)) return PART_END; /* All kinds of breaks. */
+    if (letter == ' ' || letter == '\t') return PART_SPACE;
+    /* The apostrophe in "don't" is part of the word. */
+    if (letter == '\'' && place && is_word_byte(text_byte(text, place - 1)) && is_word_byte(text_byte(text, place + 1))) return PART_WORD;
+    return is_word_byte(letter) ? PART_WORD : PART_SIGN;
+}
+
+/* Moves to the start of the next word. The end of a paragraph is a stop of its own, and a picture counts as one letter. */
+static void move_word_right(Window *window) {
+    TextReader *text = &window->breaker.text;
+    const uint32_t length = window->editor->document.length;
+    const int part = window->cursor < length ? part_at(text, window->cursor) : PART_END;
+    if (part == PART_END || (window->cursor < window->rows[window->cursor_row].line.end && is_in_picture(window, window->cursor))) {
+        move_right(window);
+        return;
+    }
+    while (window->cursor < length && part_at(text, window->cursor) == part) ++window->cursor;
+    while (window->cursor < length && part_at(text, window->cursor) == PART_SPACE) ++window->cursor;
+}
+
+/* Moves to the start of this word, or of the one before. */
+static void move_word_left(Window *window) {
+    TextReader *text = &window->breaker.text;
+    const uint32_t old = window->cursor;
+    TextLine line;
+    int part;
+    if (!old) return;
+    if (part_at(text, old - 1) == PART_END || is_in_picture(window, old)) { move_left(window); return; }
+    while (window->cursor && part_at(text, window->cursor - 1) == PART_SPACE) --window->cursor;
+    part = window->cursor ? part_at(text, window->cursor - 1) : PART_END;
+    if (part != PART_END) while (window->cursor && part_at(text, window->cursor - 1) == part) --window->cursor;
+    /* A picture may stand before its caption in the same paragraph. The cursor stops between them, and then before the picture. */
+    line = line_from(&window->breaker, line_containing(&window->breaker, window->cursor));
+    if (line.picture_rows && window->cursor < line.end) window->cursor = old > line.end ? line.end : line.start;
+}
+
 /* Moves the cursor by one of the cursor keys. */
 static void move_cursor(Window *window, uint32_t key) {
     const TextLine *line = &window->rows[window->cursor_row].line;
@@ -679,6 +726,8 @@ static void move_cursor(Window *window, uint32_t key) {
     }
     if (key == KEY_LEFT) move_left(window);
     if (key == KEY_RIGHT) move_right(window);
+    if (key == KEY_CONTROL_LEFT) move_word_left(window);
+    if (key == KEY_CONTROL_RIGHT) move_word_right(window);
     if (key == KEY_HOME) window->cursor = line->start;
     if (key == KEY_END) window->cursor = place_at_column(window, line, 32767);
     if (key == KEY_CONTROL_HOME) window->cursor = 0;
@@ -689,7 +738,7 @@ static void move_cursor(Window *window, uint32_t key) {
 /* 1 for the keys that only move the cursor, also with Shift. */
 static int is_cursor_key(uint32_t key) {
     if (key >= KEY_SHIFT) key -= KEY_SHIFT;
-    return key >= KEY_UP && key <= KEY_CONTROL_END;
+    return key >= KEY_UP && key <= KEY_CONTROL_RIGHT;
 }
 
 /* ---- Editing ---- */
@@ -955,6 +1004,11 @@ static uint32_t use_command(Window *window, int command) {
     }
     if (command == COMMAND_LAYOUT) switch_view(window);
     redraw_all(window);
+    if (command == COMMAND_KEYS) {
+        const Backdrop backdrop = window_backdrop(window);
+        key_help_show(&backdrop);
+        redraw_all(window);
+    }
     if (command == COMMAND_ABOUT) { about_show(); redraw_all(window); }
     if (command == COMMAND_PREFERENCES) {
         Backdrop backdrop;
@@ -1041,7 +1095,7 @@ static int use_key(Window *window, uint32_t key) {
     else if (key == LAYOUT_KEY) use_command(window, COMMAND_LAYOUT);
     else if (key == SEARCH_KEY) use_command(window, COMMAND_SEARCH);
     else if (key == KEY_F3) use_command(window, COMMAND_FIND_NEXT);
-    else if (key == KEY_F1) use_command(window, COMMAND_ABOUT);
+    else if (key == KEY_F1) use_command(window, COMMAND_KEYS);
     else if (key == KEY_CONTROL_BACKSPACE) use_command(window, COMMAND_REPLACE);
     else if (key == 3 || key == 24 || key == 22) clipping_key(window, key);
     else if (is_cursor_key(key)) {
