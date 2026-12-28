@@ -19,6 +19,7 @@ typedef struct StyleFile {
 const char *styles_load(Editor *editor, const char *document_path);
 void style_files_free(Editor *editor);
 
+/* Attach the Normal sheet or one of the user's, or detach it: each is one undo step. */
 const char *styles_attach_normal(Editor *editor, uint32_t cursor);
 const char *styles_attach_file(Editor *editor, uint32_t cursor, const char *document_path, const char *path);
 const char *styles_create_file(const char *path);     /* An empty sheet. */

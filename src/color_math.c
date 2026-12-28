@@ -1,4 +1,4 @@
-/* Colour arithmetic runs only when a scheme or a saved choice changes. */
+/* Color arithmetic runs only when a scheme or a saved choice changes. */
 #include "color_model.h"
 #include "memory.h"
 #include <string.h>
@@ -45,7 +45,7 @@ static const uint32_t linear_light[256] = {
     871367,879622,887923,896269,904661,913099,921582,930111,938686,947307,955973,964686,973445,982251,991102,1000000,
 };
 
-/* The fixed sixteen-colour slots follow the C++ enum, rather than PC attribute order. */
+/* The fixed sixteen-color slots follow the C++ enum, rather than PC attribute order. */
 static const uint32_t standard_rgb[16] = {
     0x000000UL,0xaa0000UL,0x00aa00UL,0xaa5500UL,0x0000aaUL,0xaa00aaUL,0x00aaaaUL,0xaaaaaaUL,
     0x555555UL,0xff5555UL,0x55ff55UL,0xffff55UL,0x5555ffUL,0xff55ffUL,0x55ffffUL,0xffffffUL
@@ -120,7 +120,7 @@ const char *color_name(ColorValue color, char *text) {
     return text;
 }
 
-/* Read named or packed colours without changing an invalid choice. */
+/* Read named or packed colors without changing an invalid choice. */
 ColorValue color_parse(const char *text, ColorValue fallback) {
     static const char digits[] = "0123456789abcdef";
     unsigned number;
@@ -135,7 +135,7 @@ ColorValue color_parse(const char *text, ColorValue fallback) {
     return 0x1000000UL + packed;
 }
 
-/* Construct a fixed xterm colour, including its independent ANSI entries. */
+/* Construct a fixed xterm color, including its independent ANSI entries. */
 ColorValue color_terminal(int entry) {
     static const uint32_t ansi[16] = {0,0x800000UL,0x008000UL,0x808000UL,0x000080UL,0x800080UL,0x008080UL,0xc0c0c0UL,
         0x808080UL,0xff0000UL,0x00ff00UL,0xffff00UL,0x0000ffUL,0xff00ffUL,0x00ffffUL,0xffffffUL};
@@ -143,11 +143,16 @@ ColorValue color_terminal(int entry) {
     uint32_t red, green, blue;
     if (entry < 16) return 0x1000000UL + ansi[entry];
     if (entry >= 232) red = green = blue = (unsigned)(8 + 10 * (entry - 232));
-    else { entry -= 16; red = levels[entry / 36]; green = levels[entry / 6 % 6]; blue = levels[entry % 6]; }
+    else {
+        entry -= 16;
+        red = levels[entry / 36];
+        green = levels[entry / 6 % 6];
+        blue = levels[entry % 6];
+    }
     return 0x1000000UL + (red << 16) + (green << 8) + blue;
 }
 
-/* Resolve historic names before exact colour arithmetic. */
+/* Resolve historic names before exact color arithmetic. */
 ColorValue color_exact(ColorValue color) {
     if (color >= 0x1000000UL) return color;
     return color_terminal(color > 16 ? shade_slots[(unsigned)color - 17][0] : (int)color);
@@ -227,7 +232,7 @@ int color_matches(const Palette *palette) {
     return -1;
 }
 
-/* Match a pair to sixteen exact colours, preserving the reference's contrast threshold. */
+/* Match a pair to sixteen exact colors, preserving the reference's contrast threshold. */
 uint8_t color_numbers(const ColorValue screen[16], PartColor pair) {
     unsigned surface = 0, number, ink = 0, clearest = 0;
     uint32_t nearest = 0xffffffffUL;
@@ -317,13 +322,18 @@ static void furniture(const Palette *palette, PartColor used[33]) {
 }
 
 enum { USED = 33, CANDIDATES = USED * 2 };
+/* A color that the screen would like: how much it is used, and whether another one took its place. */
 typedef struct { ColorValue color; uint32_t weight; uint8_t merged; } Candidate;
+/* A number of 64 bits. */
 typedef struct { uint32_t high, low; } Cost;
+/* Choosing sixteen colors out of all that are wanted. The numbers in the tables are those of the candidates. */
 typedef struct {
     Candidate candidates[CANDIDATES];
-    uint8_t together[USED][2], surfaces[5], apart[CANDIDATES][CANDIDATES];
-    uint32_t distances[CANDIDATES][CANDIDATES];
-    unsigned count;
+    uint8_t together[USED][2];                 /* The text and background of each part of the screen. */
+    uint8_t surfaces[5];                       /* The large areas, which must stay different. */
+    uint8_t apart[CANDIDATES][CANDIDATES];     /* 1 for two that should not become one. */
+    uint32_t distances[CANDIDATES][CANDIDATES]; /* How different two look. */
+    unsigned count;                            /* Of the candidates. */
 } MergeWork;
 
 /* Compare weighted distances exactly without pulling a 64-bit DOS runtime into memory. */
@@ -338,7 +348,7 @@ static Cost weighted_cost(uint32_t distance_value, uint32_t weight) {
     return cost;
 }
 
-/* Add each exact colour once, preserving insertion order at ties. */
+/* Add each exact color once, preserving insertion order at ties. */
 static unsigned place_of(MergeWork *work, ColorValue color, uint32_t weight) {
     unsigned place;
     for (place = 0; place < work->count; ++place) if (work->candidates[place].color == color) break;
@@ -352,7 +362,7 @@ static void keep_apart(MergeWork *work, unsigned first, unsigned second) {
     if (first != second) work->apart[first][second] = work->apart[second][first] = 1;
 }
 
-/* Merge nearest lightly used colours, retaining the more heavily used exact colour. */
+/* Merge nearest lightly used colors, retaining the more heavily used exact color. */
 static void merge_screen(MergeWork *work, const PartColor used[USED], uint32_t weights[USED][2], const ColorValue surfaces[5], ColorValue screen[16]) {
     unsigned first, second, number, remaining, best_first, best_second, stays, goes, round;
     Cost best_cost;
@@ -404,7 +414,7 @@ static void stored_screen(int scheme, ColorValue screen[16]) {
     for (number = 0; number < 16; ++number) screen[number] = scheme_value(scheme, schemes[scheme].screen[number]);
 }
 
-/* Choose sixteen colours only when editing a palette; transient work is freed at once. */
+/* Choose sixteen colors only when editing a palette; transient work is freed at once. */
 void color_screen(const Palette *palette, ColorValue screen[16]) {
     static const uint8_t surface_parts[] = {PART_TEXT,PART_DIALOG,PART_DIALOG_HIGHLIGHT,PART_MENU_HIGHLIGHT,PART_MENU};
     PartColor used[USED];
@@ -447,7 +457,7 @@ void color_screen(const Palette *palette, ColorValue screen[16]) {
     memory_free(work);
 }
 
-/* Map exact colours to fixed PC stand-ins for screens whose palette cannot change. */
+/* Map exact colors to fixed PC stand-ins for screens whose palette cannot change. */
 static unsigned fixed_number(ColorValue color) {
     if (color < 16) return (unsigned)color;
     if (color < 38) return shade_slots[(unsigned)color - 17][1];

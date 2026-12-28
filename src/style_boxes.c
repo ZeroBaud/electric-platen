@@ -20,7 +20,10 @@ static void style_problem(const Backdrop *backdrop, const char *title, const cha
 static void style_row(const StyleSheet *sheet, const Style *style, char *text) {
     char name[STYLE_NAME_ROOM];
     style_name(style->code, name);
-    strcpy(text, name); strcat(text, " ("); strcat(text, style->key); strcat(text, ") ");
+    strcpy(text, name);
+    strcat(text, " (");
+    strcat(text, style->key);
+    strcat(text, ") ");
     style_remark(sheet, style, text + strlen(text), 97);
 }
 
@@ -151,10 +154,10 @@ int style_list_box(const Backdrop *backdrop, const char *title, const StyleSheet
 /* All outer fields and nested definitions belong to this one private draft. */
 typedef struct {
     BoxField fields[2];
-    Style working;
+    Style working;          /* The style as it is in the box. */
     const StyleSheet *sheet;
     const Backdrop *backdrop;
-    const char *(*cursor_style)(void *, Style *);
+    const char *(*cursor_style)(void *, Style *); /* Takes over the format at the cursor. NULL if that can't be done here. */
     void *context;
 } DefinitionDraft;
 

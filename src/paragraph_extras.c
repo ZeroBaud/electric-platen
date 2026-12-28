@@ -35,6 +35,7 @@ static unsigned word_at(const uint8_t *bytes, size_t length, size_t place) {
 
 /* ---- Borders ---- */
 
+/* One value of a paragraph's border, by its BORDER_ or SHADING_ number. */
 static int border(const uint8_t *bytes, size_t length, int value) {
     const unsigned type = byte_at(bytes, length, AT_BORDER) >> 4 & 3, sides = byte_at(bytes, length, AT_SIDES);
     switch (value) {
@@ -92,6 +93,7 @@ static size_t position_place(int value) {
     return value == POSITION_ACROSS ? AT_ACROSS : value == POSITION_DOWN ? AT_DOWN : value == POSITION_WIDTH ? AT_WIDTH : AT_DISTANCE;
 }
 
+/* One value of a paragraph's position on the page, by its POSITION_ number. */
 static int position(const uint8_t *bytes, size_t length, int value) {
     if (value == POSITION_ACROSS_FROM) return (int)(byte_at(bytes, length, AT_FROM) >> 2 & 3);
     if (value == POSITION_DOWN_FROM) return (int)(byte_at(bytes, length, AT_FROM) & 3);
@@ -134,6 +136,7 @@ static int change_position(uint8_t *bytes, size_t length, const int *values) {
 
 /* ---- Headers and footers ---- */
 
+/* One value that makes a paragraph a header or footer, by its HEADER_ number. */
 static int header(const uint8_t *bytes, size_t length, int value) {
     const unsigned flags = byte_at(bytes, length, AT_BORDER) & HEADER_BITS;
     switch (value) {

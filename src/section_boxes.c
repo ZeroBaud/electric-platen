@@ -4,12 +4,14 @@
 #include "memory.h"
 #include <string.h>
 
+/* The boxes Section and Margins. */
 typedef struct {
     BoxField fields[10];
-    int32_t values[MOST_SECTION_VALUES];
+    int32_t values[MOST_SECTION_VALUES]; /* What to change; SECTION_MIXED leaves a setting alone. */
     Editor *editor;
     uint32_t cursor, from, to;
-    int is_margin, result;
+    int is_margin;                       /* 1 for Margins. */
+    int result;                          /* An EDIT_ result, once OK was chosen. */
 } SectionDraft;
 
 /* Apply changed fields, leaving an unsuccessful section edit open with its exact explanation. */

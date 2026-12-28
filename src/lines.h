@@ -83,7 +83,7 @@ typedef struct {
     int layout_width;        /* In Layout view the columns that the next lines may take, and then `page` is their page. 0 in Draft. */
 } LineBreaker;
 
-void lines_begin(LineBreaker *breaker, const Document *document);
+void lines_begin(LineBreaker *breaker, const Document *document); /* For the screen. */
 void lines_begin_paper(LineBreaker *breaker, const Document *document, int unit); /* The same for print_pages.c. */
 int widest_section(const Document *document); /* In columns. */
 /* The number of the section that starts behind a break and its columns of text. */

@@ -51,6 +51,7 @@ int (*store_ask)(const char *path);
 
 /* ---- The slots ---- */
 
+/* The list in which a page of a file is looked up. */
 static int list_of(int file, uint32_t page) { return (int)((page + (unsigned)file * 7u) % LISTS); }
 
 /* Takes a slot out of the order of use. */
@@ -113,6 +114,7 @@ static void scratch_name(char *name, unsigned number) {
     strcat(name, ".TMP");
 }
 
+/* A copy of a text in memory of its own, or NULL without memory. */
 static char *copy_of(const char *text) {
     char *copy = memory_resize(NULL, strlen(text) + 1);
     if (copy) strcpy(copy, text);

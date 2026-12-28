@@ -6,6 +6,7 @@
 #include "properties.h"
 #include <stddef.h>
 #include <string.h>
+/* A check box: which setting it stands for, and where it is in the box. */
 typedef struct { const char *label; size_t offset; uint8_t row, column; } Check;
 #define CHECK(label, member, row, column) {label, offsetof(ViewSettings,member), row, column}
 static const Check checks[] = {

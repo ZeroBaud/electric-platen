@@ -13,6 +13,7 @@
 #include <string.h>
 
 static const char *document_path;
+/* What the drawing asks for: a font's family, a letter's width, and where a picture is. */
 static int shape_of(void *context, int font) { (void)context; return printer_font_shape(font); }
 static int width_of(void *context, const PrintLook *look, uint16_t letter) {
     (void)context;

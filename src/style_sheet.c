@@ -40,6 +40,7 @@ typedef struct InputBlock {
     size_t length;
     uint8_t bytes[INPUT_BLOCK];
 } InputBlock;
+/* A sheet's whole file in memory, and one that is being written. */
 typedef struct { InputBlock *first; uint32_t length; } Input;
 typedef struct { int file; uint32_t length; const char *problem; } Output;
 
@@ -63,7 +64,10 @@ static int input_read(Input *input, const char *path, const char **problem) {
         InputBlock *block = memory_resize(NULL, sizeof *block);
         size_t wanted = (uint32_t)length - input->length > INPUT_BLOCK ? INPUT_BLOCK : (size_t)((uint32_t)length - input->length);
         if (!block) { *problem = no_memory; fine = 0; break; }
-        block->next = NULL; block->length = 0; *tail = block; tail = &block->next;
+        block->next = NULL;
+        block->length = 0;
+        *tail = block;
+        tail = &block->next;
         while (block->length < wanted) {
             int count = (int)read(file, block->bytes + block->length, (unsigned)(wanted - block->length));
             if (count <= 0) { fine = 0; break; }
@@ -86,7 +90,10 @@ static int input_bytes(const Input *input, uint32_t place, void *destination, si
         size_t count = block->length - (size_t)place;
         if (count > length) count = length;
         memcpy(bytes, block->bytes + (size_t)place, count);
-        bytes += count; length -= count; place = 0; block = block->next;
+        bytes += count;
+        length -= count;
+        place = 0;
+        block = block->next;
     }
     return 1;
 }
@@ -489,8 +496,14 @@ void style_description(const Style *style, char text[STYLE_TEXT_ROOM]) {
             (section[1] >> 3 & 7) > 4 || (section[1] >> 6) > 2) { strcpy(text, unknown_style); return; }
         strcpy(text, "Section: "); style_number_text(part, section[17]);
         strcat(part, section[17] == 1 ? " column " : " columns ");
-        distance_text(number, number16(section + 14), 1); strcat(part, number); strcat(part, " wide"); describe_part(text, part);
-        strcpy(part, "page "); distance_text(number, number16(section + 4), 1); strcat(part, number); strcat(part, " by ");
+        distance_text(number, number16(section + 14), 1);
+        strcat(part, number);
+        strcat(part, " wide");
+        describe_part(text, part);
+        strcpy(part, "page ");
+        distance_text(number, number16(section + 4), 1);
+        strcat(part, number);
+        strcat(part, " by ");
         distance_text(number, number16(section + 2), 1); strcat(part, number); describe_part(text, part);
     } else {
         size_t letter_length;
@@ -670,7 +683,10 @@ StyleSheet *style_sheet_change(const StyleSheet *sheet, const Style *style, int 
     }
     if (style && !existing) { ((SheetDetails *)changed->details)->zero_keys[target] = 0; changed->styles[target++] = *style; }
     changed->count = target;
-    output.file = -1; output.length = 0; output.problem = NULL; output_sheet(&output, changed);
+    output.file = -1;
+    output.length = 0;
+    output.problem = NULL;
+    output_sheet(&output, changed);
     if (output.problem) { *problem = output.problem; goto failed; }
     details_shorten(changed);
     return changed;

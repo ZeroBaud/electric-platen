@@ -22,9 +22,9 @@ typedef struct {
 typedef struct {
     const char *const *buttons; /* Extra buttons only; count entries. */
     int count;
-    const char *(*button)(void *context, BoxField *fields, int number);
-    void (*changed)(void *context, BoxField *fields, int number);
-    const char *(*accept)(void *context, BoxField *fields);
+    const char *(*button)(void *context, BoxField *fields, int number);  /* An extra button was pressed. */
+    void (*changed)(void *context, BoxField *fields, int number);        /* A field got another value. */
+    const char *(*accept)(void *context, BoxField *fields);              /* OK. Returns a problem, or NULL to close the box. */
     void *context;
 } BoxExtras;
 

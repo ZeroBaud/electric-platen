@@ -75,6 +75,7 @@ static int cut_by_style(ListWriter *writer, const Piece *piece, int (*take)(List
     return 1;
 }
 
+/* Counts a piece for a list, and notes which file it comes from. */
 static int count_part(ListWriter *writer, const Piece *piece, unsigned letters) {
     (void)letters;
     ++writer->list.count;
@@ -82,6 +83,7 @@ static int count_part(ListWriter *writer, const Piece *piece, unsigned letters) 
     return 1;
 }
 
+/* The same for pieces_between(), which knows nothing of styles. */
 static int count_piece(void *context, const Piece *piece) { return cut_by_style(context, piece, count_part); }
 
 /* Gives a piece a changed format. Returns 0 without memory. */
@@ -95,12 +97,14 @@ static int change_piece(Piece *piece, const ListWriter *writer, unsigned letters
     return 1;
 }
 
+/* Writes a piece to its list in the scratch file, with its changed format. Returns 0 without room. */
 static int write_part(ListWriter *writer, const Piece *piece, unsigned letters) {
     Piece copy = *piece;
     if (writer->changes && !change_piece(&copy, writer, letters)) return 0;
     return store_write(writer->list.place + writer->written++ * (uint32_t)sizeof copy, &copy, sizeof copy);
 }
 
+/* The same for pieces_between(). */
 static int write_piece(void *context, const Piece *piece) { return cut_by_style(context, piece, write_part); }
 
 /* Room for a list. Small ones share pages. */
@@ -141,6 +145,7 @@ static int store_pieces(const Document *document, uint32_t from, uint32_t to, St
     return store_changed_pieces(document, from, to, 0, NULL, 0, list, files);
 }
 
+/* Puts links into the scratch file. Returns 0 without room. */
 int store_links(const Link *links, size_t count, StoredList *list) {
     list->count = (uint32_t)count;
     list->place = count ? list_room((uint32_t)(count * sizeof *links)) : 0;
@@ -544,6 +549,7 @@ uint32_t note_place(const Document *document, size_t ordinal) {
     return NO_PLACE;
 }
 
+/* Finds the footnotes whose numbers stand in a stretch of text, and where their own texts are. */
 static void find_notes(const Document *document, uint32_t from, uint32_t to, NoteRange *notes) {
     size_t number;
     memset(notes, 0, sizeof *notes);
@@ -1282,6 +1288,7 @@ size_t section_of(const Document *document, uint32_t place) {
     return number < document->link_count ? number : closing_section_end(document);
 }
 
+/* Finds the sections that a stretch of text touches. */
 static void find_sections(const Document *document, uint32_t from, uint32_t to, SectionRange *range) {
     size_t number = range->first = section_of(document, from);
     range->has_final = 0;

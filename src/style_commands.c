@@ -275,6 +275,7 @@ static void record_style(Window *window, int is_plain) {
 
 /* What the user may type in the list below. */
 static const StyleSheet *listed_sheet;
+/* 1 if a typed key belongs to one of those styles. */
 static int is_listed_key(int field, const char *key) { (void)field; return style_find_key(listed_sheet, key) != NULL; }
 
 /* Drops the list of styles from the status line. Returns the chosen one's number, or -1. */

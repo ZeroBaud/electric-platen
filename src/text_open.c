@@ -19,7 +19,11 @@ typedef struct {
 } TextFacts;
 
 /* A letter of UTF-8 that is put together from its bytes. */
-typedef struct { uint32_t letter, least; int missing; } LetterParts;
+typedef struct {
+    uint32_t letter;  /* As far as it is known. */
+    uint32_t least;   /* A smaller one would have needed fewer bytes, so it is wrong. */
+    int missing;      /* How many bytes are still to come. */
+} LetterParts;
 
 /* Takes the next byte. Returns the letter once it is complete, or NOT_A_LETTER. Sets `*is_wrong` if this is no UTF-8. */
 static uint32_t add_part(LetterParts *parts, unsigned byte, int *is_wrong) {

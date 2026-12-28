@@ -21,6 +21,7 @@ enum { MOST_ROWS = 6000 };
 enum { FIELD_PAGE = 1, FIELD_DATE, FIELD_TIME, FIELD_ANNOTATION, FIELD_NOTE };
 #define NEVER 0xFFFFFFFFul
 
+/* Gets ready to break a document's lines for the screen. */
 void lines_begin(LineBreaker *breaker, const Document *document) {
     unsigned tab = document->options[4] | (unsigned)document->options[5] << 8;
     memset(breaker, 0, sizeof *breaker);
@@ -41,6 +42,7 @@ void lines_begin_paper(LineBreaker *breaker, const Document *document, int unit)
     if (unit == 1) breaker->tab_columns = tab > WIDEST_TAB ? WIDEST_TAB : (int)tab;
 }
 
+/* A number, or the nearest one between two limits. */
 static int within(int value, int lowest, int highest) { return value < lowest ? lowest : value > highest ? highest : value; }
 
 const uint8_t *letters_shown_at(LineBreaker *breaker, uint32_t place, size_t *length) {

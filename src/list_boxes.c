@@ -42,7 +42,11 @@ int index_entry_box(const Backdrop *backdrop, Editor *editor, uint32_t *cursor,
     int result = EDIT_NOTHING;
     if (!draft) return EDIT_NO_ROOM;
     memset(draft, 0, sizeof *draft); memset(&extras, 0, sizeof extras);
-    draft->editor = editor; draft->cursor = cursor; draft->from = from; draft->to = to; draft->moved = moved;
+    draft->editor = editor;
+    draft->cursor = cursor;
+    draft->from = from;
+    draft->to = to;
+    draft->moved = moved;
     extras.accept = mark_accept; extras.context = draft;
     setup_field(&draft->fields[0], "&Entry", NULL, FIELD_TEXT, NULL, NULL);
     setup_field(&draft->fields[1], "&Below main entry", NULL, FIELD_TEXT, NULL, NULL);
@@ -58,7 +62,11 @@ int heading_box(const Backdrop *backdrop, Editor *editor, uint32_t *cursor, uint
     int level, result = EDIT_NOTHING;
     if (!draft) return EDIT_NO_ROOM;
     memset(draft, 0, sizeof *draft); memset(&extras, 0, sizeof extras);
-    draft->editor = editor; draft->cursor = cursor; draft->from = from; draft->to = to; draft->heading = 1;
+    draft->editor = editor;
+    draft->cursor = cursor;
+    draft->from = from;
+    draft->to = to;
+    draft->heading = 1;
     extras.accept = mark_accept; extras.context = draft;
     setup_field(&draft->fields[0], "&This paragraph is", NULL, FIELD_CHOICE, levels, NULL);
     level = heading_level(editor, from);

@@ -97,6 +97,7 @@ unsigned paragraph_format_at(TextReader *reader, uint32_t place, uint32_t *until
 /* Copies up to `length` bytes that lie side by side; returns how many, 0 at the end. */
 size_t text_copy(TextReader *reader, uint32_t place, uint8_t *bytes, size_t length);
 
+/* Where the paragraph around a place starts. */
 uint32_t paragraph_start(TextReader *reader, uint32_t place);
 /* The same, but looks at most so many bytes back; returns 0xFFFFFFFF if it starts before that. */
 uint32_t paragraph_start_near(TextReader *reader, uint32_t place, uint32_t most);
@@ -104,7 +105,7 @@ uint32_t paragraph_start_near(TextReader *reader, uint32_t place, uint32_t most)
 uint32_t paragraph_end(TextReader *reader, uint32_t place);
 /* Behind the mark or break: where the next one starts, or the end of the text. */
 uint32_t paragraph_next(TextReader *reader, uint32_t place);
-unsigned format_of_paragraph(TextReader *reader, uint32_t place);
+unsigned format_of_paragraph(TextReader *reader, uint32_t place); /* The number of the format of the paragraph around a place. */
 
 /* ---- Changing ---- */
 typedef struct { uint32_t place, count; } StoredList; /* Pieces or links in the scratch file. */
@@ -128,7 +129,7 @@ int pieces_between(const Document *document, uint32_t from, uint32_t to, int (*t
 /* 1 if a paragraph starts at a place. Looks only at the bytes before it. */
 int starts_paragraph(TextReader *reader, uint32_t place);
 
-int document_has_notes(const Document *document);
+int document_has_notes(const Document *document); /* 1 if there are footnotes or annotations. */
 int document_add_link(Document *document, Link link); /* Behind those at the same place. 0 without memory. */
 size_t first_link_from(const Document *document, uint32_t place); /* The number of the first link at or behind a place. */
 

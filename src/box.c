@@ -5,7 +5,16 @@
 #include "properties.h"
 #include <string.h>
 
-typedef struct { int focus, replace, invalid; size_t caret; const char *problem; } FormState;
+/* Where the user is in a form. */
+typedef struct {
+    int focus;           /* The field or button that the keys go to. */
+    int replace;         /* 1 if the next letter typed replaces the field's whole text. */
+    int invalid;         /* The field that OK found a mistake in, or -1. */
+    size_t caret;        /* In bytes of the field's text. */
+    const char *problem; /* What is wrong, or NULL. */
+} FormState;
+
+/* Where the box stands, and which of its fields are in sight. */
 typedef struct { int top, left, width, height, visible, first; } FormPlace;
 enum { TEXT_FIELD_WIDTH = 18 };
 static const char *const buttons[] = { "OK", "Cancel" };
@@ -85,7 +94,11 @@ static void draw_field(FormPlace place, BoxField *field, int row, int focused, i
     screen_fill(row, column, width, ' ', color_for(use));
     {
         size_t first = 0, size, letters = 0, cursor = 0;
-        while (cursor < state->caret && cursor < strlen(field->value) && focused) { letter_at(field->value, strlen(field->value), cursor, &size); cursor += size; ++letters; }
+        while (cursor < state->caret && cursor < strlen(field->value) && focused) {
+            letter_at(field->value, strlen(field->value), cursor, &size);
+            cursor += size;
+            ++letters;
+        }
         if (!choices && focused && !state->replace && letters > (size_t)(width - 5)) {
             size_t skip = letters - (size_t)(width - 5);
             while (skip--) { letter_at(field->value, strlen(field->value), first, &size); first += size; }
@@ -282,7 +295,12 @@ static void choose_field(const Backdrop *backdrop, BoxField *fields, FormState *
                        field->choices, selected, field->value, state->focus,
                        choices || field->kind == FIELD_TEXT ? field->allowed : NULL);
     backdrop->draw(backdrop->context);
-    if (result == 1) { if (field->step) field->step(field->value, 0); field->changed = 1; state->replace = 1; state->invalid = -1; }
+    if (result == 1) {
+        if (field->step) field->step(field->value, 0);
+        field->changed = 1;
+        state->replace = 1;
+        state->invalid = -1;
+    }
 }
 
 /* Interpret the focused control's keys using its reference form's rules. */

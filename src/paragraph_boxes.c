@@ -6,6 +6,7 @@
 
 static const char *const header_from[] = { "Left margin", "Edge of paper", NULL };
 
+/* The boxes Borders, Position and Header/Footer, by `kind`. `result` is an EDIT_ result, once OK was chosen. */
 typedef struct {
     BoxField fields[9];
     Editor *editor;
@@ -14,16 +15,19 @@ typedef struct {
     FormatChange change;
 } ParagraphDraft;
 
+/* The box Tabs. Nothing in the document changes before OK. The lists stand behind it in the same block of memory. */
 typedef struct {
     BoxField fields[4];
     Editor *editor;
     uint32_t cursor, from, to;
-    FormatChange changes[60];
-    int count, stop_count, capacity, selected;
-    TabStop *stops, *trial;
-    const char **choices;
-    char (*labels)[32];
-    char note[97];
+    FormatChange changes[60];   /* What was done in the box so far, */
+    int count;                  /* and how many of them. */
+    int stop_count, capacity;   /* The stops there are now, and the room for them. */
+    int selected;               /* The position of the chosen stop, or MIXED. */
+    TabStop *stops, *trial;     /* `trial` is what a change would make of them. */
+    const char **choices;       /* The list that the field offers, */
+    char (*labels)[32];         /* and its texts. */
+    char note[97];              /* The line that tells about the selection. */
 } TabsDraft;
 
 /* Return the original explanation for a failure shared by these boxes. */

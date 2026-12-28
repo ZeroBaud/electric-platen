@@ -38,6 +38,7 @@ static void begin_lines(Window *window, int is_typing) {
     if (window->layout) layout_edited(window, from, behind, is_typing);
 }
 
+/* Makes the window draw all its rows anew. */
 static void forget_rows(Window *window) {
     int number;
     for (number = 0; number <= window->row_count; ++number) window->rows[number].is_known = window->rows[number].is_typed_in = 0;
@@ -658,6 +659,7 @@ static void move_left(Window *window) {
     }
 }
 
+/* Moves the cursor one letter to the right; a picture counts as one. */
 static void move_right(Window *window) {
     TextReader *text = &window->breaker.text;
     const TextLine *line = &window->rows[window->cursor_row].line;
@@ -684,6 +686,7 @@ static void move_cursor(Window *window, uint32_t key) {
     window->wanted_column = -1;
 }
 
+/* 1 for the keys that only move the cursor, also with Shift. */
 static int is_cursor_key(uint32_t key) {
     if (key >= KEY_SHIFT) key -= KEY_SHIFT;
     return key >= KEY_UP && key <= KEY_CONTROL_END;
@@ -856,6 +859,7 @@ void toggle_letters(Window *window, int property) {
     forget_rows(window);
 }
 
+/* Selects the whole text. */
 static void select_all(Window *window) {
     edit_select_all(window->editor, window->cursor, &window->anchor, &window->cursor);
     window->is_selecting = window->anchor < window->cursor;

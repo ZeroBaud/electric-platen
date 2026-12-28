@@ -6,6 +6,7 @@
 #include "colors.h"
 #include <string.h>
 
+/* A line of a menu: its name, what it does, its explanation, and the key that does the same. An empty name is a dividing line. */
 typedef struct { const char *label; int command; const char *description; const char *key; } Item;
 typedef struct { const char *label; const Item *items; int count; } Menu;
 #define ITEMS(list) list, (int)(sizeof list / sizeof *list) /* Counted here, so that no item can be left out. */

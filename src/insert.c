@@ -80,6 +80,7 @@ static int section_format(const Document *document, uint32_t place, uint8_t *sec
     return format_number(SECTION_FORMATS, section, section_shorten(section));
 }
 
+/* Puts a page, column or section break in the place of the selection. */
 int insert_break(Editor *editor, uint32_t *cursor, uint32_t from, uint32_t to, int kind) {
     static const uint8_t starts[] = {0, 0, 2, 0, 4, 3}; /* As Word counts them, by BREAK_. */
     const int is_section = kind >= BREAK_NEXT_PAGE, format = typed_format(editor, from, to);

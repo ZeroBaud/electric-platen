@@ -5,6 +5,7 @@
 #include "dialog.h"
 #include "entries.h"
 
+/* Ask for the words of an index entry, and for the level of a heading. */
 int index_entry_box(const Backdrop *backdrop, Editor *editor, uint32_t *cursor, uint32_t from, uint32_t to, uint32_t *moved);
 int heading_box(const Backdrop *backdrop, Editor *editor, uint32_t *cursor, uint32_t from, uint32_t to);
 /* Only asks, and fills in `look`. 0 for Cancel, or if nothing is marked, which it says itself. */

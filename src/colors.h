@@ -16,7 +16,7 @@ enum { COLOR_PAGE, COLOR_FRAME, COLOR_RIBBON, COLOR_RULER, COLOR_MENU, COLOR_MEN
        COLOR_RULE, COLOR_PAGE_BREAK, COLOR_SECTION_BREAK, COLOR_BOLD, COLOR_ITALIC, COLOR_UNDERLINE, COLOR_DOUBLE_UNDERLINE,
        COLOR_STRIKE, COLOR_RAISED_OR_SMALL, COLOR_HIDDEN, COLOR_COMBINED, COLOR_USES };
 
-Colors color_for(int use);
+Colors color_for(int use); /* The colors of a part of the screen, by its COLOR_ number. */
 Colors color_reversed(Colors colors); /* For selected text. */
 
 /* The sixteen colors that Electric Platen would like, as red, green and blue from 0 to 255. */

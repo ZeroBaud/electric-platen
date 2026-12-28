@@ -33,7 +33,7 @@ void screen_write(int row, int column, const char *text, size_t length, Colors c
     size_t place, size;
     for (place = 0; place < length; place += size) screen_letter(row,column++,letter_at(text,length,place,&size),colors);
 }
-/* Recolouring preserves all text. */
+/* Recoloring preserves all text. */
 void screen_recolor(int row, int column, int count, Colors colors) { (void)row; (void)column; (void)count; (void)colors; }
 /* The simulated screen is updated immediately. */
 void screen_show(void) {}

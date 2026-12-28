@@ -24,7 +24,9 @@ enum { PARTS = 4 }; /* Both have as many before the buttons. */
 
 /* How many fields and buttons the box has. */
 static int field_count(const SearchBox *box) { return box->replacing ? 2 : 1; }
+/* The buttons alone. */
 static int button_count(const SearchBox *box) { return box->replacing ? 4 : 2; }
+/* The labels of the fields and choices, and of the buttons. */
 static const char *const *part_labels(const SearchBox *box) { return box->replacing ? replace_labels : search_labels; }
 static const char *const *button_labels(const SearchBox *box) { return box->replacing ? replace_buttons : search_buttons; }
 

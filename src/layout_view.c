@@ -38,6 +38,7 @@ static int shows_letters(const Tile *tile) { return tile->kind == ROW_TEXT || ti
 
 /* The rows from a sheet's upper edge to the next one's. */
 static uint32_t rows_of(const Sheet *sheet) { return (uint32_t)(sheet->height + SHEET_GAP); }
+/* 1 for the last sheet: no text follows it. */
 static int is_last(const Sheet *sheet) { return sheet->after.first.start == 0xFFFFFFFFul; }
 /* The window's first column, and the one behind its last: borders and the scroll bar can be switched off. */
 static int window_left(void) { return view_settings.window_borders != 0; }
@@ -79,7 +80,8 @@ void layout_restart(Window *window) {
 }
 
 void layout_place(Window *window) {
-    const int room = window->width - window_left() - (view_settings.window_borders || view_settings.vertical_scroll), columns = widest_sheet(&window->editor->document) + window->overflow + 2 * SHEET_EDGE;
+    const int room = window->width - window_left() - (view_settings.window_borders || view_settings.vertical_scroll);
+    const int columns = widest_sheet(&window->editor->document) + window->overflow + 2 * SHEET_EDGE;
     int left, right, inset, widest;
     /* The first sheet decides where all of them stand. */
     sheet_span(sheets_section(window->layout->sheets, 0), window->overflow, &left, &right);
@@ -499,6 +501,7 @@ static void go_to_piece(Window *window, const Sheet *sheet, const SheetPiece *pi
     window->cursor = place_at_column(window, &line, column);
 }
 
+/* Moves the cursor to the row above or below, if need be on another sheet. */
 void layout_move_by_line(Window *window, int is_up) {
     struct LayoutView *layout = window->layout;
     unsigned index = layout->cursor_sheet;
@@ -582,11 +585,13 @@ void layout_move_by_screen(Window *window, int is_up) {
     if (piece) go_to_piece(window, sheet, piece, window->wanted_column);
 }
 
+/* Moves the sheets by some rows. The cursor stays where it is in the text. */
 void layout_scroll(Window *window, int rows) {
     begin_scrolling(window);
     move_sheets(window, rows);
 }
 
+/* Shows the part of the document that the scroll bar's thumb was dragged to. */
 void layout_scroll_to_thumb(Window *window, int thumb) {
     const uint32_t total = all_rows(window), travel = (uint32_t)(window->row_count - 2 - window->shown_thumb_length);
     const uint32_t hidden = total > (uint32_t)window->row_count ? total - (uint32_t)window->row_count : 0;

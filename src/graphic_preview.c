@@ -50,11 +50,14 @@ typedef struct {
 
 /* ---- What the drawing asks for ---- */
 
+/* The family of a font: with or without serifs, or like a typewriter's. */
 static int shape_of(void *context, int font) { (void)context; return printer_font_shape(font); }
+/* How wide the printer makes a letter. */
 static int width_of(void *context, const PrintLook *look, uint16_t letter) {
     (void)context;
     return printer_letter_width(look->font, look->bold, look->italic, look->half_points, letter);
 }
+/* The full path of a picture that the document names, or NULL if there is no such file. */
 static const char *path_of(void *context, const char *name) {
     GraphicView *view = context;
     return picture_find(name, view->preview->window->path, view->path, sizeof view->path) ? view->path : NULL;
@@ -62,8 +65,10 @@ static const char *path_of(void *context, const char *name) {
 
 /* ---- Places ---- */
 
+/* From twips on the paper to dots on the screen, and back. */
 static int32_t dots_of(const GraphicView *view, int32_t twips) { return twips * view->scale / view->preview->widest; } /* Only for places near the screen. */
 static int32_t twips_of(const GraphicView *view, int32_t dots) { return dots * view->preview->widest / view->scale; }
+/* Where a page begins, in twips from the top of the first, with the gaps between the sheets. */
 static int32_t top_of(const GraphicView *view, unsigned page) {
     return preview_top(view->preview, page, 0) * PRINT_ROW + (int32_t)page * twips_of(view, 2 * EDGE);
 }
@@ -139,6 +144,7 @@ static void list_pages(GraphicView *view, ShownPage *shown, int count, int from,
     }
 }
 
+/* The line that explains the keys. */
 static const char *keys_of(const GraphicView *view) {
     return view->is_whole ? "PgUp/PgDn, arrows  Move    Home/End  First/last page    W  Page width    Esc  Close" :
                             "PgUp/PgDn, arrows  Move    Home/End  First/last page    W  Whole page    Esc  Close";
@@ -272,9 +278,17 @@ static void show_counting(GraphicView *view) {
         page_image_strip(view->image, row, rows);
         /* A page as large as the screen, so that its twips are dots. */
         output = page_image_page(view->image, 0, 0, view->width, view->width, view->height + 2 * view->bar);
-        shade.left = left; shade.width = WIDTH; shade.top = top; shade.height = HEIGHT; shade.percent = 100;
+        shade.left = left;
+        shade.width = WIDTH;
+        shade.top = top;
+        shade.height = HEIGHT;
+        shade.percent = 100;
         output->shade(output->context, &shade);
-        shade.left += EDGES; shade.width -= 2 * EDGES; shade.top += EDGES; shade.height = TITLE - 2 * EDGES; shade.percent = 25;
+        shade.left += EDGES;
+        shade.width -= 2 * EDGES;
+        shade.top += EDGES;
+        shade.height = TITLE - 2 * EDGES;
+        shade.percent = 25;
         output->shade(output->context, &shade);
         shade.top = top + TITLE; shade.height = HEIGHT - TITLE - EDGES; shade.percent = 0;
         output->shade(output->context, &shade);

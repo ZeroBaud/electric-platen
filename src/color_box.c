@@ -66,13 +66,13 @@ static void draw_list(ColorBox *box, int focus, int selected, int scheme) {
     }
 }
 
-/* A grid letter has the PC's visual colour order, independent of saved enum numbers. */
+/* A grid letter has the PC's visual color order, independent of saved enum numbers. */
 static unsigned grid_color(int position) {
     static const uint8_t order[] = {0,4,2,6,1,5,3,7};
     return order[position%8] + (position/8)*8;
 }
 
-/* Resolve one swatch against the sixteen colours the screen currently shows. */
+/* Resolve one swatch against the sixteen colors the screen currently shows. */
 static Colors swatch(unsigned color) {
     ColorValue screen[16];
     PartColor pair;
@@ -103,7 +103,7 @@ static void draw_grid(const ColorBox *box, const Palette *draft, int selected) {
     }
 }
 
-/* Draw a coloured stretch and return the next column. */
+/* Draw a colored stretch and return the next column. */
 static int piece(int row, int column, const char *text, int part) {
     Colors colors = color_for(color_part_use(part));
     if (part == PART_BOLD || part == PART_FRAME || part == PART_COMBINATION) colors |= LOOK_BOLD << LOOK_SHIFT;
@@ -176,7 +176,7 @@ static void draw_sample(const ColorBox *box, const Palette *draft, int selected,
     }
     sample_words(middle,column+2,selected);
     color_scheme(&baseline,draft->scheme);
-    if (!memcmp(&draft->parts[selected],&baseline.parts[selected],sizeof(PartColor))) strcpy(text,"Scheme colour");
+    if (!memcmp(&draft->parts[selected],&baseline.parts[selected],sizeof(PartColor))) strcpy(text,"Scheme color");
     else {
         strcpy(text,color_name(pair.foreground,scratch)); strcat(text," on "); strcat(text,color_name(pair.background,scratch));
         text[0] = (char)(text[0] >= 'a' && text[0] <= 'z' ? text[0]-32 : text[0]);
@@ -186,7 +186,7 @@ static void draw_sample(const ColorBox *box, const Palette *draft, int selected,
     else if (selected >= PART_AUTO_BREAK) strcat(text," (document background)");
     clipped_draw(description,column,text,box->width-34,0,color_for(COLOR_BOX));
     *text = 0;
-    if (invisible >= 0) { strcpy(text,color_part_label(invisible)); strcat(text,": same colours"); }
+    if (invisible >= 0) { strcpy(text,color_part_label(invisible)); strcat(text,": same colors"); }
     else if (custom) strcpy(text,"Scheme replaces changes; Cancel restores");
     else if (color_hard_to_read(pair)) strcpy(text,"Hard to read");
     clipped_draw(description+1,column,text,box->width-34,0,color_for(COLOR_BOX));
@@ -238,7 +238,7 @@ static int hit_color(const ColorBox *box, int focus, int selected) {
     { const int hit = control_under_mouse(); return hit >= CONTROL_BUTTON ? OK+hit-CONTROL_BUTTON : -1; }
 }
 
-/* Colours remain live after a failed save, as in the reference. */
+/* Colors remain live after a failed save, as in the reference. */
 const char *colors_box(const Backdrop *backdrop) {
     Palette draft = active_palette;
     ColorBox box;
@@ -256,7 +256,11 @@ read_input:
         if (key == KEY_MOUSE) {
             int hit;
             if (mouse_wheel() && mouse_inside(box.top+4,box.left+3,box.rows,27)) {
-                if (focus == SCHEME) { color_scheme(&draft,(draft.scheme+(mouse_wheel()<0 ? COLOR_SCHEMES-1 : 1))%COLOR_SCHEMES); draft.scheme_selected = 1; dirty = 1; }
+                if (focus == SCHEME) {
+                    color_scheme(&draft,(draft.scheme+(mouse_wheel()<0 ? COLOR_SCHEMES-1 : 1))%COLOR_SCHEMES);
+                    draft.scheme_selected = 1;
+                    dirty = 1;
+                }
                 else selected = bounded(selected+mouse_wheel(),COLOR_PARTS-1);
                 continue;
             }
@@ -283,7 +287,11 @@ read_input:
                 else { selected = bounded(hit-LIST_CONTROL,COLOR_PARTS-1); focus = PART; }
                 continue;
             }
-            if (hit >= GRID_CONTROL) { key = hit == GRID_CONTROL+16 ? 's' : (uint32_t)('a'+hit-GRID_CONTROL); if (mouse.shift && key != 's') key -= 32; focus = PART; }
+            if (hit >= GRID_CONTROL) {
+                key = hit == GRID_CONTROL+16 ? 's' : (uint32_t)('a'+hit-GRID_CONTROL);
+                if (mouse.shift && key != 's') key -= 32;
+                focus = PART;
+            }
             else { focus = hit; if (focus == SCHEME) continue; key = 13; }
         }
         action = dialog_action(key,1,focus >= OK);
@@ -296,7 +304,12 @@ read_input:
             focus = RESET; action = ACTION_ACCEPT;
         }
         if (action == ACTION_ACCEPT) {
-            if (focus == RESET) { Palette baseline; color_scheme(&baseline,draft.scheme); draft.parts[selected] = baseline.parts[selected]; dirty = 1; }
+            if (focus == RESET) {
+                Palette baseline;
+                color_scheme(&baseline,draft.scheme);
+                draft.parts[selected] = baseline.parts[selected];
+                dirty = 1;
+            }
             else if (!invisible) {
                 active_palette = draft;
                 return view_save() ? NULL : settings_failure();

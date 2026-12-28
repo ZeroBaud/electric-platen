@@ -109,6 +109,7 @@ static void put_in_string(Pdf *pdf, int letter) {
 
 /* ---- Objects ---- */
 
+/* How many bytes of the file come before the next one. */
 static uint32_t place_now(const Pdf *pdf) { return pdf->written + pdf->length; }
 
 /* Begins an object: whatever other objects refer to by its number. */
@@ -122,6 +123,7 @@ static void begin_object(Pdf *pdf, uint32_t number) {
     put_number(pdf, (int32_t)number);
     put_text(pdf, "0 obj\n");
 }
+/* Ends the object that was begun last. */
 static void end_object(Pdf *pdf) { put_text(pdf, "\nendobj\n"); }
 
 /* Refers to an object. */
@@ -213,6 +215,7 @@ static void begin_text(Pdf *pdf, int font, int size, int32_t across, int32_t dow
     pdf->across = across;
     pdf->down = down;
 }
+/* Ends a line of text that begin_text() began. */
 static void finish_text(Pdf *pdf) { put_text(pdf, ")Tj\n"); }
 
 /* The number of a font in the file: its family, and in it the regular, bold, italic and bold italic one. */
@@ -377,6 +380,7 @@ static void take_picture(void *context, const PrintPicture *picture) {
     }
     shown->until = picture->top + PRINT_ROW;
 }
+/* Passes on letters and shaded areas from the page to the file. */
 static void page_run(void *context, const PrintRun *run) { put_run(((PageContext *)context)->pdf, run); }
 static void page_shade(void *context, const PrintShade *shade) { put_shade(((PageContext *)context)->pdf, shade); }
 

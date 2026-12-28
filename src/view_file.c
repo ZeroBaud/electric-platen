@@ -4,6 +4,7 @@
 #include "color_model.h"
 #include <stddef.h>
 #include <string.h>
+/* A setting: its name in ep.ini, where it is kept, and what it is if the file doesn't say. */
 typedef struct { const char *name; size_t offset; uint8_t initial; } ViewName;
 #define CHOICE(name, initial) {#name, offsetof(ViewSettings, name), initial}
 static const ViewName names[] = {

@@ -70,6 +70,7 @@ void hint_draw(const char *text) {
 
 /* Where the parts of the box on the screen are. */
 enum { MOST_CONTROLS = 20 };
+/* Where the fields and buttons of the box stand, for the mouse. */
 static struct { uint8_t number, row, column, width; } controls[MOST_CONTROLS];
 static int control_count;
 

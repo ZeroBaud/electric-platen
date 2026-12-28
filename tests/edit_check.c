@@ -434,6 +434,7 @@ static const char *random_search(Editor *editor, uint32_t *cursor) {
     return problem;
 }
 
+/* Makes one random edit in one of the two documents. Returns what went wrong, or NULL. */
 static const char *random_step(void) {
     const int which = (int)random_below(2);
     Editor *editor = &editors[which];
