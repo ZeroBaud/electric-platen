@@ -192,7 +192,7 @@ It knows nothing of screens or printers. Whatever shows or writes the page only 
 
 ### Print Preview
 
-- Letters are drawn from the Liberation fonts in [`fonts/`](../fonts/README.md), which are as wide as Courier, Helvetica and Times. A printer with
+- Letters are drawn from small versions of the Liberation fonts in [`fonts/`](../fonts/README.md), which are as wide as Courier, Helvetica and Times. A printer with
   one kind of letter shows only that.
 - A page is first listed (`page_list.c`), then drawn in strips (`page_image.c`), as a whole picture wouldn't fit in memory.
 - **DOS:** a VGA in 640x350 or 640x480 with 16 colors, or through VESA 640x480, 800x600 or 1024x768 with 256. Automatic takes the best up to 800x600.

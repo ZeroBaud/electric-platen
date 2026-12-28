@@ -93,7 +93,7 @@ The [manual](docs/manual.md) has the rest, from a first letter to an index.
 Written by ZeroBaud with the help of AI coding assistants: Claude (Anthropic)
 and Codex (OpenAI).
 
-The letters in Print Preview are the [Liberation Fonts](https://github.com/liberationfonts/liberation-fonts),
+The letters in Print Preview are small versions of the [Liberation Fonts](https://github.com/liberationfonts/liberation-fonts),
 under the SIL Open Font License 1.1 ([fonts/LICENSE.txt](fonts/LICENSE.txt)).
 
 The MS-DOS program is built with [Open Watcom](https://github.com/open-watcom/open-watcom-v2) and contains
