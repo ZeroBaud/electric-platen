@@ -29,4 +29,4 @@ build/ep demos/NEWSLET.DOC
 `make check` opens and saves all of them, and `tests/saved.txt` has the sum of each saved file. Renew the sums after changing a
 demo ([how](../CONTRIBUTING.md#build-and-check)).
 
-All but `SHOPBOOK.DOC` were first written by a program of the old C++ version, `archive/cpp/make_demos.cpp`.
+All but `SHOPBOOK.DOC` were first written by a program of the old C++ version.

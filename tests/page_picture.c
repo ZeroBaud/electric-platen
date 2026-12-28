@@ -1,5 +1,6 @@
-/* Draws pages of a document as the preview does and writes their dots, for comparing them with page_picture_reference.cpp.
+/* Draws pages of a document as the preview does and writes their dots. tests/looks.txt has the sums of those.
    Arguments: a document, a printer's file name, the width in dots, the output and perhaps another folder of fonts. */
+#include "fixed_time.h"
 #include "../src/formats.h"
 #include "../src/page_image.h"
 #include "../src/page_list.h"

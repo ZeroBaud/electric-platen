@@ -3,7 +3,7 @@
 ## 1. What you need
 
 Electric Platen edits one document at a time. It reads and writes Word for DOS documents and plain text.
-This manual describes version 0.6.1.
+This manual describes version 0.6.2.
 
 On DOS, use EP.EXE on a PC with at least 384 KB of memory. A mouse driver is optional.
 On Linux, use ep in a terminal with at least 80 columns and 25 rows. The terminal must support the

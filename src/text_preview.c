@@ -1,4 +1,4 @@
-/* Print Preview on a screen of letters, converted from ui/print_preview.cpp: the pages as sheets of paper on a desk. */
+/* Print Preview on a screen of letters: the pages as sheets of paper on a desk. */
 #include "preview.h"
 #include "memory.h"
 #include "page_list.h"

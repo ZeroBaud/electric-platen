@@ -7,7 +7,7 @@ saves Word for DOS (`.DOC`) documents and plain text.
 
 **[User's manual](docs/manual.md)** · **[Example documents](demos/README.md)** · **[Changes](CHANGELOG.md)** · **[What is planned](https://github.com/users/ZeroBaud/projects/5)**
 
-> Version 0.6.1. It doesn't print on paper yet, but it saves the pages as PDF.
+> Version 0.6.2. It doesn't print on paper yet, but it saves the pages as PDF.
 
 ## What it does
 
@@ -45,14 +45,14 @@ If you try it on one, please [tell us how it went](https://github.com/ZeroBaud/e
 
 Download it from the [releases page](https://github.com/ZeroBaud/electric-platen/releases/latest):
 
-- **DOS:** `ep-0.6.1-dos.zip`. Unpack it into a folder such as `C:\EP` and type `EP`.
+- **DOS:** `ep-0.6.2-dos.zip`. Unpack it into a folder such as `C:\EP` and type `EP`.
 - **Linux:** unpack the file for your computer anywhere and type `./ep` in its folder.
 
   | Computer | File |
   |---|---|
-  | PC (Intel or AMD, 64-bit) | `ep-0.6.1-linux-x86_64.tar.gz` |
-  | Raspberry Pi 3 or later with a 64-bit system, other 64-bit ARM | `ep-0.6.1-linux-aarch64.tar.gz` |
-  | Raspberry Pi 2 or later with a 32-bit system | `ep-0.6.1-linux-armhf.tar.gz` |
+  | PC (Intel or AMD, 64-bit) | `ep-0.6.2-linux-x86_64.tar.gz` |
+  | Raspberry Pi 3 or later with a 64-bit system, other 64-bit ARM | `ep-0.6.2-linux-aarch64.tar.gz` |
+  | Raspberry Pi 2 or later with a 32-bit system | `ep-0.6.2-linux-armhf.tar.gz` |
 
   On a Raspberry Pi, `getconf LONG_BIT` says whether the system has 64 or 32 bits. For a Pi 1 or the first Zero, build it yourself.
 
@@ -93,7 +93,7 @@ The [manual](docs/manual.md) has the rest, from a first letter to an index.
 Written by ZeroBaud with the help of AI coding assistants: Claude (Anthropic)
 and Codex (OpenAI).
 
-The letters in Print Preview are the [Liberation Fonts](https://github.com/liberationfonts/liberation-fonts),
+The letters in Print Preview are small versions of the [Liberation Fonts](https://github.com/liberationfonts/liberation-fonts),
 under the SIL Open Font License 1.1 ([fonts/LICENSE.txt](fonts/LICENSE.txt)).
 
 The MS-DOS program is built with [Open Watcom](https://github.com/open-watcom/open-watcom-v2) and contains

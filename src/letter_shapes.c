@@ -1,4 +1,4 @@
-/* TrueType tables and quadratic curves converted from archive/cpp/src/core/letter_shapes.cpp. */
+/* TrueType tables and quadratic curves of the fonts for Print Preview. */
 #include "letter_shapes.h"
 #include "memory.h"
 #include "small_math.h"

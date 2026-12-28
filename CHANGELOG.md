@@ -2,12 +2,13 @@
 
 Newest first. Each version has a tag, such as `v0.6.0`, except 0.4.2.
 
-## Not released yet
+## 0.6.2 (2026-12-28)
 
 - Ctrl+Left and Ctrl+Right move by a word, with Shift they select.
 - F1 lists the keys. About Electric Platen is still in the Help menu.
 - Format Character has check boxes, and a size can be typed in it directly.
 - When you leave a changed document, the buttons say Save, Don't save and Cancel.
+- The fonts of Print Preview take 0.3 MB instead of 4.3, and look the same.
 - Print Preview on DOS scrolls much faster: only the rows that come into view are drawn (#72).
 
 ## 0.6.1 (2026-12-26)

@@ -1,4 +1,5 @@
-/* Lists what is printed on each page of a document, for comparing it with the C++ version's print_reference.cpp. */
+/* Lists what is printed on each page of a document. tests/looks.txt has the sums of these lists. */
+#include "fixed_time.h"
 #include "../src/formats.h"
 #include "../src/print_pages.h"
 #include "../src/printer.h"

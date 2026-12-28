@@ -30,15 +30,15 @@ If you can't build for DOS, say so in the pull request.
 Some checks need Microsoft's Word 5.5 sample documents, which aren't in the repository. They are skipped if they aren't there.
 [This page](tests/samples/word55/README.md) says how to get them.
 
-If `make check` says that a saved file's sum changed, saving has changed. Find out why before you renew
-the sums with `tests/check.sh --new-sums`.
+If `make check` says that a saved file's sum changed, saving has changed. If it says that something looks different, then lines,
+pages or colors have changed. Find out why before you renew the sums with `tests/check.sh --new-sums`.
 
 ### The automatic check
 
 GitHub builds the Linux version and runs `make check` for every pull request, and for every push to `main`. A green tick beside the change means
 that all went well. For a red cross, choose Details to see which step failed; the last lines usually say why.
 
-It doesn't build the DOS version, and it skips the checks that need Microsoft's documents or the old C++ version. So a green tick
+It doesn't build the DOS version, and it skips the checks that need Microsoft's documents. So a green tick
 doesn't replace trying the change yourself. The steps are in [.github/workflows/check.yml](.github/workflows/check.yml).
 
 ## Send a change

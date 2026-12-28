@@ -1,4 +1,4 @@
-/* Written by tests/cpp_colors.cpp from the C++ version. First for DOS, then for terminals. */
+/* The colors of all schemes. First for DOS, then for terminals. The tables were worked out by the C++ version (0.5.0). */
 #ifdef __WATCOMC__
 static const uint8_t scheme_colors[][3] = {
 {95,215,255},{255,215,95},{0,0,0},{255,255,255},{0,135,135},{95,95,175},{95,175,215},{0,0,135},

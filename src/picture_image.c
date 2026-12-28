@@ -1,4 +1,5 @@
-/* Reads PCX files and Word's .SCR pictures. Decoding follows the C++ reader and its cited ZSoft revision 5 reference. */
+/* Reads PCX files and Word's .SCR pictures. The format: ZSoft Technical Reference Manual, revision 5. Checked against
+   Word 5.5's RIBBON.SCR sample. */
 #include "picture_image.h"
 #include "memory.h"
 #include <fcntl.h>
