@@ -1,4 +1,5 @@
-/* Exercise width loading and dump Draft line starts for reference comparison. */
+/* Exercise width loading and list where the lines of a document start in Draft view. tests/looks.txt has the sums of these lists. */
+#include "fixed_time.h"
 #include "../src/lines.h"
 #include "../src/edit.h"
 #include "../src/properties.h"

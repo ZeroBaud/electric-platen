@@ -1,4 +1,4 @@
-/* Sixel output and tmux passthrough converted from ui/graphic_screen.cpp. */
+/* Sixel output and tmux passthrough for terminals that can show pictures. */
 #include "graphic_screen.h"
 #include "memory.h"
 #include "page_image.h"

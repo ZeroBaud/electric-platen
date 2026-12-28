@@ -31,25 +31,6 @@ def run(command, *, allowed=(0,), full=None, env=None):
     return result
 
 
-def compare_breaks(work, files):
-    """Compare all measured starts, identifying unchanged screen-break differences."""
-    for path in files:
-        if Path(path).read_bytes()[:2] != bytes.fromhex('31be'):
-            continue
-        actual = run([work / 'breaks_check', path]).stdout.splitlines()
-        expected = run([work / 'breaks_reference', path]).stdout.splitlines()
-        if actual == expected:
-            continue
-        screen_environment = dict(os.environ, EP_SCREEN_BREAKS='1')
-        screen_actual = run([work / 'breaks_check', path], env=screen_environment).stdout.splitlines()
-        screen_expected = run([work / 'breaks_reference', path], env=screen_environment).stdout.splitlines()
-        differences = set(actual) ^ set(expected)
-        if differences != (set(screen_actual) ^ set(screen_expected)):
-            raise RuntimeError('New printed-break differences: ' + str(path))
-        print('%s: %d existing screen-break differences (see tests/breaks.md).' %
-              (path, len(differences)), flush=True)
-
-
 def pool_run(pool, tasks):
     """Collect every result, reporting all failures instead of losing child statuses."""
     results, failed = [], False
@@ -181,13 +162,24 @@ def pdf(work, number, path, must_open):
         raise RuntimeError('PDF of %s: %d pages instead of %d' % (path, pages, printed))
 
 
-def picture_same(work, number, path):
-    """Draw the first pages with this version and the C++ one and compare every dot."""
-    first, second = work / ('drawn%d' % number), work / ('drawn%d.old' % number)
-    run([work / 'page_picture', path, 'pdf.epf', '628', first])
-    run([work / 'page_picture_reference', path, 'printers/pdf.epf', '628', second])
-    if first.read_bytes() != second.read_bytes():
-        raise RuntimeError('%s: the drawn pages differ from the C++ version' % path)
+def look_sum(work, number, kind, path, expected, renew):
+    """Compare how a document or the colors look with the sum in tests/looks.txt, made when it was last found right."""
+    allowed = (0,) if (kind, path) in expected else (0, 1, 2)  # Some samples have .DOC names but aren't Word files.
+    if kind == 'drawn':
+        output = work / ('drawn%d' % number)
+        result = run([work / 'page_picture', path, 'pdf.epf', '628', output], allowed=allowed)
+        data = output.read_bytes() if result.returncode == 0 else b''
+        output.unlink(missing_ok=True)
+    else:
+        command = {'lines': ['breaks_check', path], 'pages': ['print_check', path, 'pdf.epf'], 'colors': ['colors_check', work / 'colors-home']}[kind]
+        result = run([work / command[0], *command[1:]], allowed=allowed)
+        data = result.stdout
+    if result.returncode:
+        return None
+    digest = hashlib.sha256(data).hexdigest()
+    if not renew and expected.get((kind, path)) != digest:
+        raise RuntimeError('%s, %s: looks different or has no sum; review before --new-sums' % (path, kind))
+    return (kind, path), digest
 
 
 def damaged_fonts(work, number):
@@ -225,8 +217,11 @@ def main():
     if not files:
         print('No sample files found.')
         return 1
-    expected = {}
+    expected, expected_looks = {}, {}
     if not options.new_sums:
+        for line in Path('tests/looks.txt').read_text().splitlines():
+            digest, kind, path = line.split('  ', 2)
+            expected_looks[kind, path] = digest
         for line in Path('tests/saved.txt').read_text().splitlines():
             digest, path = line.split('  ', 1)
             expected[path] = digest
@@ -239,6 +234,7 @@ def main():
         os.environ['TEMP'] = str(work)
         os.environ['HOME'] = str(work)
         os.environ['XDG_CONFIG_HOME'] = str(work)
+        os.environ['TZ'] = 'UTC'
         os.environ['ASAN_OPTIONS'] = 'detect_leaks=1:halt_on_error=1'
         os.environ['UBSAN_OPTIONS'] = 'halt_on_error=1:print_stacktrace=1'
         with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
@@ -271,26 +267,14 @@ def main():
             printing = core + [objects['src', part] for part in ['lines', 'sheets', 'printer'] + PRINT]
             for name in ('print_check', 'pdf_check', 'page_picture'):
                 tasks.append((link_program, (compiler, 'tests/%s.c' % name, work / name, printing)))
-            reference_library = Path('var/build-cpp-050/libep_core.a')
-            has_color_reference = reference_library.exists() and shutil.which('g++')
-            if has_color_reference:
-                tasks.append((run, (['g++', '-std=c++20', '-Iarchive/cpp/src', *FLAGS[1:],
-                                     'tests/breaks_reference.cpp', reference_library,
-                                     '-o', work / 'breaks_reference'],)))
-                tasks.append((run, (['g++', '-std=c++20', '-O1', '-Iarchive/cpp/src', 'tests/page_picture_reference.cpp', reference_library,
-                                     '-o', work / 'page_picture_reference'],)))
-                tasks.append((run, (['g++', '-std=c++20', *FLAGS[1:], 'tests/colors_reference.cpp',
-                                     *[objects['src', part] for part in ('color_math', 'colors', 'memory', 'color_file',
-                                                                       'settings', 'view_file', 'view_settings')],
-                                     reference_library, '-o', work / 'colors_reference'],)))
-            else:
-                print('Skipping C++ colour comparison: local library or g++ is absent.')
+            tasks.append((link_program, (compiler, 'tests/colors_check.c', work / 'colors_check',
+                          [objects['src', part] for part in ('color_math', 'colors', 'memory', 'color_file', 'settings', 'view_file', 'view_settings')])))
             _, failed = pool_run(pool, tasks)
             if failed:
                 return 1
             tasks = [(expect_same, (work / 'breaks_check', []))]
-            if has_color_reference:
-                tasks.append((compare_breaks, (work, files)))
+            looks = [(kind, path) for path in files for kind in ('lines', 'pages', 'drawn')] + [('colors', 'all schemes')]
+            tasks += [(look_sum, (work, number, kind, path, expected_looks, options.new_sums)) for number, (kind, path) in enumerate(looks)]
             randomizer = random.Random(550384)
             for number in range(300):
                 data = bytearray(Path(randomizer.choice(files)).read_bytes())
@@ -308,10 +292,6 @@ def main():
             tasks.append((measure, (work,)))
             tasks += [(pdf, (work, 1000 + number, path, path in expected)) for number, path in enumerate(files)]
             tasks += [(damaged_fonts, (work, number)) for number in range(12)]
-            if has_color_reference:
-                # Others differ on purpose: joined table lines, and frames as in Word.
-                for number, name in enumerate(('REPORT', 'LETTER', 'INVOICE', 'STYLES', 'NEWSLET')):
-                    tasks.append((picture_same, (work, number, 'demos/%s.DOC' % name)))
             tasks += [(saved_sum, (work, number, path, expected, options.new_sums)) for number, path in enumerate(files)]
             pairs = [('demos/HANDBOOK.DOC', 'demos/NEWSLET.DOC', '8'),
                      ('var/samples/word55/NEWS.DOC', 'var/samples/word55/OCTOBER.DOC', '32'),
@@ -340,8 +320,6 @@ def main():
                 tasks.append((window_check, (work, 'demos/SHOPBOOK.DOC', seed, '700')))
             tasks.append((expect_same, (work / 'style_key_check', [])))
             tasks.append((expect_same, (work / 'preferences_check', [work / 'preferences-home'])))
-            if has_color_reference:
-                tasks.append((expect_same, (work / 'colors_reference', [work / 'color-reference-home'])))
             second = 'var/samples/word55/NEWS.DOC' if Path('var/samples/word55/NEWS.DOC').exists() else 'demos/NEWSLET.DOC'
             for room in (0, 5, 20, 40, 60):
                 tasks.append((expect_same, (work / 'edit_check', ['demos/REPORT.DOC', second, str(room), '6', 'full'], room)))
@@ -359,10 +337,13 @@ def main():
             if leftovers:
                 print('Scratch files were not released: ' + ', '.join(map(str, leftovers)))
                 failed = True
-            sums = dict(result for result in results if result is not None)
+            found = dict(result for result in results if result is not None)
+            sums = {path: digest for path, digest in found.items() if isinstance(path, str)}
+            looks = {key: digest for key, digest in found.items() if isinstance(key, tuple)}
             if options.new_sums and not failed:
                 Path('tests/saved.txt').write_text(''.join('%s  %s\n' % (sums[path], path) for path in sorted(sums)))
-                print('Wrote %d saved-file SHA-256 sums.' % len(sums))
+                Path('tests/looks.txt').write_text(''.join('%s  %s  %s\n' % (looks[key], *key) for key in sorted(looks)))
+                print('Wrote %d sums of saved files and %d of looks.' % (len(sums), len(looks)))
             print('%d checks; %.1f seconds; %s.' % (len(tasks), time.monotonic() - started, 'FAILED' if failed else 'passed'))
             return int(failed)
 

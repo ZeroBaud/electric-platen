@@ -1,4 +1,4 @@
-/* Print Preview on a screen that can show dots, converted from ui/graphic_preview.cpp: the pages as they will look on paper. */
+/* Print Preview on a screen that can show dots: the pages as they will look on paper. */
 #include "preview.h"
 #include "graphic_screen.h"
 #include "page_image.h"

@@ -1,4 +1,6 @@
-/* 16-bit BIOS graphics, converted from ui/dos_graphics.cpp; BIOS and VBE 1.2 calls cited there. */
+/* Pictures on DOS. BIOS calls: IBM's video BIOS, interrupt 10h, functions 0, 10h, 11h, 12h and 1Ah.
+   SVGA: VESA BIOS Extension 1.2, functions 4F00h, 4F01h, 4F02h and 4F05h (memory in banks at A000h).
+   16 colors: four planes at A000h, chosen with the sequencer's map mask (port 3C4h, register 2). */
 #include "graphic_screen.h"
 #include "page_image.h"
 #include "dos16.h"
