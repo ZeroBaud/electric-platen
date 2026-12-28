@@ -45,7 +45,7 @@ Not aims: Word for Windows `.doc` files, and a graphical interface that needs a 
 ## The C version
 
 Up to 0.5.0 Electric Platen was a C++ program that took about 2.8 MB with a short document open. It was then converted to C, to
-look and behave the same in far less memory. The C++ version is kept in `archive/cpp` as the reference for that.
+look and behave the same in far less memory. The C++ version is in Git under the tag `v0.5.0`.
 
 Word 5.5 managed with 640 KB because it never loaded the document. This version works the same way.
 
@@ -308,7 +308,9 @@ Memory left free: 52 KB with `REPORT.DOC` open, 44 KB with `SHOPBOOK.DOC`.
   Pages and sheets counted after an edit are compared with those made from nothing.
 - `tests/saved.txt` has a sum for each saved sample. A changed sum means that saving changed. The first ones were made
   from files that had been checked in Word 5.5 itself.
-- Some checks compare with the C++ version, if it is built. Others need Microsoft's sample documents, which
+- `tests/looks.txt` does the same for how documents look: where lines start, what stands where on each page, and the pages as drawn, dot for
+  dot. It also covers the color schemes. The first sums were made when the last comparison with the C++ version had passed.
+- Some checks need Microsoft's sample documents, which
   [aren't in the repository](../tests/samples/word55/README.md).
 - `make measure` builds a DOS program that measures memory and time.
 - GitHub runs `make check` on Linux for every pull request and every push to `main`
