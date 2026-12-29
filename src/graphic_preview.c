@@ -359,7 +359,9 @@ static int use_key(GraphicView *view, uint32_t key) {
 
 /* Prepares the letters and the room for a strip. Returns 0 if there isn't enough memory, or no letters. */
 static int open_image(GraphicView *view) {
+    enum { LAYOUT_BYTES = 16000 };
     PageImageSources sources;
+    void *for_layout;
     char fonts[PATH_ROOM];
     sources.context = view;
     sources.shape = shape_of;
@@ -367,7 +369,10 @@ static int open_image(GraphicView *view) {
     sources.picture_path = path_of;
     printer_font_folder(fonts, sizeof fonts);
     page_image_close(view->image);
+    /* A strip takes what it can get. Laying out the pages must still have room to grow afterwards, or counting them would stop early. */
+    for_layout = memory_resize(NULL, LAYOUT_BYTES);
     view->image = page_image_open(view->width, view->strip_bytes, LETTER_BYTES, fonts, &sources);
+    memory_free(for_layout);
     if (view->image && preview_is_quick()) page_image_quick(view->image);
     return view->image && page_image_rows(view->image) >= graphic_step();
 }
@@ -434,7 +439,7 @@ int graphic_preview(Preview *preview, const char **reason) {
     view->preview = preview;
     do {
         result = open_view(view, mode) ? show_pages(view) : FAILED;
-        page_image_close(view->image);
+        if (view->image) page_image_close(view->image); /* Without a 386 its code must not run. */
         view->image = NULL;
         graphic_close();
         screen_refresh_colors();

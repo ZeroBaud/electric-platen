@@ -73,6 +73,7 @@ An asterisk beside it means there are unsaved document changes.
 The main area starts in Draft view, one column of text with rules between the pages. Press Ctrl+L, or choose
 View > Layout, to see the sheets as they will print: columns side by side, frames, headers, footers and page numbers
 in their places. You can type and edit there too. Ctrl+L goes back, and Electric Platen remembers which view you like.
+On a PC with an 8088 or 8086, Layout view is slow, so Electric Platen always starts in Draft there.
 In both views letters are all as wide as a screen cell, whatever their font and size. Page counts can take a moment to settle in a long document.
 The right scroll bar moves through the document. A horizontal bar appears when the text is too wide.
 

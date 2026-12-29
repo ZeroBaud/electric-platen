@@ -14,4 +14,6 @@ typedef struct {
 /* Returns what went wrong, or NULL; `*was_stopped` is 1 if the user gave up. A file of that name is only replaced once the new
    one is complete. */
 const char *pdf_write(PrintPages *pages, const char *path, const PdfWishes *wishes, int *was_stopped);
+/* Only for a page's list, when it fills the memory: writes what is on it so far. */
+void pdf_play_early(void *context);
 #endif

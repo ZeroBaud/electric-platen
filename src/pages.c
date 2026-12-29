@@ -25,20 +25,12 @@ static PagePoint first_point(void) {
     return point;
 }
 
-/* How many sections end in the document, not counting the last one. */
-static unsigned count_section_ends(const Document *document) {
-    unsigned found = 0;
-    size_t number;
-    for (number = 0; number < document->link_count; ++number) if (document->links[number].kind == SECTION_END) ++found;
-    return found;
-}
-
 /* Remembers what the numbers are for. */
 static void note_document(Pages *pages) {
     const Document *document = document_of(pages);
     pages->length = document->length;
     pages->link_count = document->link_count;
-    pages->section_ends = count_section_ends(document);
+    pages->section_ends = document->section_ends;
 }
 
 /* Forgets where the page numbers get more digits. */
@@ -80,6 +72,13 @@ static int begins_kept(const TextLine *line, int part) {
     return (line->keeps & KEEP_LINES) && part == line->has_notes_rule - rows_above(line);
 }
 
+/* 1 if a key waits while pages are counted in the background. Paragraphs that stay together can fill a page, and on a slow PC the
+   key would have to wait seconds for all their lines. */
+static int is_stopped(Pages *pages) {
+    if (pages->must_stop && !pages->was_stopped && pages->must_stop()) pages->was_stopped = 1;
+    return pages->was_stopped;
+}
+
 /* The rows that must be on one page from this one on, or 1 if they are more than a page has. The row is the first of
    a paragraph that stays together, or the last of one that stays with the next. */
 static int rows_together(Pages *pages, const TextLine *line, int part) {
@@ -92,10 +91,12 @@ static int rows_together(Pages *pages, const TextLine *line, int part) {
             if (present.break_kind) return 1;
             rows += rows_below(&present) - part + 1;
             if (present.last || rows > height) break;
+            if (is_stopped(pages)) return 1;
             present = line_from(&pages->look_ahead, present.next);
         }
         if (rows > height) return 1;
         if (present.final || !present.last || !(present.keeps & KEEP_NEXT)) return rows;
+        if (is_stopped(pages)) return 1;
         present = line_from(&pages->look_ahead, present.next);
         part = -rows_above(&present);
         if (present.has_notes_rule || (present.break_kind && !part)) return rows;
@@ -172,8 +173,11 @@ static int count_over(Pages *pages, PagePoint *point) {
     int tries;
     for (tries = 0; tries < MOST_TRIES; ++tries) {
         *point = before;
+        uint32_t passed;
         line = line_from(&pages->breaker, before.place);
-        if (!correct_long_pages(pages, &line, pass_line(pages, &line, point))) break;
+        passed = pass_line(pages, &line, point);
+        if (pages->was_stopped) { *point = before; return 0; }
+        if (!correct_long_pages(pages, &line, passed)) break;
         if (pages->has_fields) pages->has_moved = 1;
     }
     return line.final;
@@ -252,6 +256,7 @@ static void count_line(Pages *pages) {
     }
     ++pages->lines_since;
     is_last = count_over(pages, &pages->reached);
+    if (pages->was_stopped) { --pages->lines_since; return; }
     if (notice_fields(pages) || !is_last) return;
     pages->is_settled = 1;
     pages->total = pages->reached.page;
@@ -259,7 +264,9 @@ static void count_line(Pages *pages) {
 }
 
 void pages_count(Pages *pages, int lines) {
-    while (lines-- > 0 && !pages->is_settled) count_line(pages);
+    pages->was_stopped = 0;
+    while (lines-- > 0 && !pages->is_settled && !pages->was_stopped) count_line(pages);
+    pages->was_stopped = 0;
 }
 
 /* How many of the known points are at or before a place. */
@@ -306,7 +313,7 @@ int pages_find(Pages *pages, const TextLine *line, int part, PagePoint *point) {
 static int sections_changed(const Pages *pages, uint32_t from, uint32_t to) {
     const Document *document = document_of(pages);
     size_t number = first_link_from(document, from + 1);
-    if (count_section_ends(document) != pages->section_ends) return 1;
+    if (document->section_ends != pages->section_ends) return 1;
     for (; number < document->link_count && document->links[number].place <= to; ++number)
         if (document->links[number].kind == SECTION_END) return 1;
     return 0;
@@ -335,7 +342,12 @@ static uint32_t dependent_start(Pages *pages, uint32_t start) {
 /* The count is still right up to the returned place. */
 static uint32_t unchanged_until(Pages *pages, uint32_t from, int is_typing) {
     TextReader *text = &pages->breaker.text;
-    const uint32_t start = paragraph_start_near(text, from, FAR_BACK);
+    uint32_t start;
+    if (is_typing && pages->has_typed && from >= pages->typed_start && from <= pages->typed_at + 1) start = pages->typed_start;
+    else start = paragraph_start_near(text, from, FAR_BACK);
+    pages->has_typed = is_typing && start != NOT_NEAR && text_byte(text, from) >= ' '; /* A typed break would start another paragraph. */
+    pages->typed_at = from;
+    pages->typed_start = start;
     if (is_typing && (start == NOT_NEAR || !(paragraph_shape(&pages->breaker, format_of_paragraph(text, from))->keeps & KEEP_LINES))) {
         const uint32_t safe = from > READ_AHEAD ? from - READ_AHEAD : 0;
         return start != NOT_NEAR && start > safe ? start : safe;

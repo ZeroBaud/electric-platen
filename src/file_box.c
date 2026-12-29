@@ -75,6 +75,9 @@ typedef struct {
     int focus;                /* The field, list or button that the keys go to. */
     int selected[2], first[2]; /* In the list of folders and that of files: the marked row, and the first one in sight. */
     int list_height, width, top, left;
+    int drawn_first[2], drawn_selected[2], drawn_focus, drawn_type; /* What the screen shows. */
+    const char *drawn_error;
+    int must_draw;            /* 1 if the whole box must be drawn. */
     int year, month, day;     /* Today. */
     size_t cursor;            /* In bytes of the name. */
 } FileBox;
@@ -224,6 +227,7 @@ static int navigate(FileBox *box, const char *destination, const char *child) {
         strcpy(box->error_text, "Cannot read folder: ");
         strncat(box->error_text, strerror(problem), PATH_ROOM - strlen(box->error_text) - 1);
         box->error = box->error_text;
+        box->must_draw = 1; /* The same text may stand for another error. */
         return 0;
     }
     list_sort(&draft);
@@ -236,6 +240,7 @@ static int navigate(FileBox *box, const char *destination, const char *child) {
     box->first[0] = box->selected[0];
     list_free(&box->list);
     box->list = draft;
+    box->must_draw = 1;
     strcpy(box->folder, box->work);
     strcpy(last_folder, box->folder);
     box->error = draft.limited ? "Not enough memory: showing only the entries that fit." : "";
@@ -332,40 +337,46 @@ static void date_draw(const FileBox *box, const FileRecord *record, int row, int
     screen_write(row, column, label, strlen(label), colors);
 }
 
-/* Draw one column with the C++ label, rim, markers, selection, and metadata positions. */
-static void column_draw(FileBox *box, int side, int left, int width) {
-    int count = side ? box->list.count - box->list.folders : box->list.folders;
-    int first = box->first[side], selected = box->selected[side], row;
-    int focused = box->focus == (side ? FILE_FOCUS : FOLDER_FOCUS), top = box->top + 7;
-    label_draw(top - 2, left + 1, side ? "&Files" : "Fol&ders", COLOR_BOX);
-    well_draw(top, left + 1, box->list_height, width - 2, count, first);
-    for (row = 0; row < box->list_height && first + row < count; ++row) {
-        const FileRecord *record = &box->list.records[(side ? box->list.folders : 0) + first + row];
-        const char *name = box->list.names + record->name;
-        int chosen = first + row == selected;
-        Colors colors = color_for(chosen && focused ? COLOR_BOX_CHOSEN : COLOR_FIELD);
-        Colors details;
-        if (chosen && focused) screen_fill(top + row, left + 1, width - (count > box->list_height ? 3 : 2), ' ', colors);
-        else if (chosen) colors |= LOOK_UNDERLINE << LOOK_SHIFT;
-        details = chosen ? colors : color_for(COLOR_FIELD_SOFT);
-        if (side) {
-            name_draw(top + row, left + 2, name, width - 26, 0, colors);
-            size_draw(top + row, left + width - 19, record->bytes, details);
-            date_draw(box, record, top + row, left + width - 17, details);
-        } else if (record->kind == ENTRY_SEPARATOR) {
-            screen_fill(top + row, left + 2, width - 5 < 17 ? width - 5 : 17, 0x2500, colors);
-        } else {
-            uint32_t mark = record->kind == ENTRY_UP ? 0x2191 : !strcmp(name, "Home") ? 0x2302 :
-                            record->kind == ENTRY_PLACE ? 0x25CA : (DOS_NAMES ? 0x25A0 : 0x25AA);
-            /* Count the mark and following space as part of the shortened label. */
-            int available = width - 7;
-            Colors tint = chosen ? colors : color_for(record->kind == ENTRY_UP || record->kind == ENTRY_PLACE ? COLOR_FIELD_ACCENT : COLOR_FIELD_ICON);
-            screen_letter(top + row, left + 2, mark, tint);
-            screen_letter(top + row, left + 3, ' ', colors);
-            name_draw(top + row, left + 4, record->kind == ENTRY_UP ? "Up one level" : name, available, 0, colors);
-        }
+/* Where a list's column begins, and how wide it is. */
+static int column_left(const FileBox *box, int side) { return box->left + (side ? (box->width - 6) * 3 / 8 + 4 : 2); }
+static int column_width(const FileBox *box, int side) { return side ? box->width - (box->width - 6) * 3 / 8 - 6 : (box->width - 6) * 3 / 8; }
+/* How many entries a list has. */
+static int entry_count(const FileBox *box, int side) { return side ? box->list.count - box->list.folders : box->list.folders; }
+
+/* Draw one entry of a list if it is in sight. `is_drawn` is 1 if something stands there that must go. */
+static void entry_draw(const FileBox *box, int side, int number, int is_drawn) {
+    const int left = column_left(box, side), width = column_width(box, side), row = box->top + 7 + number - box->first[side];
+    const int is_chosen = number == box->selected[side], has_focus = box->focus == (side ? FILE_FOCUS : FOLDER_FOCUS);
+    const FileRecord *record = &box->list.records[(side ? box->list.folders : 0) + number];
+    const char *name = box->list.names + record->name;
+    Colors colors = color_for(is_chosen && has_focus ? COLOR_BOX_CHOSEN : COLOR_FIELD), details;
+    if (number < box->first[side] || number >= box->first[side] + box->list_height || number >= entry_count(box, side)) return;
+    if (is_drawn || (is_chosen && has_focus)) screen_fill(row, left + 1, width - (entry_count(box, side) > box->list_height ? 3 : 2), ' ', colors);
+    if (is_chosen && !has_focus) colors |= LOOK_UNDERLINE << LOOK_SHIFT;
+    details = is_chosen ? colors : color_for(COLOR_FIELD_SOFT);
+    if (side) {
+        name_draw(row, left + 2, name, width - 26, 0, colors);
+        size_draw(row, left + width - 19, record->bytes, details);
+        date_draw(box, record, row, left + width - 17, details);
+    } else if (record->kind == ENTRY_SEPARATOR) {
+        screen_fill(row, left + 2, width - 5 < 17 ? width - 5 : 17, 0x2500, colors);
+    } else {
+        const uint32_t mark = record->kind == ENTRY_UP ? 0x2191 : !strcmp(name, "Home") ? 0x2302 :
+                              record->kind == ENTRY_PLACE ? 0x25CA : (DOS_NAMES ? 0x25A0 : 0x25AA);
+        const Colors tint = is_chosen ? colors : color_for(record->kind == ENTRY_UP || record->kind == ENTRY_PLACE ? COLOR_FIELD_ACCENT : COLOR_FIELD_ICON);
+        screen_letter(row, left + 2, mark, tint);
+        screen_letter(row, left + 3, ' ', colors);
+        name_draw(row, left + 4, record->kind == ENTRY_UP ? "Up one level" : name, width - 7, 0, colors); /* The mark and a space take room too. */
     }
-    if (!count) screen_write(top, left + 2, "(no matching files)", (size_t)(width - 4 < 19 ? width - 4 : 19), color_for(COLOR_FIELD));
+}
+
+/* Draw a list with its frame and scroll bar. */
+static void list_draw(const FileBox *box, int side) {
+    const int left = column_left(box, side), width = column_width(box, side), count = entry_count(box, side);
+    int row;
+    well_draw(box->top + 7, left + 1, box->list_height, width - 2, count, box->first[side]);
+    for (row = 0; row < box->list_height; ++row) entry_draw(box, side, box->first[side] + row, 0);
+    if (!count) screen_write(box->top + 7, left + 2, "(no matching files)", (size_t)(width - 4 < 19 ? width - 4 : 19), color_for(COLOR_FIELD));
 }
 
 /* Find the previous native letter boundary. */
@@ -406,11 +417,9 @@ static void path_draw(FileBox *box) {
 /* Paint the horizontally scrolling name and return the cursor's visible column. */
 static int name_area_draw(FileBox *box) {
     int column, cursor_column = 0, field_width = box->width - 19;
-    box->name_first = 0;
-    control_place(NAME_CONTROL, box->top + 2, box->left + 15, field_width);
     size_t first = 0, size, place;
-    label_draw(box->top + 2, box->left + 3, "File &name", COLOR_BOX);
-    well_draw(box->top + 2, box->left + 14, 1, box->width - 17, 0, 0);
+    box->name_first = 0;
+    screen_fill(box->top + 2, box->left + 14, box->width - 17, ' ', color_entry(COLOR_FIELD));
     for (place = 0; place < box->cursor; place += size) { name_letter(box->name, place, &size); ++cursor_column; }
     while (cursor_column >= field_width) {
         name_letter(box->name, first, &size);
@@ -421,9 +430,16 @@ static int name_area_draw(FileBox *box) {
     place = first; column = 0;
     while (box->name[place] && column < field_width) {
         uint32_t letter = name_letter(box->name, place, &size);
-        screen_letter(box->top + 2, box->left + 15 + column++, letter, color_for(COLOR_FIELD)); place += size;
+        screen_letter(box->top + 2, box->left + 15 + column++, letter, color_entry(COLOR_FIELD)); place += size;
     }
     return cursor_column;
+}
+
+/* Paint the name and put the cursor in it while keys go there. */
+static void show_name(FileBox *box) {
+    const int column = name_area_draw(box);
+    screen_cursor(box->focus == NAME_FOCUS ? box->top + 2 : -1, box->left + 15 + column);
+    screen_show();
 }
 
 /* Keep format choices in their own row so other kinds can add options later. */
@@ -445,7 +461,7 @@ static void type_area_draw(const FileBox *box) {
 /* Paint the field, independent columns, format choices, error line, and shared buttons. */
 static void box_draw(FileBox *box) {
     const char *buttons[2];
-    int rows, columns, height, folder_width, cursor_column;
+    int rows, columns, height, side;
     buttons[0] = box->kind->accept;
     buttons[1] = "Cancel";
     folder_today(&box->year, &box->month, &box->day);
@@ -458,19 +474,48 @@ static void box_draw(FileBox *box) {
     box->top = rows > height ? (rows - height) / 2 : 0;
     box->left = (columns - box->width) / 2;
     panel_draw(box->top, box->left, height, box->width, box->kind->title);
-    cursor_column = name_area_draw(box);
+    control_place(NAME_CONTROL, box->top + 2, box->left + 15, box->width - 19);
+    label_draw(box->top + 2, box->left + 3, "File &name", COLOR_BOX);
+    well_draw(box->top + 2, box->left + 14, 1, box->width - 17, 0, 0);
     screen_write(box->top + 3, box->left + 3, "Folder", 6, color_for(COLOR_BOX));
     path_draw(box);
-    folder_width = (box->width - 6) * 3 / 8;
-    column_draw(box, 0, box->left + 2, folder_width);
-    column_draw(box, 1, box->left + folder_width + 4, box->width - folder_width - 6);
+    for (side = 0; side < 2; ++side) {
+        label_draw(box->top + 5, column_left(box, side) + 1, side ? "&Files" : "Fol&ders", COLOR_BOX);
+        list_draw(box, side);
+    }
     screen_write(box->top + 5, box->left + box->width - 26, "Size   Changed", 14, color_for(COLOR_BOX));
     type_area_draw(box);
     screen_fill(box->top + height - 4, box->left + 1, box->width - 2, 0x2500, color_for(COLOR_EDGE_DARK));
     buttons_draw(box->top + height - 3, box->left, box->width, buttons, 2, box->focus - ACCEPT_FOCUS);
     hint_draw(*box->error ? box->error : box->kind->hint);
-    screen_cursor(box->focus == NAME_FOCUS ? box->top + 2 : -1, box->left + 15 + cursor_column);
-    screen_show();
+    show_name(box);
+}
+
+/* Remember what a drawing shows, to compare it with what the next one has to show. */
+static void note_drawn(FileBox *box) {
+    memcpy(box->drawn_first, box->first, sizeof box->first);
+    memcpy(box->drawn_selected, box->selected, sizeof box->selected);
+    box->drawn_focus = box->focus;
+    box->drawn_type = box->type;
+    box->drawn_error = box->error;
+    box->must_draw = 0;
+}
+
+/* Draw what a key changed. In a list that is mostly the name and two entries, and a slow PC takes long to draw the whole box. */
+static void changes_draw(FileBox *box) {
+    int side;
+    if (box->must_draw || box->focus != box->drawn_focus || box->type != box->drawn_type || box->error != box->drawn_error) box_draw(box);
+    else {
+        for (side = 0; side < 2; ++side) {
+            if (box->first[side] != box->drawn_first[side]) list_draw(box, side);
+            else if (box->selected[side] != box->drawn_selected[side]) {
+                entry_draw(box, side, box->drawn_selected[side], 1);
+                entry_draw(box, side, box->selected[side], 1);
+            }
+        }
+        show_name(box);
+    }
+    note_drawn(box);
 }
 
 /* Replace only recognized endings, or add a missing ending on final acceptance. */
@@ -700,14 +745,15 @@ static int box_mouse(FileBox *box) {
 /* Run the common six-control keyboard policy without redrawing the backdrop per key. */
 static int box_run(FileBox *box, const Backdrop *backdrop, char *path) {
     backdrop->draw(backdrop->context);
+    box->must_draw = 1;
     for (;;) {
         uint32_t key;
         int action, clicked = -1;
-        box_draw(box);
+        changes_draw(box);
         do key = screen_key(); while (key == KEY_MOUSE && (clicked = box_mouse(box)) < 0);
         if (key == KEY_MOUSE && !clicked) continue;
         if (key == KEY_MOUSE) key = 13;
-        if (key == KEY_RESIZED) { backdrop->draw(backdrop->context); continue; }
+        if (key == KEY_RESIZED) { backdrop->draw(backdrop->context); box->must_draw = 1; continue; }
         action = dialog_action(key, box->focus <= FILE_FOCUS, box->focus >= ACCEPT_FOCUS);
         if (action == ACTION_CANCEL || (action == ACTION_ACCEPT && box->focus == CANCEL_FOCUS)) return 0;
         if (action == ACTION_ACCEPT) { if (accept_file(box, path)) return 1; continue; }

@@ -31,8 +31,16 @@ void screen_fill(int row, int column, int count, uint32_t letter, Colors colors)
 void screen_shade(int row, int column, int count, int percent);
 void screen_recolor(int row, int column, int count, Colors colors); /* Leaves the letters as they are. */
 void screen_cursor(int row, int column); /* A negative row hides it. */
+/* Moves a rectangle by rows; returns 0 when the caller must repaint it. */
+int screen_move_rows(int top, int left, int height, int width, int distance);
+/* At the cursor, moves the rest of the line to the right, up to but not into a column, and puts a letter there in its neighbour's
+   colors. In a full line the last one is lost. Only until the line is drawn anew, which takes a slow PC a while. Returns 0 if it
+   can't, as always on Linux. */
+int screen_insert(int behind, uint32_t letter);
 void screen_show(void);  /* Makes everything written since the last time visible. */
 int screen_key_waiting(void); /* 1 if screen_key() won't have to wait. */
+int screen_is_slow(void);     /* 1 on a PC with an 8088 or 8086, for which Layout view is a lot of work. */
+unsigned screen_ticks(void); /* A clock with 18 ticks a second, to notice a slow PC. It stands still on Linux. */
 int screen_key_within(int tenths); /* Waits for a key for some tenths of a second. 1 if there is one for screen_key(). */
 uint32_t screen_key(void); /* Waits for a key without keeping the processor busy. */
 #endif

@@ -47,12 +47,15 @@ typedef struct {
 } TextLine;
 
 enum { LONG_PAGES = 4 };
+enum { CLOCK_DATE = 1, CLOCK_TIME = 2 };
 
 /* How the letters from one place to another look on paper. */
 typedef struct {
-    uint32_t from, until;
-    int font, half_points;
-    uint8_t bold, italic, capitals, small_capitals, is_hidden;
+    uint32_t from, until; /* Text stretch; forgotten before each paragraph. */
+    unsigned shown; /* Shown letter format whose properties are below. */
+    uint8_t has_properties; /* Decoded properties survive paragraphs, but lines_begin clears them. */
+    int font, half_points; /* Printer font and size. */
+    uint8_t bold, italic, capitals, small_capitals, is_hidden; /* Decoded letter properties. */
 } PaperLook;
 
 /* Good until the document changes; then begin again. */
@@ -61,9 +64,6 @@ typedef struct {
     uint32_t expected;       /* The line that follows the one found last, */
     int is_same_paragraph;   /* if this is 1: that is in the same paragraph, */
     unsigned format;         /* with this format. */
-    ParagraphShape shape;    /* What `shaped` means. */
-    unsigned shaped;
-    int is_shaped;
     uint32_t section_from, section_until; /* The section found last, and its size. */
     int section_width, section_height;
     int tab_columns;         /* Between the usual tab stops. */
@@ -73,16 +73,26 @@ typedef struct {
     const uint32_t *long_pages;
     int has_page_field;      /* 1 once a line with a page's number was found. */
     char field[20];          /* The value of the field asked for last. */
+    /* How far footnotes are counted: all links before `note_link`, with so many notes in all and in the last section; */
+    size_t note_link;
+    unsigned note_order, note_found;
+    uint32_t text_place;     /* and up to this place, all links before `text_link`, with so many notes' texts. */
+    size_t text_link;
+    unsigned text_count;
     int uses_screen_breaks;  /* 1 while Layout view asks for lines beside other text, which longer ones would cover. */
     int breaks_as_printed;   /* 1 if the paragraph found last is one whose lines can break as the printer will. */
     /* For print_pages.c: 1 if hidden text is left out. Then all columns are of `unit` twips each: 1 if letters have the
        printer's own widths, or else a screen's column. */
     int is_paper, unit;
     int shows_hidden;        /* 1 in a paragraph with a picture, whose link is hidden text. */
-    PaperLook look;
+    PaperLook look; /* Most recent stretch, reset before each paragraph. */
+    PaperLook recent_looks[7]; /* Stretches of this paragraph and decoded formats until lines_begin. */
+    unsigned next_look; /* Next earlier stretch to replace; reset with look. */
+    uint8_t clock_fields;    /* CLOCK_ bits: the date or the time was asked for. */
     int layout_width;        /* In Layout view the columns that the next lines may take, and then `page` is their page. 0 in Draft. */
 } LineBreaker;
 
+void lines_remember(LineBreaker *breaker); /* Clears and enables the Draft window cache. */
 void lines_begin(LineBreaker *breaker, const Document *document); /* For the screen. */
 void lines_begin_paper(LineBreaker *breaker, const Document *document, int unit); /* The same for print_pages.c. */
 int widest_section(const Document *document); /* In columns. */

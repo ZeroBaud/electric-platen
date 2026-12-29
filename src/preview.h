@@ -11,7 +11,8 @@ typedef struct {
     uint32_t *tops;        /* The rows of all papers before each page, and behind the last one: one more than there are pages. */
     size_t tops_room;
     unsigned count;        /* How many pages were counted. The rest are, while nothing else is to be done. */
-    int is_counted;        /* 1 when that is all of them. */
+    int is_counted;        /* 1 when that is all of them, */
+    int is_cut_short;      /* or all that there was memory for. */
     unsigned first_page;   /* The one with the cursor. */
     int32_t widest, highest; /* The largest paper in each direction, in twips. */
 } Preview;

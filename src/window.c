@@ -28,21 +28,36 @@ static Window *asking_window; /* The one that asks for a missing disk. */
 
 /* ---- Finding the lines ---- */
 
+/* Notes an edit for the printed pages that were worked out ahead. It is followed later, together with those after it. */
+static void note_for_paper(KeptSheets *kept, uint32_t from, uint32_t behind) {
+    if (!kept->has_edits || from < kept->from) kept->from = from;
+    if (!kept->has_edits || behind < kept->behind) kept->behind = behind;
+    kept->has_edits = 1;
+    kept->is_useless = 0;
+}
+
 /* Starts line breaking again, after the text or its formats have changed. If only letters inside one paragraph came
    or went, fewer lines have to be counted again. */
 static void begin_lines(Window *window, int is_typing) {
     uint32_t from, behind;
+    PagePoint asked;
+    window->is_above_right = 0;
     lines_begin(&window->breaker, &window->editor->document);
+    lines_remember(&window->breaker);
     window->breaker.long_pages = window->pages.long_pages;
     if (!edit_changes(window->editor, &from, &behind)) return;
+    note_for_paper(&window->kept_pages, from, behind);
+    asked = window->pages.asked;
     pages_edited(&window->pages, from, behind, is_typing);
+    window->is_above_right = is_typing && !memcmp(&asked, &window->pages.asked, sizeof asked) && !window->pages.has_moved;
     if (window->layout) layout_edited(window, from, behind, is_typing);
 }
 
 /* Makes the window draw all its rows anew. */
 static void forget_rows(Window *window) {
     int number;
-    for (number = 0; number <= window->row_count; ++number) window->rows[number].is_known = window->rows[number].is_typed_in = 0;
+    lines_remember(&window->breaker);
+    for (number = 0; number <= window->row_count; ++number) window->rows[number].is_known = window->rows[number].is_typed_in = window->rows[number].is_text_right = 0;
 }
 
 /* Finds the lines again if page numbers got more or fewer digits. */
@@ -97,8 +112,13 @@ static void set_row(Row *row, const TextLine *line, int part, int is_page_rule, 
         row->is_apart = !row->is_apart;
         row->painted_at = -1;
     }
-    if (row->is_known && row->part == part && row->is_page_rule == is_page_rule && row->page == point->page &&
-        !memcmp(&row->line, line, sizeof *line)) return;
+    if ((row->is_known || row->is_text_right) && row->part == part && row->is_page_rule == is_page_rule && row->page == point->page && !row->is_empty &&
+        !memcmp(&row->line, line, sizeof *line)) {
+        row->is_text_right = 0;
+        row->is_known = 1;
+        return;
+    }
+    row->is_text_right = 0;
     if (row->is_page_rule || is_page_rule || row->is_empty || !is_same_space(row, line, part)) row->painted_at = -1;
     row->is_typed_in = 0;
     row->line = *line;
@@ -128,16 +148,35 @@ static int is_settled_row(const Row *row, uint32_t start, const PagePoint *point
         point->page && row->page == point->page && row->page_line == point->used + 1u && (int)point->used < row->line.page_height;
 }
 
+/* After a typed letter, the row from which on lines must be looked at: all above are what they were. Else 0. */
+static int first_changed_row(Window *window) {
+    const Row *rows = window->rows;
+    int number;
+    if (!window->is_typing || !window->pages_known || !window->is_above_right || rows[0].line.start != window->top || rows[0].part != window->top_part) return 0;
+    for (number = 0; number < window->row_count && rows[number].is_known && !rows[number].is_empty; ++number) {}
+    if (!number || number == window->row_count || rows[number].is_empty || !rows[number].starts_line || rows[number - 1].is_page_rule ||
+        rows[number - 1].line.next != rows[number].line.start) return 0;
+    /* Whether a paragraph that stays together fits on its page depends on all its lines. */
+    return paragraph_shape(&window->breaker, rows[number].line.format)->keeps & KEEP_LINES ? 0 : number;
+}
+
 /* Finds the lines of all rows from the top one, keeping those that are known, and their pages. */
 static void lay_out(Window *window) {
     uint32_t start = window->top;
     int number, part = window->top_part, is_new_line = 1, is_behind_end = 0, is_entered = 0;
-    PagePoint point;
+    PagePoint point, before;
     TextLine line;
     memset(&point, 0, sizeof point);
-    for (number = 0; number < window->row_count; ++number) {
+    number = first_changed_row(window);
+    if (number) {
+        start = window->rows[number].line.start;
+        point = window->rows[number].before;
+    }
+    for (; number < window->row_count; ++number) {
         Row *row = &window->rows[number];
+        const int starts_line = is_new_line;
         int is_rule = 0;
+        before = point;
         if (is_behind_end) { empty_row(row); continue; }
         /* A letter seldom changes anything below its own line. */
         if (window->is_typing && number && is_new_line && window->pages_known && is_settled_row(row, start, &point) &&
@@ -160,6 +199,8 @@ static void lay_out(Window *window) {
         if (!number) window->top_is_rule = is_rule = is_rule && window->top_is_rule;
         set_row(row, &line, part, is_rule, &point);
         row->is_empty = 0;
+        row->before = before;
+        row->starts_line = starts_line;
         is_entered = is_rule;
         is_new_line = !is_rule && part == rows_below(&line);
         is_behind_end = is_new_line && line.final;
@@ -429,14 +470,38 @@ void select_in_row(Row *row, uint32_t from, uint32_t to) {
     row->selected_mark = mark;
 }
 
+/* Moves rows that are on the screen already to their new places. Those that stay, like the ones above a new line, aren't touched. */
+static void move_painted_rows(Window *window) {
+    const int width = window->width - (view_settings.window_borders || view_settings.vertical_scroll);
+    Row *rows = window->rows;
+    int first, behind, number;
+    for (first = 0; first < window->row_count; first = behind) {
+        const int old = rows[first].painted_at, distance = first - old;
+        int top, bottom;
+        behind = first + 1;
+        if (old < 0 || !distance) continue;
+        while (behind < window->row_count && rows[behind].painted_at == behind - distance) ++behind;
+        top = distance > 0 ? old : first;
+        bottom = distance > 0 ? behind : behind - distance;
+        if (!screen_move_rows(window->text_top + top, 0, bottom - top, width, distance)) return;
+        /* What was painted where they are now is gone. */
+        for (number = 0; number < window->row_count; ++number)
+            if (rows[number].painted_at >= first && rows[number].painted_at < behind) rows[number].painted_at = -1;
+        for (number = first; number < behind; ++number) rows[number].painted_at = number;
+    }
+}
+
 /* Paints the rows that have changed. */
 static void paint_rows(Window *window) {
     uint32_t from, to;
     int number;
     selection_range(window, &from, &to);
+    if (from < to || window->shows_selection)
+        for (number = 0; number < window->row_count; ++number) select_in_row(&window->rows[number], from, to);
+    window->shows_selection = from < to;
+    move_painted_rows(window);
     for (number = 0; number < window->row_count; ++number) {
         Row *row = &window->rows[number];
-        select_in_row(row, from, to);
         if (row->painted_at != number) paint_row(window, row, window->text_top + number);
         row->painted_at = number;
     }
@@ -479,22 +544,26 @@ static void find_rows(Window *window) {
     } while (window->pages.has_moved && ++tries < 4);
 }
 
+static void follow_letters(Window *window);
+
 /* Puts everything on the screen, and the cursor in its place. */
 static void draw_window(Window *window) {
     int column, place, row;
+    if (window->is_undrawn) follow_letters(window);
     if (window->layout) layout_find_cursor(window); else find_rows(window);
     window->is_typing = 0;
     if (printer_breaks_active()) follow_long_lines(window);
     column = column_of(window, &window->rows[window->cursor_row].line, window->cursor);
     place = window->line_left + column;
     if (!window->is_scrolled) show_cursor_column(window, place);
-    paint_ribbon(window);
+    if (!window->has_typed_letter || window->shown_letters < 0) paint_ribbon(window);
     paint_title(window);
     paint_ruler(window);
     if (window->layout) layout_paint(window); else paint_rows(window);
     paint_scroll_bars(window);
     paint_status(window, column);
     paint_message(window, window->message ? window->message : window->layout ? layout_message : usual_message);
+    window->has_typed_letter = 0;
     place -= window->first_column;
     row = window->layout ? layout_cursor_row(window) : window->cursor_row < window->row_count ? window->text_top + window->cursor_row : -1;
     screen_cursor(place >= 0 && place < window->text_width ? row : -1, window->text_left + place);
@@ -558,6 +627,7 @@ void show_from_start(Window *window) {
     window->top_part = -32767; /* From its first row, whatever that is. */
     window->top_is_rule = 0;
     pages_begin(&window->pages, &window->editor->document);
+    window->kept_pages.is_valid = window->kept_pages.is_useless = 0;
     window->is_selecting = window->first_column = window->is_scrolled = window->overflow = 0;
     window->wanted_column = -1;
     if (window->layout) layout_restart(window);
@@ -566,6 +636,13 @@ void show_from_start(Window *window) {
 
 /* Switches between Draft and Layout view. */
 static void switch_view(Window *window) {
+    static const char slow_message[] = "Layout is slow on this PC. Ctrl+L returns to Draft.";
+    const int warns = !window->layout && screen_is_slow();
+    if (warns) { /* At once, as working out and drawing the page takes seconds. */
+        window->message = slow_message;
+        paint_message(window, slow_message);
+        screen_show();
+    }
     if (window->layout) layout_end(window);
     else if (!layout_begin(window)) { window->message = "There isn't enough memory for Layout view."; return; }
     window->wanted_column = -1;
@@ -743,14 +820,27 @@ static int is_cursor_key(uint32_t key) {
 
 /* ---- Editing ---- */
 
-/* Forgets the rows of the line before a row's own. */
-static void forget_line_before(Window *window, int number) {
-    const uint32_t start = window->rows[number].line.start;
-    uint32_t before;
-    while (number && window->rows[number - 1].line.start == start) --number;
-    if (!number) return;
-    before = window->rows[number - 1].line.start;
-    while (number && window->rows[number - 1].line.start == before) window->rows[--number].is_known = 0;
+/* Forgets the rows of the line before a row's own. What stands behind a right or centered tab can go on in the next lines and
+   moves with them, so with tabs all the paragraph's lines before it are forgotten. */
+static void forget_lines_before(Window *window, int number, int has_tabs) {
+    Row *rows = window->rows;
+    do {
+        const uint32_t start = rows[number].line.start;
+        uint32_t before;
+        while (number && rows[number - 1].line.start == start) --number;
+        if (!number || (has_tabs && rows[number - 1].line.last)) return;
+        before = rows[number - 1].line.start;
+        while (number && rows[number - 1].line.start == before) {
+            rows[--number].is_known = 0;
+            rows[number].is_text_right = !has_tabs;
+        }
+    } while (has_tabs);
+}
+
+/* 1 if the paragraph around a place has tab stops of its own. */
+int paragraph_has_tabs(Window *window, uint32_t place) {
+    LineBreaker *breaker = &window->breaker;
+    return paragraph_shape(breaker, format_of_paragraph(&breaker->text, place))->tab_count > 0;
 }
 
 /* 1 if a frame is visible. Whether it goes on in the next paragraph depends on both. */
@@ -771,12 +861,13 @@ static uint32_t second_line(const Window *window) {
 
 /* Keeps the rows that an edit at `place` leaves alone, so that typing works out and draws little. `added` is
    how many bytes the text grew by. If a mark came or went, all of the paragraphs around it may look different. */
-static void shift_rows(Window *window, uint32_t place, int added, int is_mark) {
+static void shift_rows(Window *window, uint32_t place, int added, int is_mark, int has_tabs) {
     int number, touched = 0, start = 0;
     for (number = 0; number < window->row_count && !window->rows[number].is_empty; ++number) {
         Row *row = &window->rows[number];
         TextLine *line = &row->line;
-        const int is_touched = line->start <= place && line->next >= place;
+        /* If the mark just above the window goes, the first visible line belongs to the paragraph before. */
+        const int is_touched = (line->start <= place && line->next >= place) || (is_mark && added < 0 && line->start == place + 2);
         if (line->start > place) {
             line->start += (uint32_t)(int32_t)added;
             line->end += (uint32_t)(int32_t)added;
@@ -786,12 +877,13 @@ static void shift_rows(Window *window, uint32_t place, int added, int is_mark) {
                 line->stretch_to += (uint32_t)(int32_t)added;
             }
         }
-        if (is_touched && is_mark) for (; start < number; ++start) window->rows[start].is_known = 0;
+        /* A mark that goes gives the lines before it the next paragraph's format. A new one leaves them alone. */
+        if (is_touched && is_mark && added < 0) for (; start < number; ++start) window->rows[start].is_known = 0;
         if (is_touched) {
-            /* A word may also go back to the line before. */
             row->is_known = 0;
             row->is_typed_in = !is_mark;
-            if (!touched) forget_line_before(window, number);
+            /* A word may also go back to the line before. */
+            if (!touched && (!window->has_typed_letter || place <= line->start || has_tabs)) forget_lines_before(window, number, has_tabs);
             touched = 1;
         } else if (touched && is_mark) row->is_known = 0;
         if (!line->last) continue;
@@ -800,25 +892,26 @@ static void shift_rows(Window *window, uint32_t place, int added, int is_mark) {
     }
 }
 
-/* Makes the rows fit the text after an edit. If that was one letter or mark, `place` says where. */
-static void follow_edit(Window *window, uint32_t old_length, int is_simple, uint32_t place) {
+/* Makes the rows fit the text after an edit. If that was one letter or mark, or several letters typed in a row, `place` says where. */
+static void follow_edit(Window *window, uint32_t old_length, int is_simple, uint32_t place, int is_letters) {
     const uint32_t length = window->editor->document.length, old_top = window->top;
     const int added = (int)(int32_t)(length - old_length);
-    const int is_mark = added == 2 || added == -2;
+    const int is_mark = !is_letters && (added == 2 || added == -2), is_typing = is_letters || (is_simple && (added == 1 || added == -1));
     const uint32_t second = second_line(window);
     if (window->layout) {
-        begin_lines(window, is_simple && !is_mark && (added == 1 || added == -1));
+        begin_lines(window, is_typing);
         if (!is_simple && !arrange_window(window)) window->message = "There isn't enough memory for that.";
         return;
     }
     if (!is_simple && widest_section(&window->editor->document) != window->page_width && !arrange_window(window)) window->message = "There isn't enough memory for that.";
-    begin_lines(window, is_simple && !is_mark && (added == 1 || added == -1));
+    begin_lines(window, is_typing);
     if (is_mark && shows_frame(window)) is_simple = 0;
-    if (!is_simple || (!is_mark && added != 1 && added != -1)) forget_rows(window);
+    if (!is_simple || (!is_mark && !is_typing)) forget_rows(window);
     else {
-        shift_rows(window, place, added, is_mark);
+        const int has_tabs = paragraph_has_tabs(window, place);
+        shift_rows(window, place, added, is_mark, has_tabs);
         window->is_typing = !is_mark;
-        if (!is_mark && second && place > second) return; /* The first line can't start elsewhere now. */
+        if ((!is_mark || added > 0) && !has_tabs && second && place > second) return; /* The first line can't start elsewhere now. */
         if (window->top > place) window->top += (uint32_t)(int32_t)added;
     }
     if (window->top > window->cursor) window->top = window->cursor;
@@ -826,10 +919,16 @@ static void follow_edit(Window *window, uint32_t old_length, int is_simple, uint
     if (window->top != old_top && !is_mark) forget_rows(window);
 }
 
+/* Makes the rows fit the text after some letters were typed in a row. */
+static void follow_letters(Window *window) {
+    window->is_undrawn = window->unseen_letters = 0;
+    follow_edit(window, window->typed_length, 1, window->typed_from, 1);
+}
+
 void follow_insertion(Window *window, uint32_t old_length) {
     window->is_selecting = 0;
     window->wanted_column = -1;
-    follow_edit(window, old_length, 0, 0);
+    follow_edit(window, old_length, 0, 0, 0);
 }
 
 /* Explains why something couldn't be done. */
@@ -841,6 +940,19 @@ void explain(Window *window, int result) {
     if (result == EDIT_FIELDS) window->message = "Apply character styles to ordinary letters, not fields.";
 }
 
+/* Shows a typed letter at once, before all that follows from it is worked out. The line is drawn properly afterwards.
+   Returns 0 if that can't be done here. */
+static int show_letter_at_once(Window *window, uint32_t letter) {
+    Row *row = &window->rows[window->cursor_row];
+    const TextLine *line = &row->line;
+    int behind = window->line_left + line->right_edge - window->first_column;
+    if (window->layout ? !layout_shows_cursor_line(window) : window->cursor_row >= window->row_count) return 0;
+    if (row->part || row->is_page_rule || row->is_empty || line->moved || line->picture_rows || line->break_kind) return 0; /* The letters before it would move too. */
+    if (behind > window->text_width) behind = window->text_width;
+    row->painted_at = -1;
+    return screen_insert(window->text_left + behind, letter);
+}
+
 /* Types a letter, or does what Enter, Backspace, Delete, Undo or Redo ask. */
 static void type_key(Window *window, uint32_t key) {
     Editor *editor = window->editor;
@@ -848,7 +960,7 @@ static void type_key(Window *window, uint32_t key) {
     const int is_backspace = key == 8 || key == 127, is_history = key == 26 || key == 25;
     uint32_t from, to, place = before;
     int is_selected = selection_range(window, &from, &to);
-    int result, is_simple = 0;
+    int result, is_simple = 0, is_letter = 0;
     if (!is_selected && (is_backspace || key == KEY_DELETE)) is_selected = picture_beside(window, is_backspace, &from, &to);
     if (key == 13) {
         is_simple = !is_selected;
@@ -863,13 +975,25 @@ static void type_key(Window *window, uint32_t key) {
             is_backspace ? edit_backspace(editor, &window->cursor) : edit_delete(editor, &window->cursor);
     } else if (key == 9 || (key >= 32 && key < 0x110000 && !(key >= 127 && key < 160))) {
         is_simple = !is_selected;
+        is_letter = is_simple && key != 9;
+        if (is_letter && (window->unseen_letters || !show_letter_at_once(window, key))) ++window->unseen_letters;
         result = edit_letter_over(editor, &window->cursor, from, to, key);
     } else return;
     explain(window, result);
     if (result >= 0 || is_history) window->is_selecting = 0;
-    if (result != EDIT_DONE && !is_history) return;
+    if (result != EDIT_DONE && !is_history) {
+        if (is_letter && window->layout) layout_forget_screen(window); /* The letter must go again. */
+        if (!window->is_undrawn) window->unseen_letters = 0;
+        return;
+    }
     window->wanted_column = -1;
-    follow_edit(window, old_length, is_simple, is_backspace ? window->cursor : place);
+    /* A word that gets longer never goes back to the line before, but a space or hyphen can part it. */
+    window->has_typed_letter = (!window->is_undrawn || window->has_typed_letter) && is_simple && key > ' ' && key < 127 && key != '-';
+    if (!is_letter) { follow_edit(window, old_length, is_simple, is_backspace ? window->cursor : place, 0); return; }
+    if (window->is_undrawn) return; /* draw_window() does the rest, for all letters since the last drawing together. */
+    window->typed_from = place;
+    window->typed_length = old_length;
+    window->is_undrawn = 1;
 }
 
 /* Cuts, copies or pastes. */
@@ -892,7 +1016,7 @@ static void clipping_key(Window *window, uint32_t key) {
     if (key == COPY_KEY) return;
     window->is_selecting = 0;
     window->wanted_column = -1;
-    follow_edit(window, old_length, 0, 0);
+    follow_edit(window, old_length, 0, 0, 0);
 }
 
 /* Switches a property on if any of the selected letters hasn't got it, and else off. */
@@ -1108,20 +1232,46 @@ static int use_key(Window *window, uint32_t key) {
     return 1;
 }
 
+enum { QUIET_TENTHS = 10 }; /* While keys follow each other within this time, no pages are counted: on a slow PC each key would have to wait. */
+
 /* Goes on counting pages until a key is pressed, and shows the numbers once they are known. */
 static void count_while_idle(Window *window) {
     enum { LINES_AT_ONCE = 1 }; /* On a slow PC it takes a hundredth of a second, and a key must not wait longer. */
     const unsigned total = window->pages.total;
     if (window->layout) {
-        while (!screen_key_waiting()) if (layout_count(window)) { draw_window(window); return; }
+        while (!layout_is_counted(window) && !screen_key_waiting()) if (layout_count(window)) { draw_window(window); return; }
         return;
     }
-    if (window->pages.is_settled) return;
+    if (window->pages.is_settled || (window->has_keys && screen_key_within(QUIET_TENTHS))) return;
     while (!window->pages.is_settled && !screen_key_waiting()) {
+        window->pages.must_stop = screen_key_waiting;
         pages_count(&window->pages, LINES_AT_ONCE);
+        window->pages.must_stop = NULL; /* What is on the screen must be counted to the end. */
         if ((!window->pages_known || window->pages.has_moved) && window->pages.reached.place > window->top) draw_window(window);
     }
     if (window->pages.is_settled && (total != window->pages.total || !window->pages_known || window->pages.has_moved)) draw_window(window);
+}
+
+/* Works out the printed pages once the window's own are counted, until a key is pressed: then Print Preview opens at once. */
+static void work_ahead_while_idle(Window *window) {
+    if (screen_key_waiting() || (window->has_keys && screen_key_within(QUIET_TENTHS))) return;
+    sheets_work_ahead(&window->editor->document, &window->kept_pages, screen_key_waiting);
+}
+
+/* 1 if the drawing of typed letters can wait, as more seem to come. Working out the lines and pages after each one would leave a
+   slow PC words behind. Letters that couldn't be shown at once wait only for keys that are there already, and not for many. */
+static int may_draw_later(const Window *window) {
+    enum { PAUSE_TENTHS = 4, MOST_UNSEEN = 14 }; /* The BIOS keeps 15 keys. */
+    if (!window->is_undrawn || window->message) return 0;
+    if (window->unseen_letters) return window->unseen_letters < MOST_UNSEEN && screen_key_waiting();
+    return screen_key_waiting() || (window->draws_slowly && screen_key_within(PAUSE_TENTHS));
+}
+
+/* Draws the window, and notes whether that took long. */
+static void draw_and_time(Window *window) {
+    const unsigned before = screen_ticks();
+    draw_window(window);
+    window->draws_slowly = (uint16_t)(screen_ticks() - before) >= 2;
 }
 
 /* Says that the screen is too small, until a key is pressed. */
@@ -1146,22 +1296,28 @@ void window_run(Editor *editor, const char *path, const char *message) {
     window->has_status_bar = view_settings.status_bar;
     asking_window = window;
     store_ask = ask_for_disk;
-    if (view_settings.layout && !layout_begin(window)) window->message = "There isn't enough memory for Layout view.";
+    /* A slow PC begins in Draft, whatever was used last. */
+    if (view_settings.layout && !screen_is_slow() && !layout_begin(window)) window->message = "There isn't enough memory for Layout view.";
     if (!resize_window(window)) refuse_screen();
     else for (show_limits(window);;) {
         int height, width;
         uint32_t key;
         if (window->needs_layout) { window->needs_layout = 0; resize_window(window); }
-        draw_window(window);
+        if (!may_draw_later(window)) draw_and_time(window);
         if (store_failed() && !window->message) {
             window->message = "Part of the document couldn't be read from the disk.";
             draw_window(window);
         }
-        if (!window->is_edge_drag) count_while_idle(window);
+        if (!window->is_edge_drag && !window->is_undrawn) {
+            count_while_idle(window);
+            work_ahead_while_idle(window);
+        }
         if (window->is_edge_drag && !screen_key_within(1)) { /* The text goes on moving under a mouse that is held still. */
             key = KEY_MOUSE;
             mouse = window->edge_event;
         } else key = screen_key();
+        window->has_keys = 1;
+        if (window->is_undrawn && (key < 32 || key >= 0x110000 || key == 127)) draw_window(window); /* Other keys need the lines. */
         window->message = NULL;
         screen_size(&height, &width);
         if ((height != window->height || width != window->width) && !resize_window(window)) window->message = "The screen is too small.";
@@ -1173,5 +1329,6 @@ void window_run(Editor *editor, const char *path, const char *message) {
     layout_end(window);
     memory_free(window->search);
     memory_free(window->rows);
+    lines_remember(NULL);
     memory_free(window);
 }

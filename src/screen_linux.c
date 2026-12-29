@@ -467,3 +467,17 @@ uint32_t screen_key(void)
 void screen_bytes(int row, int column, const uint8_t *bytes, unsigned count, int code_page, Colors colors) {
     for (; count; --count, ++bytes) screen_letter(row, column++, letter_from_byte(*bytes, code_page), colors);
 }
+
+/* Not needed: here the line is drawn at once. */
+int screen_insert(int behind, uint32_t letter) { (void)behind; (void)letter; return 0; }
+
+/* Any PC with Linux draws fast enough. */
+int screen_is_slow(void) { return 0; }
+
+unsigned screen_ticks(void) { return 0; }
+
+/* Lets the terminal repaint moved rows through its usual update path. */
+int screen_move_rows(int top, int left, int height, int width, int distance) {
+    (void)top; (void)left; (void)height; (void)width; (void)distance;
+    return 0;
+}

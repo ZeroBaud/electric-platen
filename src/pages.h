@@ -34,6 +34,10 @@ typedef struct {
     int has_fields;                  /* 1 if there are such numbers. */
     int is_unsure;                   /* 1 if the places weren't kept right, since there were none. */
     int has_moved;                   /* Set to 1 if lines with page numbers may break elsewhere now. */
+    uint32_t typed_at, typed_start;  /* Where a letter was typed last, and where its paragraph starts. */
+    int has_typed;                   /* 1 if that is known: the next letter mostly follows. */
+    int (*must_stop)(void);          /* While pages_count() runs: 1 if a key waits, or NULL to ask nobody. */
+    int was_stopped;                 /* 1 if it said so while looking ahead: that line is counted again later. */
 } Pages;
 
 void pages_begin(Pages *pages, const Document *document); /* Forgets everything. The first time, all must be 0. */
@@ -41,7 +45,7 @@ void pages_free(Pages *pages);
 /* After an edit: `from` is where the text may differ, and the last `behind` bytes are the same as before. `is_typing`
    says that only letters inside one paragraph came or went. */
 void pages_edited(Pages *pages, uint32_t from, uint32_t behind, int is_typing);
-void pages_count(Pages *pages, int lines); /* Goes on counting. */
+void pages_count(Pages *pages, int lines); /* Goes on counting, until `must_stop` says so. */
 
 /* Finds the count before a row of a line. Returns 0 if so much must be counted first that it would take too long. */
 int pages_find(Pages *pages, const TextLine *line, int part, PagePoint *point);

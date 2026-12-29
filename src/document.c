@@ -20,11 +20,25 @@ typedef struct {
 } FoundRun;
 static FormatPlaces places_of[MOST_FILES];
 static FoundRun found_runs[MOST_FILES][2];
+/* For each table one more, on another page: Enter goes back and forth between a new paragraph and those around it. */
+static FoundRun other_runs[2];
+static int other_files[2];
 static int has_damage;
+
+/* The numbers of formats read from files lately: laying out pages comes back to the same few again and again. */
+enum { KNOWN_FORMATS = 32 };        /* A power of 2. */
+typedef struct {
+    uint32_t place;                 /* Where the format is in the file, plus one; 0 for none. */
+    uint16_t number;
+    uint8_t file, table;
+} KnownFormat;
+static KnownFormat known_formats[KNOWN_FORMATS];
 
 void format_places_set(int file, const FormatPlaces *places) {
     places_of[file] = *places;
     memset(found_runs[file], 0, sizeof found_runs[file]);
+    memset(other_runs, 0, sizeof other_runs);
+    memset(known_formats, 0, sizeof known_formats);
 }
 
 const FormatPlaces *format_places(int file) { return &places_of[file]; }
@@ -40,8 +54,9 @@ static uint32_t number32(const uint8_t *bytes) { return number16(bytes) | (uint3
 
 /* The place in the text where a format page begins, or 0 if it can't be read. */
 static uint32_t page_start(int file, uint32_t page) {
-    uint8_t bytes[4];
-    return store_read(file, page * WORD_PAGE, bytes, sizeof bytes) ? number32(bytes) : 0;
+    size_t available;
+    const uint8_t *bytes = store_view(file, page * WORD_PAGE, &available);
+    return bytes && available >= 4 ? number32(bytes) : 0;
 }
 
 /* The page of a table that covers a place: the last one that begins at or before it. */
@@ -60,6 +75,16 @@ static uint32_t search_page(int file, int table, uint32_t place) {
         if (page_start(file, middle) <= place) low = middle; else high = middle;
     }
     return low;
+}
+
+/* If the page found last doesn't cover a place, takes the one found before that instead if it does, and else keeps the last one. */
+static void change_page(int file, int table, uint32_t place) {
+    FoundRun *found = &found_runs[file][table], *other = &other_runs[table];
+    const FoundRun last = *found;
+    if (!last.page_until || (place >= last.page_from && place < last.page_until)) return;
+    if (other_files[table] == file && place >= other->page_from && place < other->page_until) *found = *other;
+    *other = last;
+    other_files[table] = file;
 }
 
 /* Makes the page that covers a place the one found last. Mostly it is already. */
@@ -86,20 +111,31 @@ static size_t stored_length(const uint8_t *page, size_t place) {
     return POSITIONED_SIZE;
 }
 
-/* The number of the format that a run on a page points to, or -1 if it is damaged. */
-static int format_on_page(const uint8_t *page, unsigned run, int table) {
+/* The number of the format that a run on a page of a file points to, or -1 if it is damaged. */
+static int format_on_page(int file, uint32_t page_number, const uint8_t *page, unsigned run, int table) {
     const unsigned offset = number16(page + RUNS_START + 4 + RUN_SIZE * run);
     const size_t place = 4 + (size_t)offset;
+    const uint32_t file_place = page_number * WORD_PAGE + place + 1;
+    KnownFormat *known = &known_formats[((unsigned)place / 2 + (unsigned)page_number * 7u) % KNOWN_FORMATS];
     size_t length;
+    int number;
     if (offset == 0xFFFF) return 0;
     if (place >= RUN_COUNT_PLACE) return -1;
+    if (known->place == file_place && known->file == file && known->table == table) return (int)known->number;
     length = stored_length(page, place);
     if (place + 1 + length > RUN_COUNT_PLACE) return -1;
-    return format_number(table, page + place + 1, length);
+    number = format_number(table, page + place + 1, length);
+    if (number >= 0) {
+        known->place = file_place;
+        known->number = (uint16_t)number;
+        known->file = (uint8_t)file;
+        known->table = (uint8_t)table;
+    }
+    return number;
 }
 
 /* Finds the run that covers a place on a page. Returns 0 if the page is damaged, or no run goes that far. */
-static int find_run(const uint8_t *page, int table, uint32_t place, FoundRun *found) {
+static int find_run(int file, const uint8_t *page, int table, uint32_t place, FoundRun *found) {
     const unsigned count = page[RUN_COUNT_PLACE];
     unsigned run = 0;
     uint32_t start = number32(page);
@@ -113,7 +149,7 @@ static int find_run(const uint8_t *page, int table, uint32_t place, FoundRun *fo
         const uint32_t end = number32(page + RUNS_START + RUN_SIZE * run);
         if (end <= start) return 0;
         if (place < end) {
-            const int number = place < start ? -1 : format_on_page(page, run, table);
+            const int number = place < start ? -1 : format_on_page(file, found->page, page, run, table);
             found->from = start;
             found->until = end;
             found->format = (uint16_t)(number < 0 ? 0 : number);
@@ -128,7 +164,14 @@ static int find_run(const uint8_t *page, int table, uint32_t place, FoundRun *fo
 unsigned stored_format(int file, int table, uint32_t place, uint32_t *from, uint32_t *until) {
     const FormatPlaces *places = &places_of[file];
     FoundRun *found = &found_runs[file][table];
-    uint8_t page[WORD_PAGE];
+    const uint8_t *page;
+    size_t available;
+    if (found->until > found->from && place >= found->from && place < found->until) {
+        *from = found->from;
+        *until = found->until;
+        return found->format;
+    }
+    change_page(file, table, place);
     if (found->until > found->from && place >= found->from && place < found->until) {
         *from = found->from;
         *until = found->until;
@@ -137,7 +180,8 @@ unsigned stored_format(int file, int table, uint32_t place, uint32_t *from, uint
     found->format = 0;
     if (places->first_page[table] < places->after_pages[table]) {
         find_page(file, table, place);
-        if (!store_read(file, found->page * WORD_PAGE, page, sizeof page) || !find_run(page, table, place, found)) {
+        page = store_view(file, found->page * WORD_PAGE, &available); /* Nothing else is read while it is looked at. */
+        if (!page || available < WORD_PAGE || !find_run(file, page, table, place, found)) {
             /* Behind the text nothing needs to be stored. */
             if (place < places->text_end) has_damage = 1;
             if (found->until <= place || found->from > place) { found->from = place; found->until = place + 1; }
@@ -161,6 +205,33 @@ unsigned stored_format(int file, int table, uint32_t place, uint32_t *from, uint
 static size_t read_block(const Document *document, size_t block, Piece *pieces) {
     const size_t count = document->blocks[block].count;
     return store_read(SCRATCH, document->blocks[block].place, pieces, count * sizeof *pieces) ? count : 0;
+}
+
+/* The pieces found last. For each key many readers begin anew, but nearly always near the cursor. */
+enum { FOUND_PIECES = 4 };
+typedef struct {
+    const PieceBlock *blocks; /* Whose piece it is, or NULL. */
+    uint32_t start;           /* Where it begins in the text. */
+    Piece piece;
+    size_t block, number;     /* Where it stands in the list. */
+} FoundPiece;
+static FoundPiece found_pieces[FOUND_PIECES];
+static unsigned next_found;   /* The one to be replaced next. */
+
+/* Paragraph formats found last: they hold from one place to another within a paragraph. */
+enum { KNOWN_PARAGRAPHS = 3 };
+typedef struct {
+    const PieceBlock *blocks; /* Whose paragraph it is, or NULL. */
+    uint32_t from, until;
+    unsigned format, last_format; /* The second is what the document's last paragraph had then. */
+} KnownParagraph;
+static KnownParagraph known_paragraphs[KNOWN_PARAGRAPHS];
+static unsigned next_known;   /* The one to be replaced next. */
+
+/* Called before any list of pieces changes or goes away. */
+static void forget_found_pieces(void) {
+    memset(found_pieces, 0, sizeof found_pieces);
+    memset(known_paragraphs, 0, sizeof known_paragraphs);
 }
 
 /* Finds the block that holds a place, and where that block starts. The end of the text belongs to the last one. */
@@ -283,11 +354,69 @@ static int add_source(BlockWriter *writer, const PieceSource *source) {
     return 1;
 }
 
+/* Finds the piece that holds a place, or NULL behind the end or after a disk error. */
+static FoundPiece *find_piece(const Document *document, uint32_t place) {
+    Piece pieces[STORE_PAGE / sizeof(Piece)];
+    FoundPiece *found;
+    uint32_t start;
+    size_t block, number, count;
+    if (place >= document->length) return NULL;
+    for (found = found_pieces; found < found_pieces + FOUND_PIECES; ++found)
+        if (found->blocks == document->blocks && place >= found->start && place - found->start < found->piece.length) return found;
+    block = find_block(document, place, &start);
+    count = read_block(document, block, pieces);
+    for (number = 0; number < count; ++number) {
+        if (place - start >= pieces[number].length) { start += pieces[number].length; continue; }
+        found = &found_pieces[next_found];
+        next_found = (next_found + 1) % FOUND_PIECES;
+        found->blocks = document->blocks;
+        found->start = start;
+        found->piece = pieces[number];
+        found->block = block;
+        found->number = number;
+        return found;
+    }
+    return NULL;
+}
+
+/* The usual case while typing: a letter that goes on where the piece before it ends. Only that piece gets longer, and all that is known
+   about the text stays right. Returns 0, with nothing changed, if it isn't that. */
+static int grow_piece(Document *document, uint32_t from, uint32_t to, const PieceSource *source) {
+    const Piece *letter = source->first;
+    FoundPiece *found, *other;
+    KnownParagraph *known;
+    Piece longer;
+    uint8_t bytes[2];
+    if (!from || from != to || source->first_count != 1 || source->list.count || source->last.length || letter->length != 1 ||
+        letter->source != SCRATCH || !letter->place) return 0;
+    found = find_piece(document, from - 1);
+    if (!found || found->start + found->piece.length != from || !goes_on(&found->piece, letter)) return 0;
+    /* A paragraph's mark, or a letter behind one, starts or ends something. */
+    if (!store_read(SCRATCH, letter->place - 1, bytes, 2) || bytes[0] < ' ' || bytes[1] < ' ') return 0;
+    longer = found->piece;
+    ++longer.length;
+    if (!store_write(document->blocks[found->block].place + (uint32_t)(found->number * sizeof longer), &longer, sizeof longer)) return 0;
+    ++document->blocks[found->block].length;
+    ++document->length;
+    if (document->near_block > found->block) ++document->near_start;
+    for (other = found_pieces; other < found_pieces + FOUND_PIECES; ++other)
+        if (other->blocks == document->blocks && other->start >= from) ++other->start;
+    found->piece = longer;
+    for (known = known_paragraphs; known < known_paragraphs + KNOWN_PARAGRAPHS; ++known) {
+        if (known->blocks != document->blocks) continue;
+        if (known->from >= from) ++known->from; /* The letter itself can't belong to what follows. */
+        if (known->until >= from) ++known->until;
+    }
+    return 1;
+}
+
 int pieces_put(Document *document, uint32_t from, uint32_t to, const PieceSource *source) {
     BlockWriter writer;
     uint32_t first_start = 0, last_start = 0;
     size_t first = 0, last = 0, number, removed = 0;
     int done = 1, file;
+    if (grow_piece(document, from, to, source)) return 1;
+    forget_found_pieces();
     memset(&writer, 0, sizeof writer);
     if (document->block_count) {
         first = find_block(document, from, &first_start);
@@ -363,6 +492,7 @@ void document_free(Document *document) {
     int file;
     for (number = 0; number < document->block_count; ++number) store_free_page(document->blocks[number].place);
     for (file = 1; file < MOST_FILES; ++file) if (document->files >> file & 1) store_release_file(file);
+    forget_found_pieces();
     memory_free(document->blocks);
     memory_free(document->links);
     memory_free(document->summary);
@@ -391,6 +521,7 @@ int document_add_link(Document *document, Link link) {
     memmove(document->links + slot + 1, document->links + slot, (document->link_count - slot) * sizeof link);
     document->links[slot] = link;
     ++document->link_count;
+    document->section_ends += link.kind == SECTION_END;
     return 1;
 }
 
@@ -404,25 +535,15 @@ void reader_begin(TextReader *reader, const Document *document, uint32_t place) 
 
 /* Goes to the piece that holds a place. Returns 0 behind the end or after a disk error. */
 static int go_to(TextReader *reader, uint32_t place) {
-    const Document *document = reader->document;
-    Piece pieces[STORE_PAGE / sizeof(Piece)];
-    uint32_t start;
-    size_t block, number, count;
+    const FoundPiece *found;
     if (reader->piece.length && place >= reader->piece_start && place - reader->piece_start < reader->piece.length) return 1;
-    if (place >= document->length) return 0;
-    block = find_block(document, place, &start);
-    count = read_block(document, block, pieces);
-    for (number = 0; number < count; ++number) {
-        if (place - start < pieces[number].length) {
-            reader->piece = pieces[number];
-            reader->piece_start = start;
-            reader->block = block;
-            reader->number = number;
-            return 1;
-        }
-        start += pieces[number].length;
-    }
-    return 0;
+    found = find_piece(reader->document, place);
+    if (!found) return 0;
+    reader->piece = found->piece;
+    reader->piece_start = found->start;
+    reader->block = found->block;
+    reader->number = found->number;
+    return 1;
 }
 
 size_t text_copy(TextReader *reader, uint32_t place, uint8_t *bytes, size_t length) {
@@ -440,21 +561,26 @@ size_t text_copy(TextReader *reader, uint32_t place, uint8_t *bytes, size_t leng
 }
 
 int text_byte(TextReader *reader, uint32_t place) {
-    if (place < reader->bytes_from || place - reader->bytes_from >= reader->byte_count) {
-        /* Going backwards, most of the bytes copied should lie before the place. */
-        const uint32_t back = place < reader->bytes_from && place >= sizeof reader->bytes - 1 ? (uint32_t)sizeof reader->bytes - 1 : 0;
-        uint32_t start = place - back;
+    /* A place before the first byte becomes a very large number here. */
+    if (place - reader->bytes_from >= reader->byte_count || reader->emptied != store_emptied) {
+        uint32_t offset, before;
+        size_t available;
         reader->byte_count = 0;
-        if (back && go_to(reader, place) && start < reader->piece_start) start = reader->piece_start;
-        reader->byte_count = text_copy(reader, start, reader->bytes, sizeof reader->bytes);
-        reader->bytes_from = start;
-        if (place - start >= reader->byte_count) { /* A page of the file ended before it. */
-            reader->byte_count = text_copy(reader, place, reader->bytes, sizeof reader->bytes);
-            reader->bytes_from = place;
-            if (!reader->byte_count) return -1;
-        }
+        if (!go_to(reader, place)) return -1;
+        /* All of the page that belongs to the piece, since the next place can be on either side. */
+        offset = place - reader->piece_start;
+        before = (reader->piece.place + offset) % STORE_PAGE;
+        if (before > offset) before = offset;
+        offset -= before;
+        reader->bytes = store_view((int)reader->piece.source, reader->piece.place + offset, &available);
+        if (!reader->bytes) return -1;
+        reader->emptied = store_emptied; /* Only now, since finding it can have emptied another page. */
+        if (available > reader->piece.length - offset) available = (size_t)(reader->piece.length - offset);
+        reader->bytes_from = reader->piece_start + offset;
+        reader->byte_count = available;
+        if (place - reader->bytes_from >= available) { reader->byte_count = 0; return -1; } /* The file became shorter. */
     }
-    return reader->bytes[place - reader->bytes_from];
+    return reader->bytes[(unsigned)(place - reader->bytes_from)];
 }
 
 const uint8_t *text_run(TextReader *reader, uint32_t place, unsigned *count) {
@@ -521,15 +647,14 @@ static uint32_t byte_before(TextReader *reader, uint32_t place, uint32_t lowest)
         const Piece *piece = &reader->piece;
         const uint32_t last = piece->place + (place - 1 - reader->piece_start);
         uint32_t low = last - last % STORE_PAGE;
-        size_t available, count;
+        size_t available;
+        unsigned count;
         const uint8_t *view;
         if (low < piece->place) low = piece->place;
         view = store_view((int)piece->source, low, &available);
         if (!view) return NO_ROOM;
-        for (count = (size_t)(last - low) + 1; count; --count) {
-            const uint8_t byte = view[count - 1];
-            if (byte == LETTER_LF || byte == LETTER_BREAK) return reader->piece_start + (low - piece->place) + (uint32_t)count - 1;
-        }
+        count = scan_back_to_mark(view, (unsigned)(last - low) + 1);
+        if (count) return reader->piece_start + (low - piece->place) + (uint32_t)count - 1;
         place = reader->piece_start + (low - piece->place);
     }
     return NO_ROOM;
@@ -566,6 +691,7 @@ static void find_paragraph(TextReader *reader, uint32_t place) {
 }
 
 uint32_t paragraph_start(TextReader *reader, uint32_t place) {
+    if (!place || (place < reader->document->length && is_behind_mark(reader, place))) return place; /* Its end needn't be looked for. */
     find_paragraph(reader, place);
     return reader->found_start;
 }
@@ -586,7 +712,7 @@ uint32_t paragraph_next(TextReader *reader, uint32_t place) {
 }
 
 uint32_t paragraph_end(TextReader *reader, uint32_t place) {
-    const uint32_t start = paragraph_start(reader, place), next = reader->found_next;
+    const uint32_t next = paragraph_next(reader, place), start = reader->found_start;
     if (next == start || !is_behind_mark(reader, next)) return next;
     return next - (text_byte(reader, next - 1) == LETTER_BREAK ? 1 : 2);
 }
@@ -613,7 +739,12 @@ static int find_mark(TextReader *reader, uint32_t place, unsigned *format) {
     /* In a Word file a stretch of one paragraph format always ends with a paragraph. */
     *format = paragraph_format_at(reader, place, NULL);
     stored_format((int)piece.source, PARAGRAPH_FORMATS, piece.place + (place - start), &from, &until);
-    return until <= piece.place + piece.length ? 1 : -1;
+    if (until > piece.place + piece.length) return -1;
+    /* This file-format stretch ends with its paragraph mark and has one format throughout. */
+    reader->format_from = place;
+    reader->format_until = reader->paragraphs_until;
+    reader->found_format = *format;
+    return 1;
 }
 
 /* Finds a paragraph's format without reading its text, which can be very long. All pieces that may have its mark must
@@ -636,11 +767,30 @@ static int format_from_pieces(TextReader *reader, uint32_t place) {
     return -1;
 }
 
+/* Reuses a proven paragraph-format stretch until reader_begin forgets the document state. */
 unsigned format_of_paragraph(TextReader *reader, uint32_t place) {
-    const int quick = format_from_pieces(reader, place);
+    const Document *document = reader->document;
+    KnownParagraph *known;
+    int quick;
     uint32_t next, end;
+    if (place >= reader->format_from && place < reader->format_until) return reader->found_format;
+    for (known = known_paragraphs; known < known_paragraphs + KNOWN_PARAGRAPHS; ++known)
+        if (known->blocks == document->blocks && place >= known->from && place < known->until && known->last_format == document->last_paragraph_format) return known->format;
+    quick = format_from_pieces(reader, place);
+    if (quick >= 0 && document->blocks) {
+        known = &known_paragraphs[next_known];
+        next_known = (next_known + 1) % KNOWN_PARAGRAPHS;
+        known->blocks = document->blocks;
+        known->from = place;
+        known->until = place + 1;
+        known->format = (unsigned)quick;
+        known->last_format = document->last_paragraph_format;
+    }
     if (quick >= 0) return (unsigned)quick;
     next = paragraph_next(reader, place);
     end = paragraph_end(reader, place);
-    return end == next ? reader->document->last_paragraph_format : paragraph_format_at(reader, next - 1, NULL);
+    reader->found_format = end == next ? reader->document->last_paragraph_format : paragraph_format_at(reader, next - 1, NULL);
+    reader->format_from = reader->found_start;
+    reader->format_until = next;
+    return reader->found_format;
 }

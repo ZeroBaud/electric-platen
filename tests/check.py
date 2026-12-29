@@ -314,6 +314,9 @@ def main():
                     for seed in ('1', '2', '3'):
                         tasks.append((expect_same, (work / 'sheets_check', [path, seed])))
                         tasks.append((expect_same, (work / 'sheets_check', [path, seed, '300', 'pdf.epf'])))
+                        for printer in ('pdf.epf', '-'):
+                            tasks.append((expect_same, (work / 'sheets_check', [path, seed, '150', printer, 'kept'])))
+            tasks.append((window_check, (work, 'demos/NEWSLET.DOC', 'preview')))
             # The long document has page numbers of one to three digits.
             for seed in ('1', '2', '3'):
                 tasks.append((expect_same, (work / 'pages_check', ['demos/SHOPBOOK.DOC', seed, '300'])))

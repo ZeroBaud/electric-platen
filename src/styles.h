@@ -8,6 +8,7 @@
 unsigned styles_add(StyleSheet *sheet);           /* Takes over one use of the sheet. 0 without memory; then it is released. */
 const StyleSheet *styles_sheet(unsigned number);  /* NULL for 0. */
 void styles_close(void);
+unsigned styles_closings(void); /* Changes when formats and sheets may get other meanings, for those who remember any. */
 
 /* Each gives the number of the format to show for a stored one; the same number if no style has a say in it. */
 /* Letters without a format take their paragraph's. */

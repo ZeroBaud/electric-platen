@@ -70,6 +70,37 @@ void dos_begin(void) {
     _harderr(disk_problem);
 }
 
+/* The upper four of the processor's 16 flags. An 8086 has them always on, a 286 in real mode always off,
+   and only from the 386 on can the three below the topmost be switched. This tries that, and puts the flags back. */
+static unsigned switched_flags(void);
+#pragma aux switched_flags = \
+    "pushf" \
+    "pushf" \
+    "pop ax" \
+    "and ax,0FFFh" \
+    "push ax" \
+    "popf" \
+    "pushf" \
+    "pop cx" \
+    "or ax,7000h" \
+    "push ax" \
+    "popf" \
+    "pushf" \
+    "pop ax" \
+    "popf" \
+    "and ch,0F0h" \
+    "and ah,0F0h" \
+    "mov al,ch" \
+    value [ax] modify [cx];
+
+int dos_has_286(void) { return (switched_flags() & 0xF0) != 0xF0; }
+
+int dos_has_386(void) {
+    const unsigned flags = switched_flags();
+    const unsigned when_off = flags & 0xF0, when_on = flags >> 8;
+    return when_off != 0xF0 && when_on != 0;
+}
+
 void dos_idle(void) {
     union REGPACK registers;
     memset(&registers, 0, sizeof registers);

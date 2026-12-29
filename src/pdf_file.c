@@ -492,12 +492,20 @@ static void put_picture(Pdf *pdf, uint32_t object, const char *name, const PdfWi
 
 /* ---- The file ---- */
 
+typedef struct { const PageList *list; const PrintOutput *output; } PagePart;
+
+void pdf_play_early(void *context) {
+    const PagePart *part = context;
+    page_list_play(part->list, part->output);
+}
+
 /* Writes a page: what is on it, and the objects that say so. */
 static void put_page(Pdf *pdf, unsigned page, const PdfWishes *wishes) {
     const uint32_t object = FIRST_PAGE_OBJECT + (uint32_t)page * OBJECTS_FOR_PAGE;
     PageContext context;
     PrintOutput output;
     PageList list;
+    PagePart part;
     int32_t width;
     uint32_t start;
     context.pdf = pdf;
@@ -530,6 +538,10 @@ static void put_page(Pdf *pdf, unsigned page, const PdfWishes *wishes) {
     pdf->font = -1;
     pdf->shown.number = 0;
     put_text(pdf, ".05 0 0 .05 0 0 cm\n"); /* From here on in twips. */
+    list.play_early = pdf_play_early;
+    list.context = &part;
+    part.list = &list;
+    part.output = &output;
     page_list_record(&list, pdf->pages, page, 0, 0);
     if (list.has_failed) pdf->is_short_of_memory = 1;
     page_list_play(&list, &output);

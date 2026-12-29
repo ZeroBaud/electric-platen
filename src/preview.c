@@ -1,8 +1,10 @@
 /* What both kinds of Print Preview need: counting the pages, and the rows above and below them. */
 #include "preview.h"
 #include "layout_view.h"
+#include "memory.h"
 #include "printer.h"
 #include "properties.h"
+#include "store.h"
 #include "view_settings.h"
 #include <string.h>
 
@@ -12,9 +14,9 @@ void preview_count(Preview *preview, unsigned wanted, int may_stop) {
     int32_t width, height;
     while (!preview->is_counted && preview->count <= wanted) {
         if (may_stop && screen_key_waiting()) return;
-        if (preview->count == MOST_PAGES || !print_paper(preview->pages, preview->count, &width, &height) ||
-            !memory_grow((void **)&preview->tops, &preview->tops_room, (size_t)preview->count + 2, sizeof *preview->tops)) {
-            preview->is_counted = 1;
+        if (!print_paper(preview->pages, preview->count, &width, &height)) { preview->is_counted = 1; return; }
+        if (preview->count == MOST_PAGES || !memory_grow((void **)&preview->tops, &preview->tops_room, (size_t)preview->count + 2, sizeof *preview->tops)) {
+            preview->is_counted = preview->is_cut_short = 1;
             return;
         }
         if (!preview->count) preview->tops[0] = 0;
@@ -81,7 +83,7 @@ void preview_place(const Preview *preview, unsigned page, char *text) {
     strcat(text, "Page ");
     add_digits(text, page + 1);
     if (!preview->is_counted) return;
-    strcat(text, print_failed(preview->pages) ? " of at least " : " of "); /* Without memory the rest can't be counted. */
+    strcat(text, preview->is_cut_short || print_failed(preview->pages) ? " of at least " : " of "); /* Without memory the rest can't be counted. */
     add_digits(text, preview->count);
 }
 
@@ -116,11 +118,13 @@ static void show_preparing(unsigned pages) {
     screen_show();
 }
 
-/* Finds the page with the cursor. Returns 0 if the user doesn't want to wait for that. */
+/* Finds the page with the cursor. Returns 0 if the user doesn't want to wait for that. Each page's height is noted on the way,
+   while the page is still at hand: only a few are kept, and going back for the heights would lay out all of them again. */
 static int find_first_page(Preview *preview) {
     unsigned pages = 0;
     while (!print_reaches(preview->pages, preview->window->cursor)) {
         if (screen_key_waiting() && screen_key() == 27) return 0;
+        preview_count(preview, preview->count, 0);
         if (++pages % COUNT_STEP == 0) show_preparing(pages);
     }
     preview->first_page = print_page_with(preview->pages, preview->window->cursor);
@@ -136,14 +140,17 @@ static const char *show_pages(Window *window) {
     const char *reason = NULL, *problem = NULL;
     memset(&preview, 0, sizeof preview);
     preview.window = window;
-    preview.pages = print_begin(&window->editor->document);
+    preview.pages = print_begin_kept(&window->editor->document, &window->kept_pages);
     if (!preview.pages) return no_memory;
     print_largest_paper(preview.pages, &preview.widest, &preview.highest);
     if (find_first_page(&preview)) {
+        /* All pages that were worked out before are counted at once. */
+        preview_count(&preview, print_known(preview.pages) - !print_all_known(preview.pages), 0);
         if (!graphic_preview(&preview, &reason)) text_preview(&preview, reason);
     }
     if (print_failed(preview.pages)) problem = no_memory;
     memory_free(preview.tops);
+    print_keep(preview.pages, &window->kept_pages);
     print_end(preview.pages);
     return problem;
 }
@@ -153,9 +160,11 @@ void preview_command(Window *window) {
     const char *problem;
     show_preparing(0);
     if (has_layout) layout_end(window); /* Its sheets need the memory. */
+    store_make_room();
     problem = printer_breaks(1);
     if (!problem) problem = show_pages(window);
     printer_breaks(view_settings.printed_breaks);
+    store_take_back();
     if (has_layout && !layout_begin(window)) problem = "There isn't enough memory for Layout view.";
     if (problem) window->message = problem;
 }

@@ -507,15 +507,19 @@ static void paper_size(const SheetSection *section, int32_t *width, int32_t *hei
     *height = (int32_t)section->paper_height * PRINT_ROW;
 }
 
-PrintPages *print_begin(const Document *document) {
+PrintPages *print_begin(const Document *document) { return print_begin_kept(document, NULL); }
+
+PrintPages *print_begin_kept(const Document *document, const KeptSheets *kept) {
     PrintPages *pages = memory_resize(NULL, sizeof *pages);
     if (!pages) return NULL;
     memset(pages, 0, sizeof *pages);
     pages->unit = printer_breaks_active() ? 1 : PRINT_CELL;
-    pages->sheets = sheets_begin_paper(document, pages->unit);
+    pages->sheets = sheets_begin_kept(document, pages->unit, kept);
     if (!pages->sheets) { memory_free(pages); return NULL; }
     return pages;
 }
+
+void print_keep(PrintPages *pages, KeptSheets *kept) { sheets_keep(pages->sheets, kept); }
 
 void print_end(PrintPages *pages) {
     if (!pages) return;
@@ -524,7 +528,8 @@ void print_end(PrintPages *pages) {
 }
 
 int print_count_on(PrintPages *pages) { return sheets_settle(pages->sheets, NULL); }
-unsigned print_known(const PrintPages *pages) { return sheets_known(pages->sheets); }
+unsigned print_known(const PrintPages *pages) { return sheets_certain(pages->sheets); }
+int print_all_known(const PrintPages *pages) { return sheets_all_certain(pages->sheets); }
 int print_failed(const PrintPages *pages) { return sheets_failed(pages->sheets); }
 
 unsigned print_page_with(PrintPages *pages, uint32_t place) {
@@ -534,9 +539,9 @@ unsigned print_page_with(PrintPages *pages, uint32_t place) {
 }
 
 int print_paper(PrintPages *pages, unsigned page, int32_t *width, int32_t *height) {
-    const Sheet *sheet = sheet_get(pages->sheets, page);
-    if (!sheet) return 0;
-    paper_size(&sheet->section, width, height);
+    const SheetSection *section = sheet_paper(pages->sheets, page);
+    if (!section) return 0;
+    paper_size(section, width, height);
     return 1;
 }
 
@@ -556,10 +561,7 @@ void print_largest_paper(PrintPages *pages, int32_t *width, int32_t *height) {
     } while (place < document->length);
 }
 
-int print_reaches(PrintPages *pages, uint32_t place) {
-    const Sheet *last = sheet_get(pages->sheets, sheets_known(pages->sheets) - 1);
-    return !last || place < last->after.first.start;
-}
+int print_reaches(PrintPages *pages, uint32_t place) { return sheets_reach(pages->sheets, place); }
 
 int print_page(PrintPages *pages, unsigned page, const PrintOutput *output) {
     enum { SHADES, LETTERS, PICTURES, PASSES };

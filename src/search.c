@@ -65,7 +65,7 @@ static int is_match(const Search *search, TextReader *reader, uint32_t place, in
 /* The first match that starts from `place` up to `until`, or NO_ROOM. `before` is for a match at `place` itself. */
 static uint32_t first_match(const Search *search, const Document *document, uint32_t place, uint32_t until, int before) {
     const uint32_t first = place;
-    TextReader reader, closer; /* What the first one has read must last while the other looks closer. */
+    TextReader reader, closer;
     reader_begin(&reader, document, place);
     reader_begin(&closer, document, place);
     while (place < until) {
@@ -73,9 +73,13 @@ static uint32_t first_match(const Search *search, const Document *document, uint
         const uint8_t *bytes = text_run(&reader, place, &count);
         if (!bytes) break;
         if (until - place < count) count = (unsigned)(until - place);
-        for (number = 0; number < count; ++number)
-            if (search->kinds[bytes[number]] & IS_START && is_match(search, &closer, place + number, place + number == first ? before : NO_BYTE))
-                return place + number;
+        for (number = 0; number < count; ++number) {
+            unsigned again;
+            if (!(search->kinds[bytes[number]] & IS_START)) continue;
+            if (is_match(search, &closer, place + number, place + number == first ? before : NO_BYTE)) return place + number;
+            bytes = text_run(&reader, place, &again); /* Looking closer can have moved another page in its place. */
+            if (!bytes) return NO_ROOM;
+        }
         place += count;
     }
     return NO_ROOM;

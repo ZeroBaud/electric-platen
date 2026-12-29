@@ -85,6 +85,9 @@ A file can have about 8 MB, which is Word's own limit, and 65,535 different form
 - Pages are counted while no key is pressed. After an edit the count goes on from there, and ends where it agrees with
   an old point. Far beyond the count, the page shows as ? until the count gets there.
 - `sheets.c` lays out the sheets of paper for Layout view. Only the last few are kept, and of all others where they start.
+- While no key comes, `sheets_work_ahead()` works out the printed pages too, so that Print Preview opens at once, also at the last page.
+  Only where they start is kept, in the scratch file (`KeptSheets`). Edits are noted and followed together later. A key ends it at any
+  time, and with little memory it isn't done at all.
 - The window draws only the rows that changed.
 
 ### Parts loaded from disk
@@ -200,6 +203,15 @@ It knows nothing of screens or printers. Whatever shows or writes the page only 
 - **Linux:** Sixel pictures, if the terminal has them. In tmux it may need `allow-passthrough`; the bottom line says so.
 - Other screens show the pages as text, with every line where it will fall.
 - Pages are counted in the background, with the number so far in the top row. End waits for the count and shows it in a box.
+- Typing must keep up on an XT. On DOS a typed letter is put on the screen at once, and lines, pages and bars follow when no key comes for
+  0.4 seconds, the line is full or another kind of key is pressed; all letters since then count as one insertion (`follow_letters()`).
+  Where a letter can't be shown at once (centered lines), up to 14 are taken together while keys wait. A timer routine keeps
+  64 more keys than the BIOS's 15, so that none is lost during a long redraw.
+- On an 8088 or 8086 (`screen_is_slow()`) the window always begins in Draft view, and each switch to Layout says at once that it is slow there.
+- One-color cards (MDA, Hercules) have a table of their own in `colors.c`: menus and boxes light on dark, shortcut letters bright and
+  underlined, the chosen item and the bars dark on light, bold and underlined text really so, no shadows. Color schemes change nothing there.
+- An IBM CGA shows "snow" when its memory is used while it draws. On such cards `screen_dos.c` draws in a copy of
+  the screen in ordinary memory (4 KB), and copies the changed parts to the card in the pause between two pictures. It never reads the card.
 - On DOS, scrolling moves the rows that stay in view inside the video memory (`graphic_move`), and only the others are drawn. Pages
   stand at every fourth row there, so that mixed colors still fit together.
 - Only the pages in view are kept, and where each page starts. When memory runs short, the letters and the picture kept for speed

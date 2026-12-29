@@ -58,6 +58,7 @@ typedef struct {
     uint16_t files;                 /* A bit for each file that pieces came from; the document keeps them open. */
     Link *links;
     size_t link_count, link_room;
+    unsigned section_ends;     /* How many of the links end a section. */
     int code_page;             /* 437 or 850; 0 in a file means 437 too. */
     uint8_t text_form;         /* PLAIN_TEXT and more, or 0. */
     const char *cannot_save;   /* Why saving would lose something, or NULL. */
@@ -80,16 +81,19 @@ typedef struct {
     /* The formats found last, and up to where in the text they hold. */
     uint32_t letters_until, paragraphs_until, letters_from, paragraphs_from;
     uint16_t letter_format, paragraph_format;
-    /* Bytes copied from around the last place, and the paragraph found last. */
-    uint8_t bytes[64];
-    uint32_t bytes_from, found_start, found_next;
+    /* The bytes around the last place, where they lie in the store's memory: right as long as `emptied` is store_emptied. */
+    const uint8_t *bytes;
+    unsigned emptied;
     size_t byte_count;
+    uint32_t bytes_from, found_start, found_next; /* The last two are the paragraph found last. */
+    uint32_t format_from, format_until; /* Paragraph format range, forgotten by reader_begin. */
+    unsigned found_format; /* Format of that whole paragraph, not an individual piece. */
 } TextReader;
 void reader_begin(TextReader *reader, const Document *document, uint32_t place);
 /* The byte at a place, or -1 behind the end or after a disk error. Quick for neighbouring places, either way. */
 int text_byte(TextReader *reader, uint32_t place);
 /* The same for as many bytes as are at hand, at least one: faster for going through a text. They are good until the
-   reader is used again. Returns NULL behind the end or after a disk error. */
+   reader is used again, or anything else is read from a file. Returns NULL behind the end or after a disk error. */
 const uint8_t *text_run(TextReader *reader, uint32_t place, unsigned *count);
 /* The formats stored for a place; `*until` (may be NULL) is how far the same one is known to go on. */
 unsigned letter_format_at(TextReader *reader, uint32_t place, uint32_t *until);

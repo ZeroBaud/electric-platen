@@ -97,7 +97,7 @@ void paint_thumb(Window *window, int offset, int length) {
     screen_letter(window->text_top, column, 0x2191, color_for(COLOR_FRAME));
     for (cell = 0; cell < track; ++cell)
         screen_letter(window->text_top + 1 + cell, column, ' ', cell >= offset && cell < offset + length ?
-                      color_reversed(color_for(COLOR_FRAME)) : color_for(COLOR_BUTTON));
+                      color_is_single() ? color_solid(COLOR_FRAME) : color_reversed(color_for(COLOR_FRAME)) : color_for(COLOR_BUTTON));
     screen_letter(window->text_top + window->row_count - 1, column, 0x2193, color_for(COLOR_FRAME));
 }
 
@@ -324,7 +324,7 @@ void paint_status(Window *window, int column) {
         window->shown_page_line = row->page_line;
         window->shown_column = column;
     }
-    paint_style(window);
+    if (!window->has_typed_letter || window->shown_style < 0) paint_style(window);
 }
 
 /* Writes only the part that changes. */

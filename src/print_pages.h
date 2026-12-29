@@ -4,6 +4,7 @@
  * Nothing here knows about printers' codes or screens. Places are in twips (1440 to an inch) from the paper's upper left corner.
  * A page isn't kept: its parts are handed over one at a time, as a PC with 384 KB has no room for more. */
 #include "document.h"
+#include "sheets.h"
 
 enum { PRINT_CELL = 144, PRINT_ROW = 240 }; /* Twips of a typewriter's letter and of a line. */
 enum { MOST_RUN_LETTERS = 160 };
@@ -49,10 +50,14 @@ typedef struct PrintPages PrintPages;
 /* Lays the document out as it prints, without hidden text, in real letter widths if printer_breaks(1) has loaded any.
    It must stay unchanged until print_end(). NULL without memory. */
 PrintPages *print_begin(const Document *document);
+/* The same, but goes on from the pages that were kept, as far as they still hold; and keeps what is known for the next time. */
+PrintPages *print_begin_kept(const Document *document, const KeptSheets *kept);
+void print_keep(PrintPages *pages, KeptSheets *kept);
 void print_end(PrintPages *pages);
 /* Finds one more page. Returns 1 when all are known. */
 int print_count_on(PrintPages *pages);
-unsigned print_known(const PrintPages *pages);  /* How many are known until now. */
+unsigned print_known(const PrintPages *pages);  /* How many are known until now, */
+int print_all_known(const PrintPages *pages);   /* and 1 if there are no more. */
 int print_paper(PrintPages *pages, unsigned page, int32_t *width, int32_t *height); /* Counted from 0. 0 if there is no such page. */
 void print_largest_paper(PrintPages *pages, int32_t *width, int32_t *height); /* Of all sections; needs no counting. */
 /* 1 if the page that shows a place in the text is known, or all pages are. Otherwise finds one more. */

@@ -1,5 +1,6 @@
 /* Fixed menu contents and keyboard navigation; no document storage lives here. */
 #include "menu.h"
+#include "dialog.h"
 #include "mouse.h"
 #include "properties.h"
 #include "screen.h"
@@ -124,10 +125,6 @@ static uint32_t shortcut(const char *label) {
     return mark ? lower_letter((unsigned char)mark[1]) : 0;
 }
 
-/* Count visible cells in an ASCII menu label. */
-static int label_width(const char *label) {
-    return (int)strlen(label) - (strchr(label, '&') != NULL);
-}
 
 /* Paint an ASCII label with its separately colored shortcut letter. */
 static void draw_label(int row, int column, const char *label, Colors colors, Colors letter_colors) {
@@ -238,9 +235,7 @@ static void items_area(int number, const int *usable, int *left, int *width) {
 /* Draw the raised panel's shadow, side edges and lower edge. */
 static void draw_panel(int left, int height, int width) {
     int row;
-    for (row = 2; row <= height + 1; ++row)
-        screen_recolor(row, left + width, 2, color_for(COLOR_SHADOW));
-    screen_recolor(height + 1, left + 2, width, color_for(COLOR_SHADOW));
+    shadow_draw(1, left, height, width);
     for (row = 1; row <= height; ++row) screen_fill(row, left, width, ' ', color_for(COLOR_MENU));
     for (row = 2; row < height; ++row) {
         screen_letter(row, left, 0x258F, color_for(COLOR_EDGE_LIGHT));
@@ -267,6 +262,10 @@ static void draw_items(int number, int chosen, int left, int width, const int *u
         draw_label(row, left + 4, item->label, colors, enabled ?
                    color_for(index == chosen ? COLOR_MENU_CHOSEN_LETTER : COLOR_MENU_LETTER) : colors);
         screen_write(row, left + width - 2 - (int)strlen(item->key), item->key, strlen(item->key), colors);
+        if (color_is_single() && index != chosen) { /* Nothing else would part the menu from the text beside it. */
+            screen_letter(row, left, 0x258F, colors);
+            screen_letter(row, left + width - 1, 0x2595, colors);
+        }
     }
     draw_help(present_item(&menu->items[chosen], usable), usable);
 }

@@ -12,6 +12,8 @@ typedef struct {
 
 /* The bottom line of the screen, with the keys that work now. */
 void hint_draw(const char *text);
+/* Darkens what lies to the right of a box and below it. */
+void shadow_draw(int top, int left, int height, int width);
 /* A raised panel with a title bar and a shadow. Also puts the usual hint in the bottom line. */
 void panel_draw(int top, int left, int height, int width, const char *title);
 /* A sunken white area, with a rim in the rows above and below it. If `total` entries don't fit in its height it gets a

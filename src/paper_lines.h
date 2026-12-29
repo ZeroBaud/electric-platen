@@ -15,5 +15,9 @@ uint32_t paper_paragraph(LineBreaker *breaker, uint32_t start);
 /* A place in the paragraph above one that starts at a place other than 0; or 0xFFFFFFFF if all above are hidden. */
 uint32_t paper_place_above(LineBreaker *breaker, uint32_t start);
 void paper_begin_paragraph(LineBreaker *breaker, uint32_t place);       /* Must be called before one of its lines is broken. */
+void paper_align_line(LineBreaker *breaker, TextLine *line, int alignment); /* Aligns paper text. */
+int paper_line_overflow(LineBreaker *breaker, const TextLine *line); /* Width beyond the page. */
+void paper_measure_behind(LineBreaker *breaker, uint32_t place, int most, int32_t *all, int32_t *before_point); /* Text after a tab. */
+unsigned paper_run(LineBreaker *breaker, uint32_t place, const uint8_t **bytes, int *width, const uint16_t **table); /* Ordinary bytes with common or table widths. */
 void paper_find_end(LineBreaker *breaker, TextLine *line);              /* Where a line ends, as if it were aligned left. */
 #endif

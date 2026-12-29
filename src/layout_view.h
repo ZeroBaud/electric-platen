@@ -15,6 +15,7 @@ void layout_edited(Window *window, uint32_t from, uint32_t behind, int is_typing
 /* Finds the cursor's row, which goes behind the rows of Draft view, and brings it into view unless the mouse moved the text. */
 void layout_find_cursor(Window *window);
 int layout_cursor_row(const Window *window); /* Of the screen, or -1 out of sight. */
+int layout_shows_cursor_line(const Window *window); /* 0 if it is out of sight, or a header that stands elsewhere on the sheet. */
 void layout_paint(Window *window);
 void layout_paint_scroll_bar(Window *window);
 void layout_paint_status(Window *window, int column);
@@ -26,5 +27,6 @@ void layout_scroll(Window *window, int rows);
 void layout_scroll_to_thumb(Window *window, int thumb);
 uint32_t layout_place_under_mouse(Window *window); /* The place in the text. */
 int layout_overflow(Window *window);      /* How far the longest line known runs into the margin. */
+int layout_is_counted(const Window *window); /* 1 if all sheets are known, and so what is on the screen is right. */
 int layout_count(Window *window);         /* Lays out one more sheet. Returns 1 when all are known. */
 #endif

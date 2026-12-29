@@ -7,8 +7,13 @@
 typedef struct PageBlock PageBlock;
 typedef struct {
     PageBlock *first, *last;
-    PrintLook look;        /* Of the run added last. */
+    PrintLook look;        /* Of the run added last, */
+    PrintLook first_look;  /* and that before the first one. */
     int has_failed;        /* 1 if there was too little memory: then the list isn't complete. */
+    /* May be set before recording: plays the list when memory is full. Then it is emptied, and recording goes on.
+       Not a private function, because DOS may have to load it first. */
+    void (*play_early)(void *context);
+    void *context;
 } PageList;
 
 /* Lists the rows of a page from one place on it to another, in twips. The list must be empty. 0 if there is no such page. */

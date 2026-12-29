@@ -142,3 +142,15 @@ int main(int count, char **arguments) {
     settings_end(); assert(!memory_in_use());
     puts("same"); return 0;
 }
+
+/* This check has no screen of its own to move rows in, so they are painted anew. */
+int screen_move_rows(int top, int left, int count, int width, int distance) {
+    (void)top; (void)left; (void)count; (void)width; (void)distance;
+    return 0;
+}
+
+/* Nothing is typed into a text here. */
+int screen_insert(int behind, uint32_t letter) { (void)behind; (void)letter; return 0; }
+/* Drawing takes no time here. */
+int screen_is_slow(void) { return 0; }
+unsigned screen_ticks(void) { return 0; }
