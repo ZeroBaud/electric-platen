@@ -1,6 +1,6 @@
 # Electric Platen design
 
-How Electric Platen works inside, the choices behind it, and what is planned. It describes version 0.6.2.
+How Electric Platen works inside, the choices behind it, and what is planned. It describes version 0.6.3.
 To build it, see the [README](../README.md); to use it, the [manual](manual.md).
 
 - [Aims](#aims)
@@ -32,7 +32,7 @@ Not aims: Word for Windows `.doc` files, and a graphical interface that needs a 
 
 | System | How |
 |---|---|
-| MS-DOS | A 386 or newer, 384 KB of memory. A 16-bit program without a memory extender, built with Open Watcom |
+| MS-DOS | An 8088 or newer, 384 KB of memory. Real pages in Print Preview need a 386 and VGA. A 16-bit program without a memory extender, built with Open Watcom |
 | Linux | A terminal of at least 80 columns by 25 rows, through ncurses |
 | Windows | Not built yet |
 

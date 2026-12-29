@@ -2,6 +2,17 @@
 
 Newest first. Each version has a tag, such as `v0.6.0`, except 0.4.2.
 
+## 0.6.3 (2026-12-28)
+
+- On DOS it runs on any PC from the 8088 on, no longer only on a 386.
+- Typing keeps up on an 8088 in Draft view. Such a PC always starts in Draft, and a switch to Layout says that it is slow there.
+- No "snow" on an IBM CGA.
+- Monochrome and Hercules cards show shortcut letters, the chosen item, bold and underlined text clearly.
+- Print Preview opens at once on a 386 with enough memory, because the pages are worked out while you pause.
+- In the Open box, moving through the files is faster.
+- Fixed: in Layout view, the cursor could stand in the wrong place in a footer when a later section starts on the same page.
+- Fixed: in a wrapped paragraph with tab stops, the lines above the typed one could keep old dots on the screen.
+
 ## 0.6.2 (2026-12-28)
 
 - Ctrl+Left and Ctrl+Right move by a word, with Shift they select.

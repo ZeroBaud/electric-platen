@@ -7,7 +7,7 @@ saves Word for DOS (`.DOC`) documents and plain text.
 
 **[User's manual](docs/manual.md)** · **[Example documents](demos/README.md)** · **[Changes](CHANGELOG.md)** · **[What is planned](https://github.com/users/ZeroBaud/projects/5)**
 
-> Version 0.6.2. It doesn't print on paper yet, but it saves the pages as PDF.
+> Version 0.6.3. It doesn't print on paper yet, but it saves the pages as PDF.
 
 ## What it does
 
@@ -32,9 +32,22 @@ Still to come: printing on paper. Commands that aren't ready are grey in the men
 
 | System | Needs |
 |---|---|
-| MS-DOS | 384 KB of memory. A mouse is optional. Copy `EP.EXE` and you are done; the folders `printers` and `fonts` beside it add more fonts and the pictures in Print Preview |
+| MS-DOS | Any PC from the 8088 on, with 384 KB of memory. Real pages in Print Preview need a 386 and VGA. A mouse is optional. Copy `EP.EXE` and you are done; the folders `printers` and `fonts` beside it add more fonts and the pictures in Print Preview |
 | Linux | A terminal of at least 80 columns by 25 rows. It works over SSH too. Print Preview shows real pages only in [some terminals](docs/manual.md#real-pages-in-a-linux-terminal), such as foot; others show them as text |
 | Windows | Not ready yet |
+
+### On old PCs
+
+It runs on every PC from the 8088 on, and suits its looks to the graphics card. The same menu on three of them:
+
+| VGA | CGA | Hercules |
+|---|---|---|
+| ![The File menu on a VGA card, in color](docs/pictures/vga.png) | ![The File menu on a CGA card, in its 16 fixed colors](docs/pictures/cga.png) | ![The File menu on a Hercules card, in green on black, with underlined shortcut letters](docs/pictures/hercules.png) |
+
+- **8088 and 8086:** Draft view keeps up with your typing. Layout view works but is slow, and so is Print Preview of a long document.
+- **CGA:** no "snow" while the screen changes.
+- **MDA and Hercules:** shortcut letters are bright and underlined, and what is chosen stands on a light bar.
+- **386 with VGA:** Print Preview shows real pages. Others show them as text.
 
 On DOS it has been tried only in the DOSBox-X emulator so far, not on a real PC.
 If you try it on one, please [tell us how it went](https://github.com/ZeroBaud/electric-platen/issues).
@@ -45,14 +58,14 @@ If you try it on one, please [tell us how it went](https://github.com/ZeroBaud/e
 
 Download it from the [releases page](https://github.com/ZeroBaud/electric-platen/releases/latest):
 
-- **DOS:** `ep-0.6.2-dos.zip`. Unpack it into a folder such as `C:\EP` and type `EP`.
+- **DOS:** the file that ends in `-dos.zip`. Unpack it into a folder such as `C:\EP` and type `EP`.
 - **Linux:** unpack the file for your computer anywhere and type `./ep` in its folder.
 
-  | Computer | File |
+  | Computer | The file that ends in |
   |---|---|
-  | PC (Intel or AMD, 64-bit) | `ep-0.6.2-linux-x86_64.tar.gz` |
-  | Raspberry Pi 3 or later with a 64-bit system, other 64-bit ARM | `ep-0.6.2-linux-aarch64.tar.gz` |
-  | Raspberry Pi 2 or later with a 32-bit system | `ep-0.6.2-linux-armhf.tar.gz` |
+  | PC (Intel or AMD, 64-bit) | `-linux-x86_64.tar.gz` |
+  | Raspberry Pi 3 or later with a 64-bit system, other 64-bit ARM | `-linux-aarch64.tar.gz` |
+  | Raspberry Pi 2 or later with a 32-bit system | `-linux-armhf.tar.gz` |
 
   On a Raspberry Pi, `getconf LONG_BIT` says whether the system has 64 or 32 bits. For a Pi 1 or the first Zero, build it yourself.
 
