@@ -51,9 +51,20 @@ Word 5.5 managed with 640 KB because it never loaded the document. This version 
 
 ### Memory
 
-- Everything has to fit in 384 KB: DOS, the program, the screen, the document and undo. More memory is not used.
+- Everything has to fit in 384 KB: DOS, the program, the screen, the document and undo. More memory only adds speed or convenience, as set out below.
 - All memory is asked for through `memory.h`, so that it can be counted.
 - There is no floating point, because many PCs of the time had no maths chip.
+
+Some features keep much in memory, such as pages worked out ahead, and later several open documents or spelling. For them:
+
+1. **Look at the free memory when the feature is used,** not at how much the PC has. DOS and drivers take a different share on each PC.
+2. **Go slower or smaller before refusing.** Refuse only what can't work.
+3. **Never limit opening, editing or saving.** A document is as safe on a PC with 384 KB as on any other.
+4. **Always say why** something isn't possible, such as "Not enough memory to open another document". No menu item disappears without a word.
+5. **Memory beyond 640 KB is an optional speed-up, never a requirement.** Without it everything works the same. This isn't built yet. The plan: the program finds it by itself, asks the
+   PC's own driver for it (upper memory, XMS or EMS), and keeps there what it would otherwise read from the disk again. There will be no DOS extender.
+
+These rules don't help with code that always stays in memory, or with the 64 KB for fixed data: both are the same on every PC. So a command's code is loaded only when it is needed.
 
 ### The document stays on disk
 
