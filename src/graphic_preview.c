@@ -357,9 +357,8 @@ static int use_key(GraphicView *view, uint32_t key) {
     return GO_ON;
 }
 
-/* Prepares the letters and the room for a strip. Returns 0 if there isn't enough memory, or no letters. */
-static int open_image(GraphicView *view) {
-    enum { LAYOUT_BYTES = 16000 };
+/* Prepares the letters and the room for a strip, and leaves so many bytes free. Returns 0 if there isn't enough memory, or no letters. */
+static int open_image_beside(GraphicView *view, unsigned bytes_left) {
     PageImageSources sources;
     void *for_layout;
     char fonts[PATH_ROOM];
@@ -370,11 +369,17 @@ static int open_image(GraphicView *view) {
     printer_font_folder(fonts, sizeof fonts);
     page_image_close(view->image);
     /* A strip takes what it can get. Laying out the pages must still have room to grow afterwards, or counting them would stop early. */
-    for_layout = memory_resize(NULL, LAYOUT_BYTES);
+    for_layout = memory_resize(NULL, bytes_left);
     view->image = page_image_open(view->width, view->strip_bytes, LETTER_BYTES, fonts, &sources);
     memory_free(for_layout);
     if (view->image && preview_is_quick()) page_image_quick(view->image);
     return view->image && page_image_rows(view->image) >= graphic_step();
+}
+
+/* The same, with much room for the layout if there is that much, or else with as little as it can do with: a PC with 384 KB needs that. */
+static int open_image(GraphicView *view) {
+    enum { MUCH = 16000, LITTLE = 8000 };
+    return open_image_beside(view, MUCH) || open_image_beside(view, LITTLE);
 }
 
 /* When memory ran out: goes on with half as much for a strip, which is only slower. Returns 0 if that can't be done. */

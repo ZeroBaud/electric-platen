@@ -92,13 +92,13 @@ int character_value(int field, const char *text, int *value) {
 }
 
 /* Validate typed Character list sizes. */
-static int character_allowed(int field, const char *text) {
+int character_allowed(int field, const char *text) {
     int value;
     return character_value(field, text, &value);
 }
 
 /* Left and Right visit every half point, including values outside the usual list. */
-static void step_size(char *text, int direction) {
+void step_size(char *text, int direction) {
     int value;
     if (!font_size_value(text, &value)) value = direction > 0 ? 0 : 256;
     value += direction;
@@ -125,7 +125,7 @@ int paragraph_value(int field, const char *text, int *value) {
 }
 
 /* Validate typed paragraph measurements and named spacings. */
-static int paragraph_allowed(int field, const char *text) {
+int paragraph_allowed(int field, const char *text) {
     int value;
     return paragraph_value(field, text, &value);
 }

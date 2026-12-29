@@ -503,7 +503,7 @@ int store_has_plenty(void) {
 }
 
 void store_make_room(void) {
-    enum { PAGES_LENT = 20 };
+    enum { PAGES_LENT = 24 }; /* All but the fewest: real pages just fit on a PC with 384 KB. */
     if (!store_has_plenty()) store_lend(PAGES_LENT);
 }
 
