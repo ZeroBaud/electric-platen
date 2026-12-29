@@ -106,10 +106,13 @@ void layout_edited(Window *window, uint32_t from, uint32_t behind, int is_typing
     const uint32_t length = window->editor->document.length;
     const uint32_t added = length - layout->length;
     const uint32_t old_end = layout->length - behind;
+    uint32_t first = from; /* The first place whose line may look different. */
     size_t number;
+    /* What stands behind a right or centered tab can go on in the next lines, and moves with them. */
+    if (is_typing && paragraph_has_tabs(window, from)) first = window->pages.has_typed ? window->pages.typed_start : 0;
     for (number = 0; number < layout->drawn_count; ++number) {
         Tile *tile = &layout->drawn[number];
-        const int is_touched = tile->next >= from && tile->start <= old_end;
+        const int is_touched = tile->next >= first && tile->start <= old_end;
         if (is_typing && is_touched && !shows_letters(tile) && tile->start <= from) continue; /* The space above and below a line stays. */
         if (!is_typing || is_touched) tile->kind = 255; /* No row is like this. */
         else if (tile->start > old_end) { tile->start += added; tile->next += added; }
@@ -160,6 +163,18 @@ void layout_find_cursor(Window *window) {
     at = layout->cursor_top + (uint32_t)layout->cursor.row;
     if (window->first_row > top) window->first_row = top;
     if (at >= window->first_row + (uint32_t)window->row_count) window->first_row = at - (uint32_t)window->row_count + 1;
+}
+
+/* 1 if a row is shown: of headers and footers in the text only the breaks among them. */
+static int is_shown(const Window *window, const SheetPiece *piece) {
+    int byte;
+    if (!(piece->flags & PIECE_IS_SOURCE)) return 1;
+    byte = text_byte((TextReader *)&window->breaker.text, piece->start);
+    return byte == LETTER_BREAK;
+}
+
+int layout_shows_cursor_line(const Window *window) {
+    return layout_cursor_row(window) >= 0 && is_shown(window, &window->layout->cursor);
 }
 
 int layout_cursor_row(const Window *window) {
@@ -224,7 +239,7 @@ static void paint_paper_row(const Window *window, const Sheet *sheet, int row, i
     first = left < 0 ? 0 : left;
     last = right < end ? right : end;
     if (row > bottom) {
-        screen_fill(screen_row, 0, end, ' ', color_has_desk() || is_last(sheet) ? desk_colors() : color_for(COLOR_BUTTON));
+        screen_fill(screen_row, 0, end, ' ', color_has_desk() || is_last(sheet) ? desk_colors() : color_solid(COLOR_BUTTON));
         return;
     }
     screen_fill(screen_row, 0, first, ' ', desk_colors());
@@ -265,14 +280,6 @@ static uint32_t paper_sum(Window *window) {
 }
 
 /* ---- The text ---- */
-
-/* 1 if a row is shown: of headers and footers in the text only the breaks among them. */
-static int is_shown(const Window *window, const SheetPiece *piece) {
-    int byte;
-    if (!(piece->flags & PIECE_IS_SOURCE)) return 1;
-    byte = text_byte((TextReader *)&window->breaker.text, piece->start);
-    return byte == LETTER_BREAK;
-}
 
 /* 1 if a frame's upper or lower line doesn't stand right below or above the row that comes before or after it in the text. */
 static int is_apart(const Sheet *sheet, size_t number) {
@@ -341,17 +348,101 @@ static size_t find_drawn(const struct LayoutView *layout, const Tile *tile, size
     return layout->drawn_count;
 }
 
+/* Finds the wanted row that is a drawn one in another place, beginning at a likely one. Returns its number, or their count. */
+static size_t find_moved(const struct LayoutView *layout, const Tile *old, size_t likely) {
+    size_t tried;
+    for (tried = 0; tried < layout->count; ++tried, ++likely) {
+        const Tile *tile;
+        if (likely >= layout->count) likely = 0;
+        tile = &layout->tiles[likely];
+        if (tile->must_draw && tile->start == old->start && tile->part == old->part && tile->top == old->top && !tile->is_on_edge) {
+            Tile moved = *old;
+            moved.row = tile->row;
+            if (is_same_tile(&moved, tile)) return likely;
+        }
+    }
+    return layout->count;
+}
+
+/* Moves drawn rows that stand below each other, the first of which is `first`, on the screen. What stood in their new place is gone.
+   Returns 0 if the screen can't do that, or something beside them would be moved too. */
+static int move_group(struct LayoutView *layout, const Window *window, size_t first, size_t count, int distance) {
+    Tile *const group = &layout->drawn[first];
+    const int left = group->left - 1, width = group->width + 2, row = group->row, height = (int)count;
+    const int top = distance > 0 ? row : row + distance, bottom = distance > 0 ? row + height + distance : row + height;
+    size_t number;
+    int empty;
+    if (left < window_left() || left + width > window_end(window)) return 0;
+    for (number = 0; number < layout->drawn_count; ++number) {
+        const Tile *other = &layout->drawn[number];
+        if ((number >= first && number < first + count) || other->row < top || other->row >= bottom) continue;
+        if (other->left == group->left && other->width == group->width && !other->overflow) continue;
+        if (other->left - 1 < left + width && left < other->left + other->width + other->overflow + 1) return 0;
+    }
+    if (!screen_move_rows(top, left, bottom - top, width, distance)) return 0;
+    for (number = 0; number < layout->drawn_count; ++number) {
+        Tile *other = &layout->drawn[number];
+        if ((number >= first && number < first + count) || other->left != group->left || other->width != group->width) continue;
+        if (other->row >= row + distance && other->row < row + distance + height) {
+            other->row = -1;
+            other->is_kept = 1; /* There is nothing left to clear. */
+        }
+    }
+    for (number = 0; number < count; ++number) {
+        group[number].row += (int16_t)distance;
+        group[number].is_kept = 1;
+    }
+    for (empty = row; empty < row + height; ++empty)
+        if (empty < row + distance || empty >= row + distance + height) screen_fill(empty, left, width, ' ', color_for(COLOR_PAGE));
+    return 1;
+}
+
+/* Rows that only went up or down, as those below a new line do, are moved on the screen: finding and drawing them again takes
+   a slow PC long. Those that go down are moved from the last one on, so that none is lost. */
+static void move_tiles(struct LayoutView *layout, const Window *window) {
+    int goes_down;
+    for (goes_down = 0; goes_down < 2; ++goes_down) {
+        const int step = goes_down ? -1 : 1;
+        size_t done = 0, likely = goes_down && layout->count ? layout->count - 1 : 0;
+        while (done < layout->drawn_count) {
+            const size_t number = goes_down ? layout->drawn_count - 1 - done : done;
+            const Tile *old = &layout->drawn[number];
+            size_t found, count = 1;
+            int distance;
+            ++done;
+            if (old->is_kept || old->kind == 255 || old->overflow || old->is_on_edge) continue;
+            found = find_moved(layout, old, likely);
+            if (found == layout->count) continue;
+            distance = layout->tiles[found].row - old->row;
+            likely = found;
+            if (!distance || (distance > 0) != goes_down) continue;
+            while (done < layout->drawn_count && (goes_down ? found >= count : found + count < layout->count)) {
+                const Tile *next = goes_down ? old - count : old + count;
+                if (next->is_kept || next->kind == 255 || next->overflow || next->is_on_edge || next->left != old->left || next->width != old->width || next->row != old->row + step * (int)count) break;
+                if (find_moved(layout, next, goes_down ? found - count : found + count) != (goes_down ? found - count : found + count) ||
+                    layout->tiles[goes_down ? found - count : found + count].row != next->row + distance) break;
+                ++count;
+                ++done;
+            }
+            if (!move_group(layout, window, goes_down ? number + 1 - count : number, count, distance)) continue;
+            for (; count; --count) layout->tiles[goes_down ? found + 1 - count : found + count - 1].must_draw = 0;
+        }
+    }
+}
+
 /* Finds out which rows must be drawn, and clears the cells of old ones that are gone. Returns 0 if one of those stood on
    the paper's edge, so that all must be drawn. */
 static int compare_tiles(struct LayoutView *layout, const Window *window) {
     size_t number, likely = 0;
+    int is_changed = 0;
     for (number = 0; number < layout->count; ++number) {
         const size_t found = find_drawn(layout, &layout->tiles[number], likely);
         layout->tiles[number].must_draw = found == layout->drawn_count;
-        if (found == layout->drawn_count) continue;
+        if (found == layout->drawn_count) { is_changed = 1; continue; }
         layout->drawn[found].is_kept = 1;
         likely = found + 1;
     }
+    if (is_changed) move_tiles(layout, window);
     for (number = 0; number < layout->drawn_count; ++number) {
         const Tile *old = &layout->drawn[number];
         const int left = old->left - 1 < window_left() ? window_left() : old->left - 1;
@@ -629,6 +720,8 @@ uint32_t layout_place_under_mouse(Window *window) {
     window->cursor = kept;
     return place;
 }
+
+int layout_is_counted(const Window *window) { return sheets_all_certain(window->layout->sheets); }
 
 int layout_count(Window *window) {
     const int is_done = sheets_settle(window->layout->sheets, screen_key_waiting);

@@ -3,8 +3,10 @@
 #include "codepage.h"
 #include "dos16.h"
 #include "memory.h"
+#include "properties.h"
 #include "mouse.h"
 #include "utf8.h"
+#include <dos.h>
 #include <signal.h>
 #include <string.h>
 
@@ -105,6 +107,75 @@ static int mouse_waiting(void) {
     return event_ready = 1;
 }
 
+/* IBM's Color/Graphics Adapter can't give its memory to the program and to the picture at the same time: whatever the program reads
+   or writes while the picture is drawn shows as "snow". So with that card everything is drawn in a copy of the screen in ordinary
+   memory. What has changed goes to the card in the pause between two pictures, which bit 3 of port 3DA announces: IBM Personal
+   Computer Technical Reference, April 1983, Color/Graphics Monitor Adapter, "Status Register". */
+enum { SNOW_ROWS = 25, SNOW_COLUMNS = 80, CELLS_IN_PAUSE = 240 };
+static uint16_t *screen_copy;        /* NULL with other cards. */
+static uint8_t changed_from[SNOW_ROWS], changed_to[SNOW_ROWS]; /* In each row of it, what isn't on the card yet. */
+static int has_changes;
+
+/* Waits until such a pause begins, but not forever, as another card may never say so. */
+static void wait_for_pause(void);
+#pragma aux wait_for_pause = \
+    "mov dx,3DAh" \
+    "xor cx,cx" \
+    "ending: in al,dx" \
+    "test al,8" \
+    "loopnz ending" \
+    "xor cx,cx" \
+    "waiting: in al,dx" \
+    "test al,8" \
+    "loopz waiting" \
+    modify [ax cx dx];
+
+/* Copies letters with their colors to the card. */
+static void copy_cells(uint16_t __far *to, const uint16_t __far *from, unsigned count);
+#pragma aux copy_cells = "push ds" "mov ds,dx" "cld" "rep movsw" "pop ds" parm [es di] [dx si] [cx] modify [cx si di];
+
+/* The place of a letter where the program draws: on the card, or in the copy. */
+static uint16_t __far *cell_place(int row, int column) {
+    const unsigned number = (unsigned)row * (unsigned)screen_columns + (unsigned)column;
+    if (screen_copy) return (uint16_t __far *)screen_copy + number;
+    return (uint16_t __far *)FAR_PLACE(video_address) + number;
+}
+
+/* Notes that a part of a row was drawn. */
+static void note_changed(int row, int from, int to) {
+    if (!screen_copy) return;
+    if (from < changed_from[row]) changed_from[row] = (uint8_t)from;
+    if (to > changed_to[row]) changed_to[row] = (uint8_t)to;
+    has_changes = 1;
+}
+
+/* Forgets what has changed. */
+static void forget_changes(void) {
+    memset(changed_from, SNOW_COLUMNS, sizeof changed_from);
+    memset(changed_to, 0, sizeof changed_to);
+    has_changes = 0;
+}
+
+/* Brings the card up to date with the copy. */
+static void show_changes(void) {
+    int row, room = 0;
+    if (!has_changes) return;
+    for (row = 0; row < SNOW_ROWS; ++row) {
+        const int from = changed_from[row], count = changed_to[row] - from;
+        if (count <= 0) continue;
+        if (count > room) {
+            _enable();
+            wait_for_pause();
+            _disable(); /* Whatever came between would make the copying last into the picture. */
+            room = CELLS_IN_PAUSE;
+        }
+        copy_cells((uint16_t __far *)FAR_PLACE(video_address) + row * SNOW_COLUMNS + from, cell_place(row, from), (unsigned)count);
+        room -= count;
+    }
+    _enable();
+    forget_changes();
+}
+
 /* Issue a BIOS video call with all unspecified registers zero. */
 static void video_call(unsigned short function, unsigned short first,
                        unsigned short second, unsigned short third)
@@ -178,6 +249,10 @@ static void load_colors(const unsigned char (*colors)[3], int shift)
     }
 }
 
+static void (__interrupt __far *old_timer)(void);
+static volatile unsigned first_kept, last_kept; /* The keys that collect_keys() took from the BIOS; equal if there are none. */
+static void __interrupt __far collect_keys(void);
+
 /* Discover the BIOS text page and save it before altering the display. */
 int screen_open(void)
 {
@@ -209,6 +284,10 @@ int screen_open(void)
     saved_picture = memory_resize(NULL, bytes);
     if (!saved_picture) return 0;
     _fmemcpy(saved_picture, FAR_PLACE(video_address), bytes);
+    forget_changes();
+    /* Without memory for it there is snow, but the program runs. */
+    if (!enhanced_video && !monochrome && screen_rows == SNOW_ROWS && screen_columns == SNOW_COLUMNS) screen_copy = memory_resize(NULL, bytes);
+    if (screen_copy) memcpy(screen_copy, saved_picture, bytes);
     registers.x.ax = 0x0300;
     registers.h.bh = (unsigned char)active_page;
     intr(0x10, &registers);
@@ -227,8 +306,11 @@ int screen_open(void)
     signal(SIGINT, SIG_IGN);
     signal(SIGBREAK, SIG_IGN);
     enhanced_keyboard = (PEEK_BYTE(0x496) & 0x10) != 0;
+    first_kept = last_kept = 0;
+    old_timer = _dos_getvect(0x1C);
+    _dos_setvect(0x1C, collect_keys);
     blinking(0);
-    colors_choose(vga_video && !monochrome);
+    colors_choose(monochrome ? ONE_COLOR : vga_video ? WANTED_COLORS : USUAL_COLORS);
     if (vga_video && !monochrome) {
         save_colors();
         load_colors(wanted_colors, 2);
@@ -248,13 +330,15 @@ void screen_close(void)
 {
     if (!saved_picture) return;
     screen_use_mouse(0);
+    _dos_setvect(0x1C, old_timer);
     _fmemcpy(FAR_PLACE(video_address), saved_picture, (size_t)screen_rows * screen_columns * 2);
     if (vga_video && !monochrome) load_colors(saved_colors, 0);
     blinking(1);
     video_call(0x0100, 0, saved_cursor_shape, 0);
     video_call(0x0200, (unsigned short)(active_page << 8), 0, saved_cursor_place);
     memory_free(saved_picture);
-    saved_picture = NULL;
+    memory_free(screen_copy);
+    saved_picture = screen_copy = NULL;
 }
 
 /* Return the geometry found in the BIOS data area. */
@@ -264,12 +348,15 @@ void screen_size(int *rows, int *columns)
     *columns = saved_picture ? screen_columns : 0;
 }
 
-/* Mono adapters offer intensity and reverse instead of sixteen colors. */
+/* A one-color card takes few of the 256 color bytes: IBM Personal Computer Technical Reference, "Monochrome Display and Printer
+   Adapter". Bold and underlined letters can really look so, but not dark on light. */
 static uint8_t video_colors(Colors colors) {
     if (monochrome) {
-        unsigned foreground = colors & 15, background = colors >> 4 & 15;
-        colors = (Colors)((background == 7 || background == 15) ? 0x70 : 0x07);
-        if (foreground >= 8) colors |= 8;
+        const unsigned looks = colors >> LOOK_SHIFT;
+        if (colors & 0x70) return 0x70;
+        colors &= 0x0F;
+        if (looks & LOOK_BOLD) colors |= 8;
+        if ((looks & LOOK_UNDERLINE) && (colors & 7)) colors = (Colors)((colors & 8) | 1);
     }
     return (uint8_t)colors;
 }
@@ -299,29 +386,32 @@ void screen_letter(int row, int column, uint32_t letter, Colors colors) {
         return;
     POINTER_AWAY();
     cell = (unsigned short)(video_byte(letter) | (unsigned)video_colors(colors) << 8);
-    PEEK_WORD(video_address + ((unsigned long)row * screen_columns + column) * 2) = cell;
+    *cell_place(row, column) = cell;
+    note_changed(row, column, column + 1);
 }
 
 /* Writes a UTF-8 text in one color. */
 void screen_write(int row, int column, const char *text, size_t length, Colors colors) {
     size_t place = 0;
     unsigned attribute;
-    unsigned long address;
+    int first;
+    uint16_t __far *place_there;
     if (!saved_picture || row < 0 || row >= screen_rows || column >= screen_columns) return;
     POINTER_AWAY();
     attribute = (unsigned)video_colors(colors) << 8;
-    address = video_address + ((unsigned long)row * screen_columns + (column < 0 ? 0 : column)) * 2;
+    place_there = cell_place(row, column < 0 ? 0 : column);
+    first = column < 0 ? 0 : column;
     while (place < length && column < screen_columns) {
         size_t size = 1;
         uint32_t letter = (unsigned char)text[place];
         if (letter >= 128) letter = letter_at(text, length, place, &size);
         if (column >= 0) {
-            PEEK_WORD(address) = (unsigned short)(video_byte(letter) | attribute);
-            address += 2;
+            *place_there++ = (uint16_t)(video_byte(letter) | attribute);
         }
         ++column;
         place += size;
     }
+    if (column > first) note_changed(row, first, column);
 }
 
 /* The PC's own letters are code page 437, so most bytes go to the screen as they are. */
@@ -332,7 +422,8 @@ void screen_bytes(int row, int column, const uint8_t *bytes, unsigned count, int
     if (count > (unsigned)(screen_columns - column)) count = (unsigned)(screen_columns - column);
     POINTER_AWAY();
     attribute = (unsigned)video_colors(colors) << 8;
-    cell = (uint16_t __far *)FAR_PLACE(video_address) + (row * screen_columns + column);
+    cell = cell_place(row, column);
+    if (count) note_changed(row, column, column + (int)count);
     for (; count; --count, ++bytes, ++cell)
         *cell = (uint16_t)(attribute | (code_page == 437 || *bytes < 128 ? *bytes : video_byte(letter_from_byte(*bytes, code_page))));
 }
@@ -350,7 +441,8 @@ void screen_fill(int row, int column, int count, uint32_t letter, Colors colors)
     if (count > screen_columns - column) count = screen_columns - column;
     POINTER_AWAY();
     cell = (unsigned short)(video_byte(letter) | (unsigned)video_colors(colors) << 8);
-    place = (uint16_t __far *)FAR_PLACE(video_address) + (row * screen_columns + column);
+    place = cell_place(row, column);
+    note_changed(row, column, column + count);
     while (count-- > 0) *place++ = cell;
 }
 
@@ -362,7 +454,9 @@ void screen_shade(int row, int column, int count, int percent)
     if (!saved_picture || row < 0 || row >= screen_rows || column < 0) return;
     POINTER_AWAY();
     if (count > screen_columns - column) count = screen_columns - column;
-    place = (unsigned char __far *)FAR_PLACE(video_address + ((unsigned long)row * screen_columns + column) * 2);
+    if (count <= 0) return;
+    place = (unsigned char __far *)cell_place(row, column);
+    note_changed(row, column, column + count);
     for (; count > 0; --count, place += 2) if (*place == ' ') *place = pattern;
 }
 
@@ -370,11 +464,14 @@ void screen_shade(int row, int column, int count, int percent)
 void screen_recolor(int row, int column, int count, Colors colors)
 {
     unsigned char __far *place;
+    const unsigned char attribute = video_colors(colors);
     if (!saved_picture || row < 0 || row >= screen_rows || column < 0) return;
     POINTER_AWAY();
     if (count > screen_columns - column) count = screen_columns - column;
-    place = (unsigned char __far *)FAR_PLACE(video_address + ((unsigned long)row * screen_columns + column) * 2 + 1);
-    for (; count > 0; --count, place += 2) *place = video_colors(colors);
+    if (count <= 0) return;
+    place = (unsigned char __far *)cell_place(row, column) + 1;
+    note_changed(row, column, column + count);
+    for (; count > 0; --count, place += 2) *place = attribute;
 }
 
 /* Position the hardware cursor or disable its scan lines through the BIOS. */
@@ -398,15 +495,43 @@ void screen_cursor(int row, int column)
     cursor_visible = 1;
 }
 
-/* Writes are already visible; there is no pending drawing buffer. */
+/* Only with IBM's first color card is there something to do: with others all is on the screen already. */
 void screen_show(void)
 {
+    show_changes();
 }
 
-/* 1 if the BIOS has a key. */
+/* The BIOS keeps only 15 keys, and on a slow PC working out a page can take longer than typing those. So the timer moves them here
+   when half of its room is full. In the BIOS data area 40:1A and 40:1C point to its first key and behind the last, and 40:80 and
+   40:82 are the limits of its room, on the first PCs always 1E and 3E: IBM Personal System/2 and Personal Computer BIOS Interface
+   Technical Reference, April 1987, section 3. */
+enum { KEYS_KEPT = 64, KEYS_LEFT_THERE = 8 };
+static uint16_t kept_keys[KEYS_KEPT];
+static volatile int is_reading_key;
+
+/* What the timer does 18 times a second. */
+static void __interrupt __far collect_keys(void) {
+    unsigned from = PEEK_WORD(0x480), to = PEEK_WORD(0x482), place = PEEK_WORD(0x41A), count;
+    const unsigned end = PEEK_WORD(0x41C);
+    if (from < 0x1E || to <= from + 2 || (to - from) & 1) { from = 0x1E; to = 0x3E; }
+    count = (end >= place ? end - place : end + (to - from) - place) / 2;
+    if (!is_reading_key && count >= KEYS_LEFT_THERE && place >= from && place < to && end >= from && end < to) {
+        while (place != end && (last_kept + 1) % KEYS_KEPT != first_kept) {
+            kept_keys[last_kept] = PEEK_WORD(0x400UL + place);
+            last_kept = (last_kept + 1) % KEYS_KEPT;
+            place += 2;
+            if (place >= to) place = from;
+        }
+        PEEK_WORD(0x41A) = (uint16_t)place;
+    }
+    _chain_intr(old_timer);
+}
+
+/* 1 if there is a key, here or in the BIOS. */
 static int key_waiting(void)
 {
     union REGPACK registers;
+    if (first_kept != last_kept) return 1;
     memset(&registers, 0, sizeof registers);
     registers.h.ah = enhanced_keyboard ? 0x11 : 0x01;
     intr(0x16, &registers);
@@ -424,7 +549,10 @@ static int alt_was_tapped(void)
     return alt_tapped;
 }
 
-int screen_key_waiting(void) { return !saved_picture || key_waiting() || alt_was_tapped() || mouse_waiting(); }
+int screen_key_waiting(void) {
+    show_changes(); /* While the program waits, the screen must be right, also before the mouse pointer comes back. */
+    return !saved_picture || key_waiting() || alt_was_tapped() || mouse_waiting();
+}
 
 /* The BIOS counts 18.2 times a second at 0040:006C, so 2 in a tenth are near enough. */
 int screen_key_within(int tenths)
@@ -457,8 +585,16 @@ uint32_t screen_key(void)
         mouse_pair_clicks((uint32_t)PEEK_WORD(0x46c) * 55);
         return KEY_MOUSE;
     }
-    registers.h.ah = enhanced_keyboard ? 0x10 : 0x00;
-    intr(0x16, &registers);
+    is_reading_key = 1; /* Else the timer could take the last key away between looking for it and fetching it. */
+    if (first_kept != last_kept) {
+        registers.x.ax = kept_keys[first_kept];
+        first_kept = (first_kept + 1) % KEYS_KEPT;
+        if (registers.h.al == 0xF0 && registers.h.ah) registers.h.al = 0; /* As the BIOS does. */
+    } else {
+        registers.h.ah = enhanced_keyboard ? 0x10 : 0x00;
+        intr(0x16, &registers);
+    }
+    is_reading_key = 0;
     /* IBM PS/2 and PC BIOS Interface Technical Reference, April 1987,
        Scan Code/Character Code Combinations, section 4 (pp. 4-23 onward):
        https://bitsavers.trailing-edge.com/pdf/ibm/pc/ps2/PS2_and_PC_BIOS_Interface_Technical_Reference_Apr87.pdf
@@ -507,4 +643,40 @@ uint32_t screen_key(void)
         }
         return key + shifted;
     }
+}
+
+/* The BIOS counts its timer's interrupts. */
+int screen_is_slow(void) { return !dos_has_286(); }
+
+unsigned screen_ticks(void) { return PEEK_WORD(0x46c); }
+
+/* Moves the letters behind the cursor aside in video memory. */
+int screen_insert(int behind, uint32_t letter) {
+    uint16_t __far *cell;
+    int count;
+    if (!saved_picture || cursor_visible != 1 || cursor_column < 0 || cursor_column + 1 >= behind || behind > screen_columns) return 0;
+    cell = cell_place(cursor_row, cursor_column);
+    count = behind - 1 - cursor_column;
+    POINTER_AWAY();
+    _fmemmove(cell + 1, cell, (size_t)count * 2);
+    *cell = (uint16_t)(video_byte(letter) | (cursor_column ? cell[-1] : cell[1]) & 0xFF00u);
+    note_changed(cursor_row, cursor_column, behind);
+    screen_cursor(cursor_row, cursor_column + 1);
+    return 1;
+}
+
+/* Copies retained rows in video memory, in the direction that preserves overlapping sources. */
+int screen_move_rows(int top, int left, int height, int width, int distance) {
+    int row, end, step;
+    if (!saved_picture || !distance || distance <= -height || distance >= height || top < 0 || left < 0 ||
+        top + height > screen_rows || left + width > screen_columns) return 0;
+    POINTER_AWAY();
+    row = distance > 0 ? height - 1 : 0;
+    end = distance > 0 ? distance - 1 : height + distance;
+    step = distance > 0 ? -1 : 1;
+    for (; row != end; row += step) {
+        _fmemcpy(cell_place(top + row, left), cell_place(top + row - distance, left), (size_t)width * 2);
+        note_changed(top + row, left, left + width);
+    }
+    return 1;
 }

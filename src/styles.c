@@ -10,14 +10,17 @@ enum { LETTERS_OF_PARAGRAPH = FORMAT_TABLES }; /* A fourth kind of answer to rem
 static StyleSheet **sheets;    /* Number 1 is the first. */
 static size_t sheet_count, sheet_room;
 
-/* The answers given last. Neighbouring text asks for the same few again and again. */
+/* Immutable format/style answers; styles_close forgets them before formats or sheets are replaced. */
 typedef struct {
     uint16_t sheet, format; /* What was asked, */
     uint16_t shown;         /* and the format that it shows as. */
     uint8_t kind, is_used;
 } Answer;
-enum { ANSWERS = 32 };
+enum { ANSWERS = 128 };
 static Answer answers[ANSWERS];
+static unsigned closings; /* How often they were forgotten. */
+
+unsigned styles_closings(void) { return closings; }
 
 unsigned styles_add(StyleSheet *sheet) {
     size_t number;
@@ -43,6 +46,7 @@ void styles_close(void) {
     sheets = NULL;
     sheet_room = 0;
     memset(answers, 0, sizeof answers);
+    ++closings;
 }
 
 /* Adds the bytes that Word left out at a format's end, with their usual values. */

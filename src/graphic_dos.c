@@ -49,6 +49,7 @@ static unsigned four_dots(const uint8_t *dots, const uint16_t *colors);
 /* How many of the next groups of eight dots have only one color, the first dot's. */
 static unsigned same_groups(const uint8_t *dots, unsigned groups, unsigned color_twice);
 #pragma aux same_groups = \
+    ".386" \
     "mov bx,cx" \
     "shl cx,2" \
     "cld" \
@@ -119,7 +120,7 @@ static int can_use(unsigned mode) {
 }
 const char *graphic_mode(int number) {
     unsigned mode;
-    if (!has_vga()) return NULL;
+    if (!dos_has_386() || !has_vga()) return NULL;
     if (number < 2) return mode_name(number ? 0x12 : 0x10);
     for (mode = 0x101; mode <= 0x105; mode += 2) if (can_use(mode) && number-- == 2) return mode_name(mode);
     return NULL;
@@ -131,6 +132,7 @@ int graphic_open(const char *mode, const char **reason) {
     union REGS registers;
     *reason = NULL;
     if (opened) return 1;
+    if (!dos_has_386()) { *reason = "real pages need a 386"; return 0; }
     if (!has_vga()) { *reason = "this video card needs VGA graphics"; return 0; }
     if (mode && !strcmp(mode, "640x350x16")) chosen = 0x10;
     for (candidate = 0x101; candidate <= 0x105; candidate += 2) {

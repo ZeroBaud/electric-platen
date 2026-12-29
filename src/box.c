@@ -83,6 +83,7 @@ static int field_width(const BoxField *field) { return field->width ? field->wid
 static void draw_field(FormPlace place, BoxField *field, int row, int focused, int choices, const FormState *state) {
     int column = place.left + (choices ? 28 : 30), width = choices ? place.width - 31 : field_width(field);
     int use = focused && (choices || state->replace) ? COLOR_BOX_CHOSEN : COLOR_FIELD;
+    Colors colors;
     if (!choices && field->kind == FIELD_CHECK) {
         use = focused ? COLOR_BOX_CHOSEN : COLOR_BOX;
         screen_write(row, place.left + 4, !strcmp(field->value, "On") ? "[X] " :
@@ -90,11 +91,12 @@ static void draw_field(FormPlace place, BoxField *field, int row, int focused, i
         label_draw(row, place.left + 8, field->label, use);
         return;
     }
+    colors = use == COLOR_FIELD ? color_entry(use) : color_for(use);
     {
         int length = label_draw(row, place.left + (choices ? 2 : 4), field->label, COLOR_BOX);
         if (choices) screen_letter(row, place.left + 2 + length, ':', color_for(COLOR_BOX));
     }
-    screen_fill(row, column, width, ' ', color_for(use));
+    screen_fill(row, column, width, ' ', colors);
     {
         size_t first = 0, size, letters = 0, cursor = 0;
         while (cursor < state->caret && cursor < strlen(field->value) && focused) {
@@ -106,12 +108,12 @@ static void draw_field(FormPlace place, BoxField *field, int row, int focused, i
             size_t skip = letters - (size_t)(width - 5);
             while (skip--) { letter_at(field->value, strlen(field->value), first, &size); first += size; }
         }
-        field_text(row, column + 1, field->kind == FIELD_CHECK && !*field->value ? "[-]" : field->value + first, width - (choices ? 2 : 4), color_for(use));
+        field_text(row, column + 1, field->kind == FIELD_CHECK && !*field->value ? "[-]" : field->value + first, width - (choices ? 2 : 4), colors);
         if (!choices && focused && !state->replace && field->kind == FIELD_TEXT)
             screen_cursor(row, column + 1 + (letters > (size_t)(width - 5) ? width - 5 : (int)letters));
     }
     if (field->drops_list) screen_letter(row, choices ? place.left + place.width - 4 : column + width - 2,
-                                      0x25bc, color_for(use));
+                                      0x25bc, colors);
 }
 
 /* Draw only the box over its previous image; the caller restores any covered backdrop. */

@@ -4,6 +4,7 @@
 #include "pdf_file.h"
 #include "picture_file.h"
 #include "printer.h"
+#include "store.h"
 #include "view_settings.h"
 #include <string.h>
 
@@ -71,6 +72,7 @@ void pdf_command(Window *window) {
     if (!path) { window->message = "There isn't enough memory for that."; return; }
     if (choose_file(window, path)) {
         if (has_layout) layout_end(window); /* Its sheets need the memory. */
+        store_make_room();
         strcpy(before, printer_file());
         printer_breaks(0);
         problem = printer_choose("pdf.epf");
@@ -78,6 +80,7 @@ void pdf_command(Window *window) {
         printer_breaks(0);
         if (*before) printer_choose(before);
         printer_breaks(view_settings.printed_breaks);
+        store_take_back();
         if (has_layout && !layout_begin(window)) window->message = "There isn't enough memory for Layout view.";
         redraw_all(window);
         if (problem) show_problem(window, "Save as PDF", problem);

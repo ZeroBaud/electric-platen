@@ -11,5 +11,7 @@
 #define PEEK_WORD(address) (*(volatile uint16_t __far *)FAR_PLACE(address))
 
 void dos_begin(void); /* Takes over DOS's "Abort, Retry, Fail?": the program hears of its own failed calls, and is asked for its disk. */
+int dos_has_286(void); /* 1 on a 286 or newer, 0 on an 8088, 8086 or 80186. */
+int dos_has_386(void); /* 1 on a 386 or newer, 0 on an 8086, 8088, 80186 or 286. */
 void dos_idle(void);  /* Tells DOS that the program is waiting. */
 #endif

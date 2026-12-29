@@ -39,6 +39,7 @@ typedef struct {
 
 static Slot *slots;
 static int slot_count, newest, oldest;
+static int slot_room;           /* The most slots there can be. */
 static int lists[LISTS];
 static OpenFile files[MOST_FILES]; /* Number 0 is the scratch file. */
 static uint32_t scratch_end, add_place, add_limit;
@@ -47,6 +48,7 @@ static uint32_t *free_pages;
 static size_t free_count, free_room;
 static int has_failed;
 unsigned long store_reads, store_writes;
+unsigned store_emptied;
 int (*store_ask)(const char *path);
 
 /* ---- The slots ---- */
@@ -75,6 +77,7 @@ static void empty_slot(int number) {
     Slot *slot = &slots[number];
     int *scan;
     if (slot->file < 0) return;
+    ++store_emptied;
     for (scan = &lists[list_of(slot->file, slot->page)]; *scan != number; scan = &slots[*scan].next_in_list) {}
     *scan = slot->next_in_list;
     slot->is_changed = 0;
@@ -198,6 +201,8 @@ static int slot_for(int file, uint32_t page) {
     if (newest != NO_SLOT && slots[newest].file == file && slots[newest].page == page) return newest;
     for (number = lists[list_of(file, page)]; number != NO_SLOT; number = slots[number].next_in_list)
         if (slots[number].page == page && slots[number].file == file) {
+            /* Reading mostly goes back and forth between a page of text and one of formats. Their order doesn't matter. */
+            if (slots[newest].older == number) return number;
             unlink_slot(number);
             make_newest(number);
             return number;
@@ -219,9 +224,16 @@ static int slot_for(int file, uint32_t page) {
 /* How many bytes a file has. */
 static uint32_t size_of(int file) { return file == SCRATCH ? scratch_end : files[file].size; }
 
+/* Reuses the newest live slot directly; empty_slot and writes keep its identity and bytes current. */
 const uint8_t *store_view(int file, uint32_t place, size_t *available) {
     const unsigned offset = (unsigned)(place % STORE_PAGE);
     int number;
+    if (newest != NO_SLOT && file >= 0 && slots[newest].file == file &&
+        slots[newest].page == place / STORE_PAGE && offset < slots[newest].length &&
+        (file != SCRATCH || place < scratch_end)) {
+        *available = slots[newest].length - offset;
+        return slots[newest].bytes + offset;
+    }
     if (file < 0 || file >= MOST_FILES || place >= size_of(file)) return NULL;
     number = slot_for(file, place / STORE_PAGE);
     if (number == NO_SLOT) return NULL;
@@ -457,8 +469,45 @@ int store_rename_file(const char *from, const char *to) {
 
 /* ---- Beginning and end ---- */
 
+void store_take_back(void) {
+    while (slot_count < slot_room) {
+        Slot *slot = &slots[slot_count];
+        slot->bytes = memory_resize(NULL, STORE_PAGE);
+        if (!slot->bytes) return;
+        slot->file = -1;
+        slot->is_changed = 0;
+        make_newest(slot_count++);
+    }
+}
+
+void store_lend(int pages) {
+    enum { FEWEST = 8 };
+    /* With fewer pages, what is new could fill them all. So it needs its place on disk from now on. */
+    if (scratch_end && !extend_scratch_file(scratch_end)) return;
+    for (; pages > 0 && slot_count > FEWEST; --pages) {
+        const int last = slot_count - 1; /* The last ones lie side by side in memory. */
+        if (slots[last].is_changed && !write_slot(last)) return;
+        empty_slot(last);
+        unlink_slot(last);
+        memory_free(slots[last].bytes);
+        slots[last].bytes = NULL;
+        slot_count = last;
+    }
+}
+
+int store_has_plenty(void) {
+    enum { ENOUGH = 60000u };
+    void *room = memory_resize(NULL, ENOUGH);
+    memory_free(room);
+    return room != NULL;
+}
+
+void store_make_room(void) {
+    enum { PAGES_LENT = 24 }; /* All but the fewest: real pages just fit on a PC with 384 KB. */
+    if (!store_has_plenty()) store_lend(PAGES_LENT);
+}
+
 int store_open(size_t pages) {
-    size_t number;
     int file;
     store_close();
     slots = memory_resize(NULL, pages * sizeof *slots);
@@ -467,13 +516,8 @@ int store_open(size_t pages) {
     for (file = 0; file < LISTS; ++file) lists[file] = NO_SLOT;
     for (file = 0; file < MOST_FILES; ++file) files[file].handle = -1;
     newest = oldest = NO_SLOT;
-    for (number = 0; number < pages; ++number) {
-        slots[number].file = -1;
-        slots[number].bytes = memory_resize(NULL, STORE_PAGE);
-        if (!slots[number].bytes) break;
-        make_newest((int)number);
-        ++slot_count;
-    }
+    slot_room = (int)pages;
+    store_take_back();
     if (slot_count >= 4) return 1; /* Fewer than asked for only makes it slower. */
     store_close();
     return 0;
@@ -482,6 +526,7 @@ int store_open(size_t pages) {
 void store_close(void) {
     int number;
     if (!slots) return;
+    ++store_emptied;
     files[SCRATCH].is_temporary = 1;
     for (number = 0; number < MOST_FILES; ++number) if (files[number].handle >= 0) close_file(number);
     for (number = 0; number < slot_count; ++number) memory_free(slots[number].bytes);
@@ -489,7 +534,7 @@ void store_close(void) {
     memory_free(free_pages);
     slots = NULL;
     free_pages = NULL;
-    slot_count = has_failed = 0;
+    slot_count = slot_room = has_failed = 0;
     free_count = free_room = 0;
     scratch_end = disk_end = add_place = add_limit = 0;
     store_reads = store_writes = 0;

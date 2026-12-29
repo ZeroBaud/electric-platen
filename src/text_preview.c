@@ -15,12 +15,20 @@ typedef struct {
     int first_column, widest; /* `widest` is the widest paper's columns. */
 } View;
 
+/* Some letters of a row. */
+typedef struct {
+    PrintRun run;
+    size_t first; /* Where its letters begin in the row's. */
+} PaperRun;
+
 /* The letters in one row of a paper. */
 typedef struct {
     int32_t top;     /* Where the row is on the page, in twips. */
-    PrintRun *runs;
+    PaperRun *runs;
     int count;       /* Of the runs, and */
     size_t room;     /* for how many there is memory. */
+    uint16_t *letters; /* A copy, since what is handed over is only good during the call. */
+    size_t letter_count, letter_room;
     int has_failed;  /* 1 without memory. */
 } PaperRow;
 
@@ -36,9 +44,19 @@ static void take_run(void *context, const PrintRun *run) {
     PaperRow *row = context;
     int place;
     if (run->top != row->top || row->has_failed) return;
-    if (!memory_grow((void **)&row->runs, &row->room, (size_t)row->count + 1, sizeof *row->runs)) { row->has_failed = 1; return; }
-    for (place = row->count++; place && row->runs[place - 1].left > run->left; --place) row->runs[place] = row->runs[place - 1];
-    row->runs[place] = *run;
+    if (!memory_grow((void **)&row->runs, &row->room, (size_t)row->count + 1, sizeof *row->runs) ||
+        !memory_grow((void **)&row->letters, &row->letter_room, row->letter_count + (size_t)run->count, sizeof *row->letters)) { row->has_failed = 1; return; }
+    for (place = row->count++; place && row->runs[place - 1].run.left > run->left; --place) row->runs[place] = row->runs[place - 1];
+    row->runs[place].run = *run;
+    row->runs[place].first = row->letter_count;
+    memcpy(row->letters + row->letter_count, run->letters, (size_t)run->count * sizeof *run->letters);
+    row->letter_count += (size_t)run->count;
+}
+
+/* Once a row is complete, its letters stay where they are, and each run can point to its own. */
+static void find_letters(PaperRow *row) {
+    int number;
+    for (number = 0; number < row->count; ++number) row->runs[number].run.letters = row->letters + row->runs[number].first;
 }
 
 /* A terminal can't raise, strike or enlarge letters: those print, but look plain or underlined here. */
@@ -70,7 +88,7 @@ static void draw_words(const Paper *paper, const PaperRow *row, int screen_row) 
     const PrintRun *before = NULL;
     int number, free_column = 0;
     for (number = 0; number < row->count; ++number) {
-        const PrintRun *run = &row->runs[number];
+        const PrintRun *run = &row->runs[number].run;
         int column = (int)(run->left / paper->view->cell);
         if (run->advance && is_line(run->letters[0])) continue;
         if (!run->advance && before) { /* Letters with their own widths. */
@@ -89,7 +107,7 @@ static void draw_strokes(const Paper *paper, const PaperRow *row, int screen_row
     const int cell = paper->view->cell;
     int number;
     for (number = 0; number < row->count; ++number) {
-        const PrintRun *run = &row->runs[number];
+        const PrintRun *run = &row->runs[number].run;
         const Colors colors = paper_colors(&run->look);
         const int from = (int)(run->left / cell);
         if (!run->advance || !is_line(run->letters[0]) || (run->count == 1) != are_single) continue;
@@ -142,9 +160,11 @@ static int draw_paper(Preview *preview, const View *view, unsigned page) {
         screen_fill(screen_row, paper.shown_left, paper.shown_right - paper.shown_left, ' ', color_for(COLOR_FIELD));
         line.top = row * PRINT_ROW;
         line.count = 0;
+        line.letter_count = 0;
         output.from = line.top;
         output.until = line.top + 1;
         page_list_play(&list, &output);
+        find_letters(&line);
         draw_words(&paper, &line, screen_row);
         draw_strokes(&paper, &line, screen_row, 0);
         draw_strokes(&paper, &line, screen_row, 1);
@@ -157,6 +177,7 @@ static int draw_paper(Preview *preview, const View *view, unsigned page) {
     fine = !list.has_failed && !line.has_failed;
     page_list_free(&list);
     memory_free(line.runs);
+    memory_free(line.letters);
     return fine;
 }
 
@@ -202,7 +223,7 @@ static void place_view(Preview *preview, View *view) {
 
 /* Draws the papers in view. Returns 0 if there is too little memory. */
 static int draw_view(Preview *preview, const View *view) {
-    const Colors desk = color_has_desk() ? (Colors)DESK_COLORS : color_for(COLOR_PAGE);
+    const Colors desk = color_has_desk() ? (Colors)DESK_COLORS : color_solid(COLOR_PAGE);
     unsigned page = preview_page_at(preview, view->first_row, GAP);
     int row, fine = 1;
     for (row = 1; row <= view->height; ++row) screen_fill(row, 0, view->width, ' ', desk);

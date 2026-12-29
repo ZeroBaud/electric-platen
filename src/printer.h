@@ -28,8 +28,15 @@ const char *printer_list(PrinterList *list);   /* Returns what is wrong, or NULL
 void printer_list_free(PrinterList *list);
 const char *printer_choose(const char *file);  /* The same. The printer before stays if this one can't be read. */
 int printer_font_shape(int number);            /* SHAPE_MONO, SHAPE_SANS or SHAPE_SERIF: which kind of letters to show it with. */
+int printer_fixed_width(int number, int half_points); /* Common width, or zero for proportional fonts. */
 int printer_letter_width(int font, int bold, int italic, int half_points, uint32_t letter);
 int printer_is_measured(void);
 int printer_breaks_active(void);
 const char *printer_breaks(int enabled);
+/* Loads the widths for a while in which nothing else is to be done, without changing how lines break. Returns 0 if `must_stop`
+   ended it or they can't be read. printer_breaks(1) is quick from then on, and printer_breaks(0) gives the memory back. */
+int printer_load_widths(int (*must_stop)(void));
+void printer_use_widths(int is_used); /* Uses the loaded widths, or leaves them loaded but unused. */
+/* Ready ASCII widths, valid until eight other looks or a printer change. */
+const uint16_t *printer_ready_widths(int font, int size, int bold, int italic, int capitals, int small_capitals);
 #endif

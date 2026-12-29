@@ -21,9 +21,21 @@ enum { MOST_ROWS = 6000 };
 enum { FIELD_PAGE = 1, FIELD_DATE, FIELD_TIME, FIELD_ANNOTATION, FIELD_NOTE };
 #define NEVER 0xFFFFFFFFul
 
+enum { REMEMBERED_LINES = 24 };
+static LineBreaker *remembering; /* Only the Draft window may reuse these lines. */
+static TextLine remembered_lines[REMEMBERED_LINES]; /* Complete results, indexed by their start. */
+static unsigned remembered_count, remembered_next; /* Valid entries, and which one is replaced next. Forgotten when the text, the view or page numbers change. */
+
+/* Enables bounded reuse for the Draft window, forgetting all earlier results. */
+void lines_remember(LineBreaker *breaker) {
+    remembering = breaker;
+    remembered_count = remembered_next = 0;
+}
+
 /* Gets ready to break a document's lines for the screen. */
 void lines_begin(LineBreaker *breaker, const Document *document) {
     unsigned tab = document->options[4] | (unsigned)document->options[5] << 8;
+    if (remembering == breaker) remembered_count = remembered_next = 0;
     memset(breaker, 0, sizeof *breaker);
     breaker->unit = TWIPS_PER_COLUMN;
     if (!tab) tab = HALF_INCH;
@@ -193,15 +205,38 @@ static void read_frame(ParagraphShape *shape, const uint8_t *bytes, size_t lengt
                            (bytes[VERTICAL_PLACE] | (unsigned)bytes[VERTICAL_PLACE + 1] << 8) != IN_LINE;
 }
 
+/* The shapes found last. Neighbouring paragraphs take turns with a few formats, and their shapes take long to work out. */
+enum { REMEMBERED_SHAPES = 6 };
+typedef struct {
+    unsigned format, sheet, closings; /* What it was worked out from, */
+    int unit;                         /* and for which unit, or 0 if there is none yet. */
+    ParagraphShape shape;
+} RememberedShape;
+static RememberedShape remembered_shapes[REMEMBERED_SHAPES];
+static unsigned newest_shape;
+
 const ParagraphShape *paragraph_shape(LineBreaker *breaker, unsigned format) {
-    ParagraphShape *shape = &breaker->shape;
+    const unsigned sheet = breaker->text.document->shown_sheet, closings = styles_closings();
+    RememberedShape *remembered = &remembered_shapes[newest_shape];
+    ParagraphShape *shape;
+    unsigned number;
     size_t length;
     const uint8_t *bytes;
-    if (breaker->is_shaped && breaker->shaped == format) return shape;
+    if (remembered->format == format && remembered->unit == breaker->unit && remembered->sheet == sheet && remembered->closings == closings) return &remembered->shape;
+    for (number = 0, remembered = remembered_shapes; number < REMEMBERED_SHAPES; ++number, ++remembered) {
+        if (remembered->format != format || remembered->unit != breaker->unit || remembered->sheet != sheet || remembered->closings != closings) continue;
+        newest_shape = number;
+        return &remembered->shape;
+    }
+    if (++newest_shape == REMEMBERED_SHAPES) newest_shape = 0;
+    remembered = &remembered_shapes[newest_shape];
+    shape = &remembered->shape;
     memset(shape, 0, sizeof *shape);
     bytes = format_bytes(PARAGRAPH_FORMATS, shown_paragraph(breaker->text.document->shown_sheet, format), &length);
-    breaker->shaped = format;
-    breaker->is_shaped = 1;
+    remembered->format = format;
+    remembered->sheet = sheet;
+    remembered->closings = closings;
+    remembered->unit = breaker->unit;
     shape->border_left = measured(bytes, length, INDENT_LEFT, breaker->unit);
     shape->border_right = measured(bytes, length, INDENT_RIGHT, breaker->unit);
     read_frame(shape, bytes, length);
@@ -272,23 +307,32 @@ static void write_clock(char *text, int is_date) {
     strcat(text, clock->tm_hour < 12 ? " AM" : " PM");
 }
 
-/* The footnote number at a place. Footnotes are counted from 1 in each section; a footnote's own text starts
-   with the number that stands in the main text. */
-static unsigned note_number(const Document *document, uint32_t place) {
-    size_t number;
-    unsigned found = 0, order = 0, wanted = 0;
-    if (place >= document->main_end) /* Which footnote's text is it? */
-        for (number = 0; number < document->link_count && document->links[number].place <= place; ++number)
-            if (document->links[number].kind == NOTE_TEXT) ++wanted;
-    for (number = 0; number < document->link_count; ++number) {
-        const Link *link = &document->links[number];
-        if (!wanted && link->place > place) break;
-        if (link->kind == SECTION_END) found = 0;
-        if (link->kind != NOTE_NUMBER) continue;
-        ++found;
-        if (wanted && ++order == wanted) break;
+/* The number that a footnote shows, counted from the start of its section. `place` is that of its mark or in its text.
+   Notes are mostly asked for in order, so counting goes on from the one before. */
+static unsigned note_number(LineBreaker *breaker, uint32_t place) {
+    const Document *document = breaker->text.document;
+    unsigned wanted = 0;
+    if (place >= document->main_end) { /* Which footnote's text is it? */
+        if (place < breaker->text_place) breaker->text_link = breaker->text_count = 0;
+        for (; breaker->text_link < document->link_count && document->links[breaker->text_link].place <= place; ++breaker->text_link)
+            if (document->links[breaker->text_link].kind == NOTE_TEXT) ++breaker->text_count;
+        breaker->text_place = place;
+        wanted = breaker->text_count;
     }
-    return found;
+    /* What was counted lies before the wanted note, or else it starts anew. */
+    if (wanted ? breaker->note_order >= wanted : breaker->note_link && document->links[breaker->note_link - 1].place > place)
+        breaker->note_link = breaker->note_order = breaker->note_found = 0;
+    for (; breaker->note_link < document->link_count; ++breaker->note_link) {
+        const Link *link = &document->links[breaker->note_link];
+        if (!wanted && link->place > place) break;
+        if (link->kind == SECTION_END) breaker->note_found = 0;
+        if (link->kind != NOTE_NUMBER) continue;
+        ++breaker->note_found;
+        if (++breaker->note_order != wanted) continue;
+        ++breaker->note_link;
+        break;
+    }
+    return breaker->note_found;
 }
 
 const char *field_value(LineBreaker *breaker, uint32_t place, int letter) {
@@ -300,10 +344,12 @@ const char *field_value(LineBreaker *breaker, uint32_t place, int letter) {
     if (letter == FIELD_PAGE) {
         *breaker->field = 0;
         add_digits(breaker->field, breaker->page ? breaker->page : 1);
-    } else if (letter == FIELD_DATE || letter == FIELD_TIME) write_clock(breaker->field, letter == FIELD_DATE);
-    else {
+    } else if (letter == FIELD_DATE || letter == FIELD_TIME) {
+        breaker->clock_fields |= letter == FIELD_DATE ? CLOCK_DATE : CLOCK_TIME;
+        write_clock(breaker->field, letter == FIELD_DATE);
+    } else {
         *breaker->field = 0;
-        add_digits(breaker->field, note_number(breaker->text.document, place));
+        add_digits(breaker->field, note_number(breaker, place));
     }
     return breaker->field;
 }
@@ -330,6 +376,7 @@ int letter_columns(LineBreaker *breaker, uint32_t place, int letter) {
 /* Measures the text behind a tab up to the next tab or the line's end: all of it, and up to a decimal point. */
 static void measure_behind(LineBreaker *breaker, uint32_t place, int most, int32_t *all, int32_t *before_point) {
     int is_found = 0;
+    if (breaker->is_paper) { paper_measure_behind(breaker, place, most, all, before_point); return; }
     *all = *before_point = 0;
     for (; *all <= most; ++place) {
         const int letter = text_byte(&breaker->text, place);
@@ -494,9 +541,11 @@ static void find_end(LineBreaker *breaker, TextLine *line) {
     for (;; ++place) {
         int letter, width;
         if (!count) bytes = text_run(text, place, &count);
-        /* Most letters are inside a word that still fits. */
+        /* Most letters still fit, whole words at a time. */
         if (bytes && column < right_edge) {
-            const unsigned room = (unsigned)(right_edge - column), letters = scan_word(bytes, count < room ? count : room);
+            const unsigned room = (unsigned)(right_edge - column), letters = scan_printable(bytes, count < room ? count : room);
+            const unsigned last_space = scan_last_space(bytes, letters);
+            if (last_space) word_start = place + last_space;
             column += (int)letters;
             place += letters;
             bytes += letters;
@@ -661,6 +710,7 @@ static void align_line(LineBreaker *breaker, TextLine *line, int alignment) {
     uint32_t place, first_word = 0, text_end = line->start;
     int spaces = 0, spaces_before_word = 0, text_column = line->left_edge, extra;
     LineWalk walk;
+    if (breaker->is_paper) { paper_align_line(breaker, line, alignment); return; }
     if (alignment == ALIGN_LEFT || line->break_kind) return;
     if (alignment == ALIGN_JUSTIFIED && (line->last || text_byte(&breaker->text, line->end) == LETTER_NEW_LINE)) return;
     walk_begin(&walk, line);
@@ -670,15 +720,30 @@ static void align_line(LineBreaker *breaker, TextLine *line, int alignment) {
         const uint32_t from = place;
         if (!bytes) break;
         if (count > line->end - place) count = (unsigned)(line->end - place);
-        if (breaker->is_paper && paper_leaves_out(breaker, place, *bytes)) { ++place; continue; }
-        letters = breaker->is_paper ? 0 : scan_word(bytes, count);
-        if (letters) { /* Most letters are inside words, and one column wide. */
-            walk.plain += (int)letters;
+        letters = scan_printable(bytes, count);
+        if (letters) {
+            /* Only the spaces between words count, not those before the first or behind the last one. */
+            unsigned first = 0, behind = letters;
+            if (text_end == line->start) while (first < behind && bytes[first] == ' ') ++first;
+            while (behind > first && bytes[behind - 1] == ' ') --behind;
             place += letters;
+            if (first < behind) {
+                if (text_end == line->start) first_word = from + first;
+                spaces += (int)scan_count_spaces(bytes + first, behind - first);
+                spaces_before_word = spaces;
+                walk.plain += (int)behind;
+                text_end = from + behind;
+                text_column = WALK_COLUMN(&walk);
+                walk.plain += (int)(letters - behind);
+                spaces += (int)(letters - behind);
+            } else {
+                walk.plain += (int)letters;
+                if (text_end > line->start) spaces += (int)letters;
+            }
+            continue;
         } else {
             const int letter = *bytes;
             walk_letter(breaker, &walk, place++, letter);
-            if (letter == ' ') { if (text_end > line->start) ++spaces; continue; }
         }
         if (text_end == line->start) first_word = from;
         spaces_before_word = spaces;
@@ -776,11 +841,17 @@ static int rows_for_letters(LineBreaker *breaker, const TextLine *line) {
     if (line->break_kind || line->picture_rows || paragraph_property(bytes, length, LINE_SPACING) != AUTOMATIC) return 0;
     for (; place < line->end; place = until > place ? until : place + 1) {
         int size;
-        letter_format_at(&breaker->text, place, &until);
-        if (breaker->is_paper && paper_leaves_out(breaker, place, text_byte(&breaker->text, place))) {
-            if (text_byte(&breaker->text, place) == LETTER_SOFT_HYPHEN) until = place + 1;
+        if (breaker->is_paper) {
+            const PaperLook *look = paper_look(breaker, place);
+            until = look->until;
+            if (paper_leaves_out(breaker, place, text_byte(&breaker->text, place))) {
+                if (text_byte(&breaker->text, place) == LETTER_SOFT_HYPHEN) until = place + 1;
+                continue;
+            }
+            if (look->half_points > tallest) tallest = look->half_points;
             continue;
         }
+        letter_format_at(&breaker->text, place, &until);
         bytes = letters_shown_at(breaker, place, &length);
         size = letter_property(bytes, length, SIZE_HALF_POINTS);
         if (size > tallest) tallest = size;
@@ -789,12 +860,25 @@ static int rows_for_letters(LineBreaker *breaker, const TextLine *line) {
     return tallest > 0 ? tallest : 0;
 }
 
+/* Breaks one line, reusing unchanged Draft results without trusting sequential breaker state. */
 TextLine line_from(LineBreaker *breaker, uint32_t start) {
     const int goes_on = breaker->is_same_paragraph && breaker->expected == start;
     const int is_first = !goes_on && starts_paragraph(&breaker->text, start);
     const ParagraphShape *shape;
     TextLine line;
     int left, right, alignment;
+    if (remembering == breaker && !breaker->is_paper && !breaker->layout_width) {
+        unsigned number;
+        for (number = 0; number < remembered_count; ++number) if (remembered_lines[number].start == start) {
+            line = remembered_lines[number];
+            breaker->format = line.format;
+            breaker->expected = line.next;
+            /* The next miss must obtain its paragraph and printer state afresh. */
+            breaker->is_same_paragraph = 0;
+            find_width(breaker, start);
+            return line;
+        }
+    }
     if (!goes_on) {
         breaker->format = format_of_paragraph(&breaker->text, start);
         breaker->breaks_as_printed = !breaker->is_paper && printer_breaks_active() && can_break_as_printed(breaker, start);
@@ -827,6 +911,11 @@ TextLine line_from(LineBreaker *breaker, uint32_t start) {
     if (printer_breaks_active()) line.blank_above += rows_for_letters(breaker, &line);
     breaker->expected = line.next;
     breaker->is_same_paragraph = !line.last;
+    if (remembering == breaker && !breaker->is_paper && !breaker->layout_width) {
+        remembered_lines[remembered_next] = line;
+        if (remembered_count < REMEMBERED_LINES) ++remembered_count;
+        if (++remembered_next == REMEMBERED_LINES) remembered_next = 0;
+    }
     return line;
 }
 
@@ -873,9 +962,11 @@ uint32_t lines_back(LineBreaker *breaker, uint32_t start, int count) {
 /* A frame's lower line stands above a break, since nothing of the paragraph may follow that. */
 static int border_before_break(const TextLine *line) { return line->has_border_below && line->break_kind; }
 
+/* Measures how far a line extends beyond the page. */
 int line_overflow(LineBreaker *breaker, const TextLine *line) {
     LineWalk walk;
     uint32_t place;
+    if (breaker->is_paper) return paper_line_overflow(breaker, line);
     if (!line->is_printed || line->break_kind) return 0;
     walk_begin(&walk, line);
     for (place = line->start; place < line->end; ++place) walk_letter(breaker, &walk, place, text_byte(&breaker->text, place));

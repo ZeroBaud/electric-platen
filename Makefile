@@ -9,9 +9,9 @@ WATCOM ?= /opt/watcom
 export WATCOM
 WCC = $(WATCOM)/binl64/wcc
 WLINK = $(WATCOM)/binl64/wlink
-# C99 plus Watcom extensions; large model, 386 instructions, size optimization,
+# C99 plus Watcom extensions; large model, instructions of an 8088, size optimization,
 # no stack checks, warning level 3. DOS runs without an extender.
-DOS_FLAGS = -q -za99 -ze -ml -3 -os -s -w3
+DOS_FLAGS = -q -za99 -ze -ml -0 -os -s -w3
 # On DOS these groups share one place in memory; the program loads each from EP.EXE when something in it is called.
 # A private function whose address is given away must only be called while its group is loaded: by a part that always
 # stays in memory (such as box, dialog, drop_list and folder_dos), or by the same group.
@@ -37,8 +37,12 @@ LOADED_18 = graphic_preview page_image letter_shapes graphic_dos
 BESIDE_1 = layout_view
 BESIDE_2 = paper_lines print_pages preview
 BESIDE_3 = picture_image
+BESIDE_4 = form_fields
+# These draw the real pages of Print Preview, which only a 386 or newer shows: graphic_open() sees to that.
+ONLY_386 = page_image letter_shapes
 LOADED_GROUPS = LOADED_1 LOADED_2 LOADED_3 LOADED_4 LOADED_5 LOADED_6 LOADED_7 LOADED_8 LOADED_9 LOADED_10 LOADED_11 LOADED_12 LOADED_13 LOADED_14 LOADED_15 LOADED_16 LOADED_17 LOADED_18
-BESIDE_GROUPS = BESIDE_1 BESIDE_2 BESIDE_3
+BESIDE_GROUPS = BESIDE_1 BESIDE_2 BESIDE_3 BESIDE_4
+$(ONLY_386:%=build/dos-parts/%.obj): DOS_FLAGS += -3
 # Scheme constants belong to the loaded code segment, never DGROUP.
 $(LOADED_14:%=build/dos-parts/%.obj): DOS_FLAGS += -zc
 LOADED = $(foreach group,$(LOADED_GROUPS) $(BESIDE_GROUPS),$($(group):%=build/dos-parts/%.obj))

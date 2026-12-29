@@ -99,6 +99,7 @@ static void read_sections(Reader *reader) {
     }
     if (!sound) {
         reader->document->link_count = 0;
+        reader->document->section_ends = 0;
         note_loss(reader, lost_sections);
     }
 }
@@ -502,6 +503,7 @@ static int take_closing_break(Reader *reader) {
     document->final_section = (uint16_t)(document->links[section].value + 1);
     memmove(document->links + section, document->links + section + 1, (document->link_count - section - 1) * sizeof *document->links);
     --document->link_count;
+    --document->section_ends; /* That one ended the last section. */
     return 1;
 }
 

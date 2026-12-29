@@ -9,6 +9,13 @@
 enum { STORE_PAGE = 512, SCRATCH = 0, MOST_FILES = 16 };
 
 int store_open(size_t pages);  /* Room for this many pages, at least 4. 0 if there is no memory. */
+/* Gives back the memory of up to this many pages, for something else that needs it for a while; at least 8 stay. Only slower.
+   What is new goes to the disk first; if that can't be done, no memory is given back. */
+void store_lend(int pages);
+/* The same, but only if there is little memory: for laying out the printed pages. */
+void store_make_room(void);
+int store_has_plenty(void);    /* 1 if that isn't needed now. */
+void store_take_back(void);    /* Uses as many pages again as before, or as many as there is memory for. */
 void store_close(void);        /* Closes all files and deletes the scratch file. */
 
 /* Opens a file for reading and returns its number, or -1. It counts how often it is used, and is
@@ -42,5 +49,7 @@ int store_write(uint32_t place, const void *bytes, size_t length); /* Over scrat
    returns 1 to try again. NULL at first: then it just fails. */
 extern int (*store_ask)(const char *path);
 int store_failed(void);         /* 1 after a disk error; the call takes the mark away. */
+/* Counts the pages that left memory. As long as it stays the same, what store_view() returned stays where it is. */
+extern unsigned store_emptied;
 extern unsigned long store_reads, store_writes; /* Of pages from and to the disk. */
 #endif

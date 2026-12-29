@@ -4,6 +4,7 @@
  * equally long, frames that text runs around, and headers and footers. A sheet is a list of rows with their places; the text
  * stays in the document. Only the sheets used last are kept, and of all others where they start. */
 #include "lines.h"
+#include "printer.h"
 #include "sections.h"
 
 enum { SHEET_EDGE = 2,     /* Columns between a sheet's cell 0 and its text. */
@@ -76,11 +77,37 @@ typedef struct {
     int tried_count;       /* or MOST_TRIED + 1 if there were too many. */
 } Sheet;
 
+/* What stays of sheets for paper when their memory is given back: where they start, in the scratch file. All 0 at first. */
+enum { MOST_POINTS = 1024, MOST_POINT_PAGES = 64, MOST_MARK_PAGES = 8 };
+typedef struct {
+    int is_valid;          /* 1 if there is anything. */
+    int is_useless;        /* 1 if working ahead leads to nothing until something changes. */
+    int has_edits;         /* 1 if the text was edited since: from `from` on, except its last `behind` bytes. */
+    uint32_t from, behind;
+    /* What it was worked out from: the text's length, a sum of its links and settings, the printer, and the day if a date is printed. */
+    uint32_t length, sum;
+    char printer[PRINTER_NAME_ROOM];
+    int unit, clock_fields, day;
+    /* As in Sheets: */
+    unsigned known, every, total;
+    size_t stored, mark_count;
+    uint32_t marked;
+    int is_settled;
+    uint32_t point_pages[MOST_POINT_PAGES], mark_pages[MOST_MARK_PAGES]; /* Pages of the scratch file. They stay for the next time. */
+    unsigned point_page_count, mark_page_count;
+} KeptSheets;
+
 typedef struct Sheets Sheets;
 Sheets *sheets_begin(const Document *document); /* NULL without memory. */
 /* Sheets as they are printed, without hidden text. Every width and place across is in columns of `unit` twips: 1 if letters
    have the printer's own widths (printer_breaks() must have loaded them), or else a tenth of an inch. */
 Sheets *sheets_begin_paper(const Document *document, int unit);
+/* The same, but goes on from what was kept, if that still holds. `kept` may be NULL. */
+Sheets *sheets_begin_kept(const Document *document, int unit, const KeptSheets *kept);
+void sheets_keep(Sheets *sheets, KeptSheets *kept); /* Keeps what is known for the next time. */
+/* Works out where the sheets for paper start and keeps that, until all is known or `must_stop` says that a key waits. Does
+   nothing if memory is short. */
+void sheets_work_ahead(const Document *document, KeptSheets *kept, int (*must_stop)(void));
 void sheets_free(Sheets *sheets);
 /* A sheet, laid out if need be, or NULL behind the last one or without memory. Good until two others were asked for. */
 const Sheet *sheet_get(Sheets *sheets, unsigned index);
@@ -93,6 +120,11 @@ void sheets_find_numbers(Sheets *sheets, const uint32_t *places, uint16_t *numbe
    anew the next time. Returns 1 when all are known. */
 int sheets_settle(Sheets *sheets, int (*must_stop)(void));
 unsigned sheets_known(const Sheets *sheets);  /* How many there are, as far as is known. */
+unsigned sheets_certain(const Sheets *sheets); /* How many of them can be laid out at once: after an edit it can be less. */
+int sheets_all_certain(const Sheets *sheets); /* 1 if there are no more than those. */
+int sheets_reach(Sheets *sheets, uint32_t place); /* 1 if the sheet with a place is among them, or there are no more. */
+/* The section at the top of a sheet, without laying it out if that can be told. NULL as for sheet_get(). Good until the next call. */
+const SheetSection *sheet_paper(Sheets *sheets, unsigned index);
 int sheets_failed(const Sheets *sheets);      /* 1 if there was too little memory for a sheet. */
 /* Keeps what is known of the lines around a place on a sheet, where the next edit will probably be: that makes it quick. */
 void sheets_expect_edit(Sheets *sheets, unsigned index, uint32_t place);

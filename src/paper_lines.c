@@ -4,26 +4,61 @@
 #include "lines_parts.h"
 #include "printer.h"
 #include "properties.h"
+#include "styles.h"
+#include "scan.h"
 #include <string.h>
 
 #define NEVER 0xFFFFFFFFul
 enum { FIRST_NOTE_FIELD = 4, LAST_FIELD = 5 };
+enum { LONGEST_RUN = 100 }; /* Hardly a line has more letters, so looking further would be wasted. */
 
 int small_capital_size(int half_points) { return half_points * 4 / 5 > 0 ? half_points * 4 / 5 : 1; }
 
+/* Reuses paragraph stretches and decoded formats; lines_begin forgets all after edits. */
 const PaperLook *paper_look(LineBreaker *breaker, uint32_t place) {
     PaperLook *look = &breaker->look;
     uint32_t until;
     size_t length;
     const uint8_t *bytes;
     if (place >= look->from && place < look->until) return look;
-    if (!letter_format_at(&breaker->text, place, &until) && breaker->text.document->shown_sheet) {
-        /* Such letters look as their paragraph's style says, and the next one can have another. */
-        uint32_t paragraph_until;
-        paragraph_format_at(&breaker->text, place, &paragraph_until);
+    unsigned format, shown, number;
+    uint32_t paragraph_until;
+    unsigned paragraph = 0;
+    if (look->until) {
+        for (number = 0; number < 7; ++number) {
+            PaperLook *recent = &breaker->recent_looks[number];
+            if (place >= recent->from && place < recent->until) {
+                PaperLook previous = *look;
+                *look = *recent;
+                *recent = previous;
+                return look;
+            }
+        }
+        breaker->recent_looks[breaker->next_look] = *look;
+        breaker->next_look = (breaker->next_look + 1) % 7;
+    }
+    format = letter_format_at(&breaker->text, place, &until);
+    if (!format && breaker->text.document->shown_sheet) {
+        const TextReader *text = &breaker->text;
+        paragraph = format_of_paragraph(&breaker->text, place);
+        /* Mostly that has just found how far the format holds. */
+        if (place >= text->format_from && place < text->format_until) paragraph_until = text->format_until;
+        else paragraph_format_at(&breaker->text, place, &paragraph_until);
         if (paragraph_until < until) until = paragraph_until;
     }
-    bytes = letters_shown_at(breaker, place, &length);
+    shown = shown_letters(breaker->text.document->shown_sheet, format, paragraph);
+    for (number = 0; number < 7; ++number) {
+        const PaperLook *recent = &breaker->recent_looks[number];
+        if (recent->has_properties && recent->shown == shown) {
+            *look = *recent;
+            look->from = place;
+            look->until = until > place ? until : place + 1;
+            return look;
+        }
+    }
+    bytes = format_bytes(LETTER_FORMATS, shown, &length);
+    look->shown = shown;
+    look->has_properties = 1;
     look->from = place;
     look->until = until > place ? until : place + 1;
     look->font = letter_property(bytes, length, FONT_NUMBER);
@@ -114,9 +149,14 @@ uint32_t paper_place_above(LineBreaker *breaker, uint32_t start) {
     return NEVER;
 }
 
+/* Forgets text ranges before another paragraph, retaining immutable decoded format properties. */
 void paper_begin_paragraph(LineBreaker *breaker, uint32_t place) {
     PictureLink link;
+    unsigned number;
+    if (breaker->look.has_properties) breaker->recent_looks[breaker->next_look] = breaker->look;
     breaker->look.until = 0;
+    for (number = 0; number < 7; ++number) breaker->recent_looks[number].until = 0;
+    breaker->next_look = 0;
     breaker->shows_hidden = picture_link(breaker, paragraph_start(&breaker->text, place), &link);
 }
 
@@ -131,14 +171,85 @@ static void end_behind_spaces(LineBreaker *breaker, TextLine *line, uint32_t pla
     else end_line(line, place, place, 0);
 }
 
+/* Returns visible ASCII with rounded table widths, or ordinary fixed-width bytes; zero uses the slow path. */
+unsigned paper_run(LineBreaker *breaker, uint32_t place, const uint8_t **bytes, int *width, const uint16_t **table) {
+    const PaperLook *look = paper_look(breaker, place);
+    unsigned count;
+    if (look->is_hidden && !breaker->shows_hidden) return 0;
+    *width = breaker->unit == 1 ? printer_fixed_width(look->font, look->half_points) : 1;
+    *table = NULL;
+    if (breaker->unit == 1 && (!*width || look->small_capitals)) {
+        *width = 0;
+        *table = printer_ready_widths(look->font, look->half_points, look->bold, look->italic, look->capitals, look->small_capitals);
+        if (!*table) return 0;
+    }
+    *bytes = text_run(&breaker->text, place, &count);
+    if (!*bytes) return 0;
+    if (look->until - place < count) count = (unsigned)(look->until - place);
+    if (count > LONGEST_RUN) count = LONGEST_RUN;
+    return *table ? scan_ascii(*bytes, count) : scan_printable(*bytes, count);
+}
+
+/* Finds the next paper line, counting ordinary words directly from buffered text. */
 void paper_find_end(LineBreaker *breaker, TextLine *line) {
     TextReader *text = &breaker->text;
     uint32_t place = line->start, word_start = line->start;
     int32_t column = line->left_edge;
     int has_letters = 0;
     for (;; ++place) {
-        const int letter = text_byte(text, place);
-        int width;
+        const uint8_t *bytes;
+        const uint16_t *table;
+        int width, letter;
+        unsigned count = paper_run(breaker, place, &bytes, &width, &table);
+        if (count) {
+            unsigned offset;
+            /* Ordinary letters share a width. Divide once for the room, then
+               find the last word boundary without adding each letter's width. */
+            if (column < line->right_edge && width > 0) {
+                unsigned fit = (unsigned)((line->right_edge - column) / width);
+                unsigned space;
+                if (fit > count) fit = count;
+                space = scan_last_space(bytes, fit);
+                if (space) word_start = place + space;
+                if (fit) {
+                    column += (int32_t)fit * width;
+                    place += fit;
+                    has_letters = 1;
+                    bytes += fit;
+                    count -= fit;
+                }
+            }
+            if (table) {
+                uint32_t measured = scan_widths(bytes, table, count,
+                    column < line->right_edge ? (unsigned)(line->right_edge - column) : 0);
+                unsigned fit = (unsigned)(measured & 65535u);
+                unsigned space = scan_last_space(bytes, fit);
+                if (space) word_start = place + space;
+                column += measured >> 16;
+                if (fit) has_letters = 1;
+                place += fit;
+                bytes += fit;
+                count -= fit;
+            }
+            for (offset = 0; offset < count; ++offset, ++place) {
+                letter = bytes[offset];
+                if (table) width = table[letter - 32];
+                if (column + width > line->right_edge) {
+                    if (letter == ' ') { end_behind_spaces(breaker, line, place); return; }
+                    if (has_letters) {
+                        if (word_start > line->start) place = word_start;
+                        end_line(line, place, place, 0);
+                        return;
+                    }
+                }
+                has_letters = 1;
+                column += width;
+                if (letter == ' ') word_start = place + 1;
+            }
+            --place;
+            continue;
+        }
+        letter = text_byte(text, place);
         if (letter < 0) { end_line(line, place, place, 1); line->final = 1; return; }
         if (letter == LETTER_CR && text_byte(text, place + 1) == LETTER_LF) { end_line(line, place, place + 2, 1); return; }
         if (paper_leaves_out(breaker, place, letter)) {
@@ -166,4 +277,138 @@ void paper_find_end(LineBreaker *breaker, TextLine *line) {
         column += width;
         if (letter == ' ') word_start = place + 1;
     }
+}
+
+/* Aligns a paper line without crossing overlays for its letters. */
+void paper_align_line(LineBreaker *breaker, TextLine *line, int alignment) {
+    uint32_t place, first_word = 0, text_end = line->start;
+    int spaces = 0, spaces_before_word = 0, text_column = line->left_edge, extra;
+    LineWalk walk;
+    if (alignment == ALIGN_LEFT || line->break_kind) return;
+    if (alignment == ALIGN_JUSTIFIED && (line->last || text_byte(&breaker->text, line->end) == LETTER_NEW_LINE)) return;
+    walk_begin(&walk, line);
+    for (place = line->start; place < line->end; ) {
+        unsigned count, letters;
+        const uint8_t *bytes = text_run(&breaker->text, place, &count);
+        const uint32_t from = place;
+        if (!bytes) break;
+        if (count > line->end - place) count = (unsigned)(line->end - place);
+        if (paper_leaves_out(breaker, place, *bytes)) { ++place; continue; }
+        {
+            int width;
+            const uint16_t *table;
+            letters = paper_run(breaker, place, &bytes, &width, &table);
+            if (letters > count) letters = count;
+            if (letters) {
+                unsigned offset, ink = letters, leading = 0; /* `ink` is up to the last letter that isn't a space. */
+                uint32_t measured;
+                while (ink && bytes[ink - 1] == ' ') --ink;
+                while (leading < ink && bytes[leading] == ' ') ++leading;
+                measured = table ? scan_widths(bytes, table, letters, 32767) : 0;
+                if (!table || (unsigned)(measured & 65535u) == letters) {
+                    unsigned gaps = scan_count_spaces(bytes, ink);
+                    int total = table ? (int)(measured >> 16) : (int)letters * width;
+                    int trailing = table ? (letters - ink) * table[0] : (letters - ink) * width;
+                    if (ink) {
+                        if (text_end == line->start) { first_word = place + leading; spaces -= leading; }
+                        spaces_before_word = spaces + gaps;
+                        text_end = place + ink;
+                        text_column = WALK_COLUMN(&walk) + total - trailing;
+                    }
+                    if (text_end > line->start) spaces += gaps + letters - ink;
+                    walk.plain += total;
+                    place += letters;
+                    continue;
+                }
+                for (offset = 0; offset < letters; ++offset, ++place) {
+                    walk.plain += table ? table[bytes[offset] - 32] : width;
+                    if (bytes[offset] == ' ') { if (text_end > line->start) ++spaces; continue; }
+                    if (text_end == line->start) first_word = place;
+                    spaces_before_word = spaces;
+                    text_end = place + 1;
+                    text_column = WALK_COLUMN(&walk);
+                }
+                continue;
+            }
+        }
+        {
+            const int letter = *bytes;
+            walk.plain += letter == LETTER_TAB ? tab_columns(breaker, line->format, place, walk.plain, line->right_edge) : paper_width(breaker, place, letter);
+            ++place;
+            if (letter == ' ') { if (text_end > line->start) ++spaces; continue; }
+        }
+        if (text_end == line->start) first_word = from;
+        spaces_before_word = spaces;
+        text_end = place;
+        text_column = WALK_COLUMN(&walk);
+    }
+    extra = line->right_edge - text_column;
+    if (extra <= 0) return;
+    if (alignment != ALIGN_JUSTIFIED) { line->moved = alignment == ALIGN_CENTER ? extra / 2 : extra; return; }
+    if (!spaces_before_word) return;
+    line->stretch_from = first_word;
+    line->stretch_to = text_end;
+    line->stretch_each = extra / spaces_before_word;
+    line->stretch_more = extra % spaces_before_word;
+}
+
+/* Measures a paper line beyond its page without crossing overlays for its letters. */
+int paper_line_overflow(LineBreaker *breaker, const TextLine *line) {
+    LineWalk walk;
+    uint32_t place;
+    if (!line->is_printed || line->break_kind) return 0;
+    walk_begin(&walk, line);
+    for (place = line->start; place < line->end; ) {
+        const uint8_t *bytes;
+        const uint16_t *table;
+        int width;
+        unsigned count = paper_run(breaker, place, &bytes, &width, &table);
+        if (count) {
+            if (count > line->end - place) count = (unsigned)(line->end - place);
+            unsigned offset;
+            if (table) {
+                for (offset = 0; offset < count; ++offset) walk.plain += table[bytes[offset] - 32];
+            } else walk.plain += (int)count * width;
+            for (offset = 0; offset < count; ++offset, ++place)
+                if (bytes[offset] == ' ' && place >= line->stretch_from && place < line->stretch_to)
+                    walk.added += line->stretch_each + (walk.stretched++ < line->stretch_more);
+        } else {
+            const int letter = text_byte(&breaker->text, place);
+            if (!paper_leaves_out(breaker, place, letter)) {
+                walk.plain += letter == LETTER_TAB ? tab_columns(breaker, line->format, place, walk.plain, line->right_edge) : paper_width(breaker, place, letter);
+                if (letter == ' ' && place >= line->stretch_from && place < line->stretch_to)
+                    walk.added += line->stretch_each + (walk.stretched++ < line->stretch_more);
+            }
+            ++place;
+        }
+    }
+    return WALK_COLUMN(&walk) > line->page_width ? WALK_COLUMN(&walk) - line->page_width : 0;
+}
+
+/* Measures the text after a paper tab, retaining the first decimal point's position. */
+void paper_measure_behind(LineBreaker *breaker, uint32_t place, int most, int32_t *all, int32_t *before_point) {
+    int is_found = 0;
+    *all = *before_point = 0;
+    while (*all <= most) {
+        const uint8_t *bytes;
+        const uint16_t *table;
+        int width;
+        unsigned count = paper_run(breaker, place, &bytes, &width, &table);
+        if (count) {
+            unsigned offset;
+            for (offset = 0; offset < count && *all <= most; ++offset, ++place) {
+                if (bytes[offset] == '.' && !is_found) { *before_point = *all; is_found = 1; }
+                *all += table ? table[bytes[offset] - 32] : width;
+            }
+        } else {
+            const int letter = text_byte(&breaker->text, place);
+            if (letter < 0 || letter == LETTER_TAB || letter == LETTER_NEW_LINE || letter == LETTER_BREAK || letter == LETTER_CR) break;
+            if (!paper_leaves_out(breaker, place, letter)) {
+                if (letter == '.' && !is_found) { *before_point = *all; is_found = 1; }
+                *all += paper_width(breaker, place, letter);
+            }
+            ++place;
+        }
+    }
+    if (!is_found) *before_point = *all;
 }

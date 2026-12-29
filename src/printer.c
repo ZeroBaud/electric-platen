@@ -31,11 +31,12 @@ typedef struct {
     int count;
     uint8_t stand_ins[64];       /* For each of Word's font numbers, the one to use instead. */
     int measured;                /* 1 if lines break differently than with ten letters to an inch. */
+    int has_loaded;              /* 1 while its widths are in memory. */
 } Printer;
 
 /* A description while it is read. */
 typedef struct {
-    int loads_widths;
+    int loads_widths, is_stopped; /* The second is 1 if a key ended the reading. */
     int file, used, place;
     int next;                /* The letter to come, or END_OF_FILE. */
     char word[WORD_ROOM];
@@ -45,15 +46,34 @@ typedef struct {
 } Description;
 
 static int keep_widths;
+static int (*stop_reading)(void); /* While widths are loaded ahead: 1 if a key waits. */
 static char chosen_file[PRINTER_NAME_ROOM];
 static Printer chosen;       /* Without fonts it is the built-in TTY. */
 static char *printer_folder; /* With a separator at its end, or NULL if there is none. */
 static char start_message[96 + 2 * PRINTER_NAME_ROOM];
 static const char no_memory[] = "There isn't enough memory for this printer.";
 
+/* One ready ASCII alphabet and the exact look used to round its widths. */
+typedef struct {
+    uint16_t widths[95]; /* Paper units for bytes 32 through 126. */
+    int font, size, flags; /* Font, half points, and bold/italic/capital flags. */
+    int valid; /* Set only after the whole alphabet is ready. */
+} ReadyWidths;
+static ReadyWidths *ready_widths; /* Eight alphabets, allocated on first use. */
+static unsigned last_widths; /* Most recently used alphabet, checked first. */
+static unsigned next_widths; /* Next alphabet to replace. */
+
+/* Discards alphabets whenever a printer or its loaded metrics changes. */
+static void forget_ready_widths(void) {
+    memory_free(ready_widths);
+    ready_widths = NULL;
+    next_widths = last_widths = 0;
+}
+
 /* Gives back all width tables and font names. */
 static void free_printer(Printer *printer) {
     int font, style;
+    forget_ready_widths();
     for (font = 0; font < printer->count; ++font)
         for (style = 0; style < 4; ++style) memory_free(printer->fonts[font].widths[style]);
     memory_free(printer->fonts);
@@ -88,7 +108,8 @@ static PrinterFont *font_number(Printer *printer, int number) {
 /* Goes on to the next letter. */
 static void step(Description *description) {
     if (description->place == description->used) {
-        description->used = (int)read(description->file, description->bytes, sizeof description->bytes);
+        if (stop_reading && stop_reading()) description->is_stopped = 1;
+        description->used = description->is_stopped ? 0 : (int)read(description->file, description->bytes, sizeof description->bytes);
         description->place = 0;
         if (description->used <= 0) { description->used = 0; description->next = END_OF_FILE; return; }
     }
@@ -222,6 +243,7 @@ static const char *read_widths(Description *description) {
     }
     if (!next_number(description, 32, 0x10FFFFL, &letter)) return problem;
     for (;; ++count) {
+        if (stop_reading && stop_reading()) { description->is_stopped = 1; return problem; } /* Finding a letter's place can take long. */
         while (at_blank(description)) step(description);
         if (description->next == '\n' || description->next == END_OF_FILE) break;
         if (!next_number(description, 1, 5000, &width)) return problem;
@@ -287,6 +309,8 @@ static const char *read_printer(const char *file, Printer *printer, int loads_wi
         if (description->file < 0) problem = "This printer font description can't be read.";
         else {
             problem = read_lines(description);
+            if (description->is_stopped) problem = "The reading was stopped.";
+            description->printer.has_loaded = loads_widths;
             close(description->file);
             if (problem) free_printer(&description->printer);
             else *printer = description->printer;
@@ -467,6 +491,7 @@ const char *printer_breaks(int enabled) {
     Printer printer;
     const char *problem;
     int font, style;
+    forget_ready_widths();
     keep_widths = enabled && chosen.measured;
     if (!keep_widths) {
         for (font = 0; font < chosen.count; ++font)
@@ -474,8 +499,10 @@ const char *printer_breaks(int enabled) {
                 memory_free(chosen.fonts[font].widths[style]);
                 chosen.fonts[font].widths[style] = NULL;
             }
+        chosen.has_loaded = 0;
         return NULL;
     }
+    if (chosen.has_loaded) return NULL;
     problem = read_printer(chosen_file, &printer, 1);
     if (problem) { printer_breaks(0); return problem; }
     free_printer(&chosen);
@@ -483,10 +510,40 @@ const char *printer_breaks(int enabled) {
     return NULL;
 }
 
+int printer_load_widths(int (*must_stop)(void)) {
+    Printer printer;
+    const char *problem;
+    if (!chosen.measured || chosen.has_loaded) return 1;
+    stop_reading = must_stop;
+    problem = read_printer(chosen_file, &printer, 1);
+    stop_reading = NULL;
+    if (problem) return 0;
+    free_printer(&chosen);
+    chosen = printer;
+    return 1;
+}
+
+void printer_use_widths(int is_used) { keep_widths = is_used && chosen.has_loaded; }
+
 /* Whether the shared breaker can use the loaded printer widths. */
 int printer_breaks_active(void) { return keep_widths && chosen.measured; }
 
-/* Measures one Unicode letter with the same style and fallback rules as C++. */
+/* Returns a font's common letter width, or zero when its letters have different widths. */
+int printer_fixed_width(int number, int half_points) {
+    PrinterFont *font;
+    int width;
+    if (!chosen.count) return 144;
+    font = font_number(&chosen, number >= 0 && number < 64 ? chosen.stand_ins[number] : 0);
+    if (!font) font = chosen.fonts;
+    if (!font->every) {
+        if (!font->widths[0] || !font->widths[0][32]) return 1440 / (font->pitch ? font->pitch : 1);
+        return 0;
+    }
+    width = (int)(((int32_t)font->every * half_points + 50) / 100);
+    return width > 0 ? width : 1;
+}
+
+/* Measures one Unicode letter with the same style and fallback rules. */
 int printer_letter_width(int number, int bold, int italic, int half_points, uint32_t letter) {
     PrinterFont *font;
     const uint16_t *widths;
@@ -500,10 +557,42 @@ int printer_letter_width(int number, int bold, int italic, int half_points, uint
     if (!width) {
         const uint16_t *own = font->widths[(bold ? 1 : 0) + (italic ? 2 : 0)];
         if (own && own[32]) widths = own;
-        index = width_index(letter);
+        index = letter < 256 ? (int)letter : width_index(letter);
         width = index >= 0 && index < 352 ? widths[index] : 0;
         if (!width) width = widths[48] ? widths[48] : 600;
     }
     width = (int)(((int32_t)width * half_points + 50) / 100);
     return width > 0 ? width : 1;
+}
+
+/* Returns rounded ASCII widths for one look, or NULL when memory is unavailable. */
+const uint16_t *printer_ready_widths(int font, int size, int bold, int italic, int capitals, int small_capitals) {
+    unsigned slot, letter;
+    int flags = bold + 2 * italic + 4 * capitals + 8 * small_capitals;
+    ReadyWidths *ready;
+    if (!ready_widths) {
+        ready_widths = memory_resize(NULL, 8 * sizeof *ready_widths);
+        if (!ready_widths) return NULL;
+        memset(ready_widths, 0, 8 * sizeof *ready_widths);
+    }
+    ready = &ready_widths[last_widths];
+    if (ready->valid && ready->font == font && ready->size == size && ready->flags == flags) return ready->widths;
+    for (slot = 0; slot < 8; ++slot) {
+        ready = &ready_widths[slot];
+        if (ready->valid && ready->font == font && ready->size == size && ready->flags == flags) { last_widths = slot; return ready->widths; }
+    }
+    last_widths = next_widths;
+    ready = &ready_widths[next_widths];
+    next_widths = (next_widths + 1) % 8;
+    ready->font = font; ready->size = size; ready->flags = flags;
+    for (letter = 32; letter <= 126; ++letter) {
+        int printed = letter, points = size;
+        if ((capitals || small_capitals) && letter >= 'a' && letter <= 'z') {
+            printed -= 'a' - 'A';
+            if (small_capitals) points = size * 4 / 5 > 0 ? size * 4 / 5 : 1;
+        }
+        ready->widths[letter - 32] = (uint16_t)printer_letter_width(font, bold, italic, points, printed);
+    }
+    ready->valid = 1;
+    return ready->widths;
 }

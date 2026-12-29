@@ -41,6 +41,10 @@ extern const int margin_properties[];
    _field, _fields    fill in fields before a box is shown. */
 int character_value(int field, const char *text, int *value);
 int paragraph_value(int field, const char *text, int *value);
+/* Used only in form_fields.c, but boxes call them: not private, because DOS may have to load them first. */
+int character_allowed(int field, const char *text);
+int paragraph_allowed(int field, const char *text);
+void step_size(char *text, int direction);
 void setup_field(BoxField *field, const char *label, const char *heading, int kind, const char *const *choices, int (*allowed)(int, const char *));
 void character_fields(FormatDraft *draft, const int *common, const int *first);
 void paragraph_fields(BoxField *fields, const int *common);

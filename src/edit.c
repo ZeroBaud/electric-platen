@@ -154,22 +154,29 @@ int store_links(const Link *links, size_t count, StoredList *list) {
 
 /* ---- Changing the document ---- */
 
-/* Finds where the footnotes begin. */
-static void find_main_end(Document *document) {
-    size_t number;
+/* Finds where the footnotes begin, from a link that has none of their texts before it. */
+static void find_main_end(Document *document, size_t number) {
+    const Link *link = document->links + number;
     document->main_end = document->length;
-    for (number = 0; number < document->link_count; ++number)
-        if (document->links[number].kind == NOTE_TEXT) { document->main_end = document->links[number].place; return; }
+    for (; number < document->link_count; ++number, ++link)
+        if (link->kind == NOTE_TEXT) { document->main_end = link->place; return; }
 }
 
-/* Exchanges some links for others, which are in order, and moves those behind them. There is room for them. */
-static void put_links(Document *document, size_t first, size_t removed, const Link *links, size_t added, uint32_t shift) {
-    const size_t behind = document->link_count - first - removed;
+/* Exchanges some links for others, which are in order, and moves those behind them. There is room for them. Returns a link before which
+   there is no footnote's text: a long document has hundreds of links, and every letter typed comes here. */
+static size_t put_links(Document *document, size_t first, size_t removed, const Link *links, size_t added, uint32_t shift) {
+    const size_t behind = document->link_count - first - removed, old_notes = first_link_from(document, document->main_end);
     size_t number;
+    Link *link;
+    for (number = 0; number < removed; ++number) document->section_ends -= document->links[first + number].kind == SECTION_END;
+    for (number = 0; number < added; ++number) document->section_ends += links[number].kind == SECTION_END;
     if (behind) memmove(document->links + first + added, document->links + first + removed, behind * sizeof *links);
     if (added) memcpy(document->links + first, links, added * sizeof *links);
     document->link_count = first + added + behind;
-    for (number = first + added; number < document->link_count; ++number) document->links[number].place += shift;
+    if (shift) for (number = behind, link = document->links + first + added; number; --number, ++link) link->place += shift;
+    if (old_notes <= first) return old_notes;
+    for (number = 0; number < added; ++number) if (links[number].kind == NOTE_TEXT) return first + number;
+    return old_notes < first + removed ? first + added : old_notes - removed + added;
 }
 
 /* Makes sure that a number of links fits. */
@@ -217,6 +224,7 @@ static int swap_sides(Editor *editor, Change *change, int undoing) {
     const ChangeSide *wanted = undoing ? &change->old_side : &change->new_side;
     const size_t link_count = (size_t)wanted->links.count;
     const uint32_t behind = change->from + present->length;
+    size_t notes;
     PieceSource source;
     Link *links;
     int done;
@@ -240,11 +248,11 @@ static int swap_sides(Editor *editor, Change *change, int undoing) {
     done = (!link_count || store_read(SCRATCH, wanted->links.place, links, link_count * sizeof *links)) &&
         pieces_put(document, change->from, behind, &source);
     if (done) {
-        put_links(document, (size_t)change->first_link, (size_t)present->links.count, links, link_count, wanted->length - present->length);
+        notes = put_links(document, (size_t)change->first_link, (size_t)present->links.count, links, link_count, wanted->length - present->length);
         document->last_paragraph_format = wanted->paragraph_format;
         document->last_mark_format = wanted->mark_format;
         document->final_section = wanted->final_section;
-        find_main_end(document);
+        find_main_end(document, notes);
     }
     memory_free(links);
     return done;
@@ -475,7 +483,7 @@ static int apply(Editor *editor, const Replacement *edit, uint32_t cursor_before
     const size_t old_count = is_same ? 0 : first_link_from(document, edit->to + 1) - first;
     const size_t fresh_count = (size_t)edit->links.count;
     Link *links = memory_resize(NULL, (old_count + 2 * fresh_count + 1) * sizeof *links), *fresh;
-    size_t new_count = 0;
+    size_t new_count = 0, notes;
     PieceSource source;
     Change change;
     int done;
@@ -508,10 +516,10 @@ static int apply(Editor *editor, const Replacement *edit, uint32_t cursor_before
         room_for_links(document, fresh_count) && pieces_put(document, edit->from, edit->to, &source);
     if (done) {
         if (!is_same) new_count = new_links(document, edit, document->links + first, old_count, fresh, links);
-        put_links(document, first, old_count, links, new_count, edit->inserted - change.old_side.length);
+        notes = put_links(document, first, old_count, links, new_count, edit->inserted - change.old_side.length);
         document->last_paragraph_format = edit->paragraph_format;
         document->last_mark_format = edit->mark_format;
-        find_main_end(document);
+        find_main_end(document, notes);
         change.new_side.links.count = (uint32_t)new_count;
         record_change(editor, &change);
     }
@@ -543,8 +551,8 @@ typedef struct {
 
 /* The place of a footnote's text by its order, or the document's end. */
 uint32_t note_place(const Document *document, size_t ordinal) {
-    size_t number;
-    for (number = 0; number < document->link_count; ++number)
+    size_t number = first_link_from(document, document->main_end); /* None is before that. */
+    for (; number < document->link_count; ++number)
         if (document->links[number].kind == NOTE_TEXT && !ordinal--) return document->links[number].place;
     return NO_PLACE;
 }

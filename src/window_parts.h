@@ -10,6 +10,7 @@
 #include "menu.h"
 #include "mouse.h"
 #include "pages.h"
+#include "sheets.h"
 
 /* One row of the text area. A line of text can have several: see row_kind(). */
 typedef struct {
@@ -21,8 +22,11 @@ typedef struct {
     int selected_mark;    /* 1 if the paragraph mark at its end is selected. */
     int is_known;         /* 1 while `line` is right. */
     int is_typed_in;      /* 1 if `line` only lacks a letter that was just typed or erased in it. */
+    int is_text_right;    /* 1 if only the end of `line` may be wrong, as an edit behind it can change that. If it isn't, nothing needs painting. */
     int painted_at;       /* Which row of the screen shows it, or -1. */
     int is_empty;         /* 1 below the end of the text. */
+    PagePoint before;     /* What the page count was before it, */
+    int starts_line;      /* and 1 if a line starts with it. */
     int is_apart;         /* 1 if a page begins or ends here, so that no frame above or below touches this one. */
 } Row;
 
@@ -39,6 +43,13 @@ typedef struct {
     Pages pages;
     PagePoint below;      /* What the page count is behind the last visible row. */
     int is_typing;        /* 1 between a typed letter and the next drawing. */
+    int has_typed_letter; /* The same, but only if that was a letter inside a word: then its line is all that can change, */
+    int is_above_right;   /* and 1 if the pages of the rows above it stay too. */
+    int is_undrawn;       /* 1 if letters were typed, but nothing that follows from them was worked out yet: */
+    uint32_t typed_from, typed_length; /* the first one's place, and the length of the text before it. */
+    int unseen_letters;   /* How many of them aren't on the screen, as they couldn't be shown at once. */
+    int draws_slowly;     /* 1 if the last drawing took so long that a typist would notice. */
+    int shows_selection;  /* 1 if the last drawing showed selected text. */
     int pages_known;      /* 0 while the pages of the visible rows are still being counted. */
     uint32_t cursor, anchor;
     int is_selecting;     /* 1 while the text from `anchor` to `cursor` is selected. */
@@ -54,6 +65,7 @@ typedef struct {
     MouseEvent edge_event;
     int vertical_grab, horizontal_grab, ruler_grab; /* What the mouse holds: see mouse_bar() and ruler_mouse(). */
     int needs_layout;     /* 1 if everything must be placed anew before the next drawing. */
+    int has_keys;         /* 1 once a key was pressed: from then on counting pages waits for a pause. */
 
     /* Where everything stands on the screen. A row of -1 isn't shown. */
     int height, width;
@@ -64,6 +76,7 @@ typedef struct {
     int overflow;         /* How far the longest line seen runs into the margin, if lines break as the printer will. */
     int text_left, text_width; /* The part of the screen that shows the page. */
     int first_column;     /* The page's first visible column. */
+    KeptSheets kept_pages; /* Where the printed pages start: worked out ahead for Print Preview. */
     struct LayoutView *layout; /* NULL in Draft view. Then `first_row` is the first visible row of the sheets, */
     uint32_t first_row;
     int line_left;        /* and this is how far the cursor's column of text is from their left edge, or 0. */
@@ -84,6 +97,7 @@ typedef struct {
 void redraw_all(void *context);        /* Puts the document back on the screen after a menu or box. */
 Backdrop window_backdrop(Window *window);
 int selection_range(const Window *window, uint32_t *from, uint32_t *to); /* 1 if there is any; else both are the cursor. */
+int paragraph_has_tabs(Window *window, uint32_t place);
 void refresh_styles(Window *window);   /* After a change that can alter the looks of everything. */
 void show_from_start(Window *window);  /* After another document was put in the window. */
 

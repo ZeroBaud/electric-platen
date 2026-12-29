@@ -3,9 +3,12 @@
 ## 1. What you need
 
 Electric Platen edits one document at a time. It reads and writes Word for DOS documents and plain text.
-This manual describes version 0.6.2.
+This manual describes version 0.6.3.
 
-On DOS, use EP.EXE on a PC with at least 384 KB of memory. A mouse driver is optional.
+On DOS, use EP.EXE on any PC from the 8088 on, with at least 384 KB of memory. A mouse driver is optional.
+It works with VGA, EGA, CGA, MDA and Hercules cards. On MDA and Hercules, which have no colors, shortcut
+letters are bright and underlined, and what is chosen stands on a light bar. Italic letters are only bright there.
+Print Preview shows real pages on a 386 with VGA, and text on other PCs.
 On Linux, use ep in a terminal with at least 80 columns and 25 rows. The terminal must support the
 program's screen controls. Keys passed through a terminal may differ from keys on a DOS keyboard.
 You need a writable disk for your work and temporary files, even when the document fits on the screen.
@@ -73,6 +76,7 @@ An asterisk beside it means there are unsaved document changes.
 The main area starts in Draft view, one column of text with rules between the pages. Press Ctrl+L, or choose
 View > Layout, to see the sheets as they will print: columns side by side, frames, headers, footers and page numbers
 in their places. You can type and edit there too. Ctrl+L goes back, and Electric Platen remembers which view you like.
+On a PC with an 8088 or 8086, Layout view is slow, so Electric Platen always starts in Draft there.
 In both views letters are all as wide as a screen cell, whatever their font and size. Page counts can take a moment to settle in a long document.
 The right scroll bar moves through the document. A horizontal bar appears when the text is too wide.
 

@@ -97,11 +97,17 @@ uint32_t control_key(int *control) {
     return key;
 }
 
+void shadow_draw(int top, int left, int height, int width) {
+    int row;
+    if (color_is_single()) return; /* It would only make holes in the light bars. */
+    for (row = top + 1; row <= top + height; ++row) screen_recolor(row, left + width, 2, color_for(COLOR_SHADOW));
+    screen_recolor(top + height, left + 2, width, color_for(COLOR_SHADOW));
+}
+
 void panel_draw(int top, int left, int height, int width, const char *title) {
     int row;
     control_count = 0;
-    for (row = top + 1; row <= top + height; ++row) screen_recolor(row, left + width, 2, color_for(COLOR_SHADOW));
-    screen_recolor(top + height, left + 2, width, color_for(COLOR_SHADOW));
+    shadow_draw(top, left, height, width);
     hint_draw("Tab  Next    Enter  Choose    Esc  Cancel");
     screen_fill(top, left, width, ' ', color_for(COLOR_BOX_CHOSEN));
     screen_write(top, left + 2, title, strlen(title), (Colors)(color_for(COLOR_BOX_CHOSEN) | LOOK_BOLD << LOOK_SHIFT));
