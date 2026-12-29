@@ -11,15 +11,15 @@ typedef struct { const char *label; size_t offset; uint8_t row, column; } Check;
 #define CHECK(label, member, row, column) {label, offsetof(ViewSettings,member), row, column}
 static const Check checks[] = {
     {"Show &All",0,2,3}, CHECK("&Tabs",tabs,3,3), CHECK("&Paragraph Marks",paragraph_marks,4,3),
-    CHECK("&Spaces",spaces,5,3),
+    CHECK("&Spaces",spaces,5,3), CHECK("&Hidden Text",hidden_text,3,27),
     CHECK("&Menu",menu,7,3), CHECK("&Window Borders",window_borders,8,3),
-    CHECK("Message &Bar",message_bar,9,3), CHECK("&Horizontal",horizontal_scroll,11,3),
+    CHECK("Message &Bar",message_bar,9,3), CHECK("Hori&zontal",horizontal_scroll,11,3),
     CHECK("&Vertical",vertical_scroll,12,3), CHECK("Show &Line Numbers",line_numbers,13,3),
     CHECK("Show splash scr&een",splash_screen,14,3), CHECK("Mo&use",mouse,15,3)
 };
 enum { CHECKS = sizeof checks / sizeof *checks, COLORS = CHECKS, PREVIEW = COLORS + 1, OK = PREVIEW + 1, CANCEL = OK + 1, FOCUSES = CANCEL + 1 };
 
-/* Toggle either one checkbox or the derived three-symbol Show All choice. */
+/* Toggle one choice or the combined Show All choice. */
 static void toggle(ViewSettings *draft, int focus) {
     uint8_t *choice = (uint8_t *)draft + checks[focus].offset;
     if (!focus) view_set_all(draft,!view_show_all(draft));
@@ -43,7 +43,7 @@ static void draw_preferences(const Backdrop *backdrop, const ViewSettings *draft
         const int chosen = number ? *((const uint8_t *)draft + check->offset) : view_show_all(draft);
         screen_write(top+check->row,left+check->column,chosen ? "[X] " : "[ ] ",4,color_for(use));
         label_draw(top+check->row,left+check->column+4,check->label,use);
-        control_place(number,top+check->row,left+check->column,22);
+        control_place(number,top+check->row,left+check->column,check->column == 27 ? 17 : 22);
     }
     buttons_draw(top+16,left,48,more,2,focus == COLORS || focus == PREVIEW ? focus - COLORS : -1);
     if (focus != COLORS && focus != PREVIEW) { /* The brackets belong to OK. */

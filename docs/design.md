@@ -1,6 +1,6 @@
 # Electric Platen design
 
-How Electric Platen works inside, the choices behind it, and what is planned. It describes version 0.6.3.
+How Electric Platen works inside, the choices behind it, and what is planned. It describes version 0.6.4.
 To build it, see the [README](../README.md); to use it, the [manual](manual.md).
 
 - [Aims](#aims)
@@ -115,6 +115,8 @@ together with some of the first.
 | `insert` `entries` `lists` `search` | What Insert and Search do |
 | `settings` `view_*` `color*` | Choices kept in `ep.ini`, and colors |
 | `printer` `paper_lines` `print_pages` `print_strokes` `page_list` | The pages as they print |
+| `hidden_text` `hidden_view` `screen_lines` | The screen without hidden text; `screen_lines` is a second copy of `paper_lines`, so DOS can load it together with `layout_view` |
+| `go_to` `go_to_pages` `word_count` | Go To and Word Count |
 | `*_preview` `page_image` `letter_shapes` `picture_*` `pdf_*` | Print Preview and PDF |
 | `screen_*` `folder_*` `graphic_*` `dos16` | Talking to the system |
 
@@ -357,14 +359,12 @@ The order isn't settled. The largest open part is printing on paper. Numbers are
 - Footnotes at the foot of their page ([#29](https://github.com/ZeroBaud/electric-platen/issues/29)); marks other than numbers.
 - Pictures ([#30](https://github.com/ZeroBaud/electric-platen/issues/30)): more kinds, and changing the size of one already there.
 - Settings that are kept in the file but don't show yet: line numbers, mirror margins and side-by-side paragraphs.
-- Index and contents count pages as Layout shows them, with hidden text, so the numbers can differ from the printed pages.
+- Index and contents count pages as Layout shows them, following the Hidden Text preference, so the numbers can differ from the printed pages.
 
 **Editing**
 
 - Several documents open at once, and Close ([#26](https://github.com/ZeroBaud/electric-platen/issues/26)).
-- Go To ([#27](https://github.com/ZeroBaud/electric-platen/issues/27)).
-- Spelling and Word Count ([#19](https://github.com/ZeroBaud/electric-platen/issues/19)).
-- A switch to hide hidden text ([#65](https://github.com/ZeroBaud/electric-platen/issues/65)). It changes line breaks and pages.
+- Spelling ([#19](https://github.com/ZeroBaud/electric-platen/issues/19)).
 - Reveal Codes, as WordPerfect had ([#23](https://github.com/ZeroBaud/electric-platen/issues/23)).
 - Shortcut keys that can be changed ([#24](https://github.com/ZeroBaud/electric-platen/issues/24)).
 - Templates for new documents ([#62](https://github.com/ZeroBaud/electric-platen/issues/62)): our own files, made from publishers' rules, not copies of their templates.

@@ -79,8 +79,8 @@ static void table(Colors pairs[COLOR_USES]) {
 
 /* Check independent drafts, nesting, reset, invalid acceptance and matching mouse releases. */
 int main(int count, char **arguments) {
-    static const uint32_t cancel[] = {'a','m','w','b','h','v','l','e','u','d',27};
-    static const uint32_t accept[] = {'a','m','w','b','h','v','l','e','u','d',13};
+    static const uint32_t cancel[] = {'a','m','w','b','z','v','l','e','u','d',27};
+    static const uint32_t accept[] = {'a','m','w','b','z','v','l','e','u','d',13};
     static const uint32_t nested[] = {'m','o',KEY_SHIFT+9,KEY_RIGHT,13,27};
     static const uint32_t invisible[] = {'e','E',13,27};
     static const uint32_t reset[] = {'e','r',KEY_SHIFT+9,KEY_SHIFT+9,13};
@@ -100,7 +100,17 @@ int main(int count, char **arguments) {
     assert(settings_write("future_choice","still here"));
     assert(settings_write("layout","on")); assert(settings_write("printed_breaks","on"));
     view_load(); color_load(); original = view_settings;
-    assert(original.layout && original.printed_breaks);
+    assert(original.layout && original.printed_breaks && original.hidden_text);
+    {
+        static const uint32_t hide[] = {KEY_ALT+'h',13};
+        static const uint32_t cancel_hidden[] = {KEY_ALT+'h',27};
+        preferences(&backdrop,hide,2);
+        assert(!view_settings.hidden_text); setting("hidden_text","off");
+        view_load(); assert(!view_settings.hidden_text);
+        preferences(&backdrop,cancel_hidden,2); assert(!view_settings.hidden_text);
+        view_set_all(&view_settings,1); assert(view_settings.hidden_text && view_show_all(&view_settings));
+        view_settings = original;
+    }
     preferences(&backdrop,cancel,sizeof cancel/sizeof *cancel);
     assert(!memcmp(&view_settings,&original,sizeof original)); assert(mouse_used);
     preferences(&backdrop,accept,sizeof accept/sizeof *accept);

@@ -111,6 +111,11 @@ void sheets_work_ahead(const Document *document, KeptSheets *kept, int (*must_st
 void sheets_free(Sheets *sheets);
 /* A sheet, laid out if need be, or NULL behind the last one or without memory. Good until two others were asked for. */
 const Sheet *sheet_get(Sheets *sheets, unsigned index);
+/* From sheet `index` on, the first one that can have a page number. Passes whole stretches whose numbers are known and leave it out,
+   without laying them out; `*largest` grows to the largest number passed. */
+unsigned sheets_skip_to(const Sheets *sheets, unsigned index, unsigned number, unsigned *largest);
+/* The same as sheet_get() for a foreground command: long page layout can be stopped, including replay of known pages. */
+const Sheet *sheet_get_stoppable(Sheets *sheets, unsigned index, int (*must_stop)(void));
 const Sheet *sheet_at_row(Sheets *sheets, uint32_t row); /* Or the last sheet. */
 /* The sheet that shows a place in the text, and there the row with it. */
 const Sheet *sheet_with(Sheets *sheets, uint32_t place, const SheetPiece **piece);

@@ -728,3 +728,5 @@ int layout_count(Window *window) {
     sheets_expect_edit(window->layout->sheets, window->layout->cursor_sheet, window->cursor);
     return is_done;
 }
+
+Sheets *layout_sheets(Window *window) { return window->layout->sheets; }

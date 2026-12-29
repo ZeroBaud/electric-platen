@@ -41,6 +41,7 @@ static const Item items_1[] = {
     {"&Search...", COMMAND_SEARCH, "Finds text", "Ctrl+F"},
     {"Find &Next", COMMAND_FIND_NEXT, "Repeats the search", "F3"},
     {"&Replace...", COMMAND_REPLACE, "Finds and replaces text", REPLACE_KEY},
+    {"&Go To...", COMMAND_GO_TO, "Goes to a place", "Ctrl+G"},
 };
 static const Item items_2[] = {
     {"&Layout", COMMAND_LAYOUT, "Edits the page with its columns side by side", "Ctrl+L"},
@@ -88,7 +89,7 @@ static const Item items_4[] = {
 };
 static const Item items_5[] = {
     {"&Spelling...", COMMAND_NONE, "Checks spelling", ""},
-    {"&Word Count", COMMAND_NONE, "Counts words, lines and paragraphs", ""},
+    {"&Word Count", COMMAND_WORD_COUNT, "Counts pages, words, letters and paragraphs", ""},
 };
 static const Item items_6[] = {
     {"&Keys...", COMMAND_KEYS, "Lists the keys and what they do", "F1"},

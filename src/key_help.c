@@ -15,11 +15,11 @@ static const KeyLine left_side[] = {
     {"Ctrl+Home, End", "in the document"},
     {"Shift+the above", "select"},
     {"Ctrl+A", "select all"},
-    {"", ""},
     {"Edit", ""},
     {"Ctrl+Z, Ctrl+Y", "undo, redo"},
     {"Ctrl+X, C, V", "cut, copy, paste"},
     {"Ctrl+F, F3", "search, next"},
+    {"Ctrl+G, F5", "go to"},
 #ifdef __WATCOMC__
     {"Ctrl+H", "replace"},
 #endif

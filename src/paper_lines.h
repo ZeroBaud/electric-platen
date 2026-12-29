@@ -20,4 +20,15 @@ int paper_line_overflow(LineBreaker *breaker, const TextLine *line); /* Width be
 void paper_measure_behind(LineBreaker *breaker, uint32_t place, int most, int32_t *all, int32_t *before_point); /* Text after a tab. */
 unsigned paper_run(LineBreaker *breaker, uint32_t place, const uint8_t **bytes, int *width, const uint16_t **table); /* Ordinary bytes with common or table widths. */
 void paper_find_end(LineBreaker *breaker, TextLine *line);              /* Where a line ends, as if it were aligned left. */
+/* The same for the screen, in screen_lines.c. */
+const PaperLook *screen_look(LineBreaker *breaker, uint32_t place);
+uint32_t screen_paragraph(LineBreaker *breaker, uint32_t start);
+uint32_t screen_place_above(LineBreaker *breaker, uint32_t start);
+void screen_begin_paragraph(LineBreaker *breaker, uint32_t place);
+void screen_align_line(LineBreaker *breaker, TextLine *line, int alignment);
+void screen_measure_behind(LineBreaker *breaker, uint32_t place, int most, int32_t *all, int32_t *before_point);
+/* Screen equivalents retain visible soft hyphens and use the paper exceptions for notes and pictures. */
+int screen_leaves_out(LineBreaker *breaker, uint32_t place, int letter);
+const uint8_t *screen_text_run(LineBreaker *breaker, uint32_t *place, unsigned *count);
+uint32_t screen_line_start(LineBreaker *breaker, uint32_t start);
 #endif

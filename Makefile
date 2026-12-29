@@ -1,5 +1,5 @@
 # Electric Platen in C: Linux by default, real-mode 16-bit MS-DOS with Open Watcom.
-PARTS = mouse dialog file_box drop_list file_commands utf8 memory scan store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files style_commands style_forms style_boxes edit lines paper_lines sheets layout_view print_pages page_list print_strokes picture_image letter_shapes page_image preview text_preview graphic_preview preview_options pdf_file pdf_command pages colors view_settings view_file color_math color_file color_box preferences menu box form_fields printer settings font_lists format_box paragraph_boxes section_boxes ruler_tabs insert insert_boxes insert_commands picture_file entries lists list_boxes bars page_paint window window_mouse search search_commands start_screen key_help main
+PARTS = mouse dialog file_box drop_list file_commands utf8 memory scan store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files style_commands style_forms style_boxes edit hidden_text hidden_view lines paper_lines screen_lines sheets layout_view print_pages page_list print_strokes picture_image letter_shapes page_image preview text_preview graphic_preview preview_options pdf_file pdf_command pages colors view_settings view_file color_math color_file color_box preferences word_count menu box form_fields printer settings font_lists format_box paragraph_boxes section_boxes ruler_tabs insert insert_boxes insert_commands picture_file entries lists list_boxes bars page_paint window window_mouse search search_commands go_to go_to_pages start_screen key_help main
 HEADERS = $(wildcard src/*.h)
 PRINTERS = $(wildcard printers/*.epf)
 FONTS = $(wildcard fonts/*)
@@ -33,18 +33,25 @@ LOADED_15 = sheets
 LOADED_16 = pdf_file pdf_command
 LOADED_17 = text_preview
 LOADED_18 = graphic_preview page_image letter_shapes graphic_dos
+LOADED_19 = go_to
+LOADED_20 = hidden_text hidden_view
 # A second place, for what works together with some of the groups above: for every row of a page they call each other.
-BESIDE_1 = layout_view
+BESIDE_1 = layout_view screen_lines
 BESIDE_2 = paper_lines print_pages preview
 BESIDE_3 = picture_image
 BESIDE_4 = form_fields
+# Go To and its stop callback must stay beside sheets while it counts, without swapping overlays for every row.
+BESIDE_5 = go_to_pages
+# Word Count is asked by sheets.c, while that counts pages, whether to stop: beside it, neither has to be loaded again.
+BESIDE_6 = word_count
 # These draw the real pages of Print Preview, which only a 386 or newer shows: graphic_open() sees to that.
 ONLY_386 = page_image letter_shapes
-LOADED_GROUPS = LOADED_1 LOADED_2 LOADED_3 LOADED_4 LOADED_5 LOADED_6 LOADED_7 LOADED_8 LOADED_9 LOADED_10 LOADED_11 LOADED_12 LOADED_13 LOADED_14 LOADED_15 LOADED_16 LOADED_17 LOADED_18
-BESIDE_GROUPS = BESIDE_1 BESIDE_2 BESIDE_3 BESIDE_4
+LOADED_GROUPS = LOADED_1 LOADED_2 LOADED_3 LOADED_4 LOADED_5 LOADED_6 LOADED_7 LOADED_8 LOADED_9 LOADED_10 LOADED_11 LOADED_12 LOADED_13 LOADED_14 LOADED_15 LOADED_16 LOADED_17 LOADED_18 LOADED_19 LOADED_20
+BESIDE_GROUPS = BESIDE_1 BESIDE_2 BESIDE_3 BESIDE_4 BESIDE_5 BESIDE_6
 $(ONLY_386:%=build/dos-parts/%.obj): DOS_FLAGS += -3
-# Scheme constants belong to the loaded code segment, never DGROUP.
+# Constants in these overlays belong to their loaded code segment, never DGROUP.
 $(LOADED_14:%=build/dos-parts/%.obj): DOS_FLAGS += -zc
+$(BESIDE_6:%=build/dos-parts/%.obj): DOS_FLAGS += -zc
 LOADED = $(foreach group,$(LOADED_GROUPS) $(BESIDE_GROUPS),$($(group):%=build/dos-parts/%.obj))
 SHARED_PLACE = begin $(foreach group,$(1),section $(foreach part,$($(group)),file build/dos-parts/$(part).obj)) end
 # The linker's list of object files: first those that stay, then the groups.
@@ -110,3 +117,6 @@ clean:
 	rm -rf build
 
 .PHONY: all dos measure check clean
+
+# The screen's copy of the same code.
+build/linux/screen_lines.o build/dos-parts/screen_lines.obj: src/paper_lines.c

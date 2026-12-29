@@ -95,9 +95,7 @@ static void bookmark_command(Window *window, uint32_t from, uint32_t to) {
     if (result < 0) { explain(window, result); return; }
     if (*window->notice) window->message = window->notice;
     if (result != BOOKMARK_GO_TO) return;
-    go_to(window, to);
-    window->anchor = from;
-    window->is_selecting = from < to;
+    go_to_bookmark(window, from, to);
 }
 
 /* Says "Inserted NAME" or the like. */

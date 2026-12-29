@@ -7,7 +7,7 @@ saves Word for DOS (`.DOC`) documents and plain text.
 
 **[User's manual](docs/manual.md)** · **[Example documents](demos/README.md)** · **[Changes](CHANGELOG.md)** · **[What is planned](https://github.com/users/ZeroBaud/projects/5)**
 
-> Version 0.6.3. It doesn't print on paper yet, but it saves the pages as PDF.
+> Version 0.6.4. It doesn't print on paper yet, but it saves the pages as PDF.
 
 ## What it does
 

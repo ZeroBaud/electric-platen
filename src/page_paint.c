@@ -2,6 +2,7 @@
    view it is one column on a sheet. */
 #include "window_parts.h"
 #include "view_settings.h"
+#include "paper_lines.h"
 #include "codepage.h"
 #include "properties.h"
 #include "screen.h"
@@ -169,6 +170,7 @@ static int paint_letters(const Painter *painter) {
     uint32_t place = row->line.start;
     LineWalk walk;
     walk_begin(&walk, &row->line);
+    if (breaker->hides_hidden) screen_begin_paragraph(breaker, place);
     while (place < row->line.end) {
         uint32_t until;
         size_t length;
@@ -178,6 +180,13 @@ static int paint_letters(const Painter *painter) {
         Colors colors = look_colors(look);
         if (place >= row->selected_from && place < row->selected_to) colors = color_reversed(colors);
         until = same_looks_until(row, place, until);
+        if (breaker->hides_hidden && (look & LOOK_HIDDEN)) {
+            unsigned count;
+            uint32_t shown = place;
+            screen_text_run(breaker, &shown, &count);
+            if (shown != place) { place = shown < row->line.end ? shown : row->line.end; continue; }
+            if (!breaker->shows_hidden) until = place + 1; /* Only the note number survives this hidden run. */
+        }
         while (place < until) {
             unsigned count;
             const int column = WALK_COLUMN(&walk);

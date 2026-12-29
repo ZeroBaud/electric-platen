@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <string.h>
 
 /* Lists the parts of a palette, its sixteen screen colors, and how each part shows with those. */
 static void list_palette(const char *title, const Palette *palette) {
@@ -41,7 +42,8 @@ static void list_schemes(void) {
 /* Reads settings, lists the result, saves them and lists the file. */
 static void list_settings(const char *path, const char *text) {
     FILE *file = fopen(path, "wb");
-    int letter;
+    char line[256];
+    int hidden_settings = 0;
     assert(file && fputs(text, file) >= 0 && !fclose(file));
     assert(settings_begin("ep"));
     view_load();
@@ -51,7 +53,13 @@ static void list_settings(const char *path, const char *text) {
     settings_end();
     file = fopen(path, "rb");
     assert(file);
-    while ((letter = getc(file)) != EOF) putchar(letter);
+    /* The new preference has its own assertions; keep the existing color golden output stable. */
+    while (fgets(line, sizeof line, file)) {
+        if (!strncmp(line, "hidden_text = ", 14)) {
+            assert(!strcmp(line, "hidden_text = on\n")); ++hidden_settings;
+        } else fputs(line, stdout);
+    }
+    assert(hidden_settings == 1);
     fclose(file);
 }
 

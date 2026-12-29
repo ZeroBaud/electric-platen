@@ -84,6 +84,7 @@ typedef struct {
     /* For print_pages.c: 1 if hidden text is left out. Then all columns are of `unit` twips each: 1 if letters have the
        printer's own widths, or else a screen's column. */
     int is_paper, unit;
+    int hides_hidden;        /* Screen-only omission; never changes paper units or printer breaks. */
     int shows_hidden;        /* 1 in a paragraph with a picture, whose link is hidden text. */
     PaperLook look; /* Most recent stretch, reset before each paragraph. */
     PaperLook recent_looks[7]; /* Stretches of this paragraph and decoded formats until lines_begin. */
@@ -92,6 +93,9 @@ typedef struct {
     int layout_width;        /* In Layout view the columns that the next lines may take, and then `page` is their page. 0 in Draft. */
 } LineBreaker;
 
+enum { HIDDEN_PROGRESS_STEP = 4096 }; /* Only long omitted stretches need progress or keyboard polling. */
+extern int (*lines_hidden_progress)(uint32_t place); /* Optional window callback; NULL outside the editor. */
+extern int lines_hidden_cancelled; /* The window restores the visible view after an interrupted screen calculation. */
 void lines_remember(LineBreaker *breaker); /* Clears and enables the Draft window cache. */
 void lines_begin(LineBreaker *breaker, const Document *document); /* For the screen. */
 void lines_begin_paper(LineBreaker *breaker, const Document *document, int unit); /* The same for print_pages.c. */

@@ -457,6 +457,13 @@ static int kind_of_row(const FlowLine *line, int part) {
 
 /* ---- Paragraphs outside the flow ---- */
 
+/* 0 if a paragraph is left out because all of it is hidden. */
+static int is_shown_paragraph(Sheets *sheets, uint32_t start) {
+    LineBreaker *const breaker = &sheets->breaker;
+    if (breaker->hides_hidden) return screen_paragraph(breaker, start) == start;
+    return !breaker->is_paper || paper_paragraph(breaker, start) == start;
+}
+
 /* Finds the headers, footers and frames up to a place. */
 static void find_marks(Sheets *sheets, uint32_t until) {
     TextReader *text = &sheets->breaker.text;
@@ -477,7 +484,7 @@ static void find_marks(Sheets *sheets, uint32_t until) {
         {
             const uint32_t start = paragraph_start(text, sheets->marked), next = paragraph_next(text, sheets->marked);
             shape = paragraph_shape(&sheets->breaker, format_of_paragraph(text, start));
-            if ((shape->running || shape->is_positioned) && (!sheets->breaker.is_paper || paper_paragraph(&sheets->breaker, start) == start) &&
+            if ((shape->running || shape->is_positioned) && is_shown_paragraph(sheets, start) &&
                 (!sheets->mark_count || sheets->marks[sheets->mark_count - 1].start < start)) {
                 Mark mark;
                 mark.start = start;
@@ -1030,7 +1037,8 @@ static void measure_frame(Sheets *sheets, const Sheet *sheet, const FlowPlace *s
     frame->top = axis_place(position[POSITION_DOWN], is_page ? 0 : section->top_margin, is_page ? section->paper_height : section->height,
                             frame->height, 1, TWIPS_PER_ROW, -72);
     if (frame->first.start == sheet_first->start && sheet_first->part == FIRST_ROW && frame->first.start) {
-        const uint32_t above = sheets->breaker.is_paper ? paper_place_above(&sheets->breaker, frame->first.start) : frame->first.start - 1;
+        const uint32_t above = sheets->breaker.hides_hidden ? screen_place_above(&sheets->breaker, frame->first.start) :
+            sheets->breaker.is_paper ? paper_place_above(&sheets->breaker, frame->first.start) : frame->first.start - 1;
         if (above != NOWHERE && share_position(sheets, above, frame->first.start)) frame->top = sheet->body_top;
     }
     frame->top = within(frame->top, 0, sheet->height);
@@ -1401,6 +1409,31 @@ const Sheet *sheet_get(Sheets *sheets, unsigned index) {
     return sheet;
 }
 
+unsigned sheets_skip_to(const Sheets *sheets, unsigned index, unsigned number, unsigned *largest) {
+    while (index % sheets->every == 0 && index + sheets->every < sheets->known) {
+        const SheetPoint *point = &sheets->points[index / sheets->every];
+        const unsigned before = point->number, last = point[1].number;
+        if (last != before + sheets->every) break; /* A section begins its numbers anew somewhere in between. */
+        if (number > before && number <= last) break;
+        if (*largest < last) *largest = last;
+        index += sheets->every;
+    }
+    return index;
+}
+
+/* Let foreground navigation stop even while a previously counted page is being laid out again. */
+const Sheet *sheet_get_stoppable(Sheets *sheets, unsigned index, int (*must_stop)(void)) {
+    const Sheet *sheet;
+    int (*saved_stop)(void) = sheets->must_stop;
+    sheets->must_stop = must_stop;
+    sheets->is_stopped = 0;
+    sheet = sheet_get(sheets, index);
+    if (sheets->is_stopped) sheet = NULL;
+    sheets->must_stop = saved_stop;
+    sheets->is_stopped = 0;
+    return sheet;
+}
+
 /* Changes to the other list of lines, or back. */
 static void change_lines(Sheets *sheets) {
     FlowLine *const lines = sheets->lines;
@@ -1604,6 +1637,7 @@ static Sheets *begin_sheets(const Document *document, int unit) {
     begin_lines(sheets, document, unit);
     forget_lines(sheets);
     if (unit) first.first.start = paper_paragraph(&sheets->breaker, 0);
+    else if (sheets->breaker.hides_hidden) first.first.start = screen_paragraph(&sheets->breaker, 0);
     if (first.first.start == NOWHERE) first.first.start = 0; /* All is hidden: one empty line stays. */
     add_point(sheets, 0, &first);
     sheets->known = sheets->total = 1;
