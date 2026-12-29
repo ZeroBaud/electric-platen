@@ -14,7 +14,9 @@
 #include "store.h"
 #include "window_parts.h"
 #include "word_file.h"
+#include "word_count.h"
 #include "preferences.h"
+#include "hidden_view.h"
 #include "view_settings.h"
 #include "color_model.h"
 #include "start_screen.h"
@@ -550,7 +552,9 @@ static void follow_letters(Window *window);
 static void draw_window(Window *window) {
     int column, place, row;
     if (window->is_undrawn) follow_letters(window);
+    if (!view_settings.hidden_text) hidden_follow_cursor(window);
     if (window->layout) layout_find_cursor(window); else find_rows(window);
+    if (lines_hidden_cancelled) { hidden_finish_cancel(window); return; }
     window->is_typing = 0;
     if (printer_breaks_active()) follow_long_lines(window);
     column = column_of(window, &window->rows[window->cursor_row].line, window->cursor);
@@ -794,6 +798,7 @@ static void move_word_left(Window *window) {
 
 /* Moves the cursor by one of the cursor keys. */
 static void move_cursor(Window *window, uint32_t key) {
+    if (!view_settings.hidden_text && hidden_move_cursor(window, key)) return;
     const TextLine *line = &window->rows[window->cursor_row].line;
     if (key == KEY_UP || key == KEY_DOWN || key == KEY_PAGE_UP || key == KEY_PAGE_DOWN) {
         if (window->wanted_column < 0) window->wanted_column = column_of(window, line, window->cursor);
@@ -973,10 +978,12 @@ static void type_key(Window *window, uint32_t key) {
             (text_byte(&window->breaker.text, place) >= ' ' || text_byte(&window->breaker.text, place) == LETTER_CR || text_byte(&window->breaker.text, place) == LETTER_LF);
         result = is_selected ? edit_erase(editor, &window->cursor, from, to) :
             is_backspace ? edit_backspace(editor, &window->cursor) : edit_delete(editor, &window->cursor);
+        if (!view_settings.hidden_text && !is_selected && result == EDIT_DONE &&
+            window->cursor != (is_backspace ? before - (old_length - editor->document.length) : before)) is_simple = 0;
     } else if (key == 9 || (key >= 32 && key < 0x110000 && !(key >= 127 && key < 160))) {
         is_simple = !is_selected;
         is_letter = is_simple && key != 9;
-        if (is_letter && (window->unseen_letters || !show_letter_at_once(window, key))) ++window->unseen_letters;
+        if (is_letter && (window->unseen_letters || ((!view_settings.hidden_text && window->typing_hidden) || !show_letter_at_once(window, key)))) ++window->unseen_letters;
         result = edit_letter_over(editor, &window->cursor, from, to, key);
     } else return;
     explain(window, result);
@@ -1062,6 +1069,7 @@ static void use_format_box(Window *window, int command, uint32_t from, uint32_t 
     explain(window, result);
     if (result > 0 && command == COMMAND_CHARACTER)
         window->message = "Character format applied; only changed fields affect the selection";
+    if (result > 0 && command == COMMAND_CHARACTER && !view_settings.hidden_text) hidden_format_notice(window, from, to);
 }
 
 /* Drops a list from the ribbon: FONT_NUMBER or SIZE_HALF_POINTS. */
@@ -1134,21 +1142,17 @@ static uint32_t use_command(Window *window, int command) {
         redraw_all(window);
     }
     if (command == COMMAND_ABOUT) { about_show(); redraw_all(window); }
-    if (command == COMMAND_PREFERENCES) {
-        Backdrop backdrop;
-        backdrop.draw = redraw_all;
-        backdrop.context = window;
-        window->message = preferences_box(&backdrop);
-        redraw_all(window);
-    }
+    if (command == COMMAND_PREFERENCES) hidden_preferences(window);
     if (command == COMMAND_SAVE_AS) save_command(window, 1);
     if (command == COMMAND_FONT || command == COMMAND_FONT_SIZE) use_font_list(window, command == COMMAND_FONT ? FONT_NUMBER : SIZE_HALF_POINTS);
     if (command >= COMMAND_SEARCH && command <= COMMAND_REPLACE) {
         search_command(window, command);
         if (command != COMMAND_FIND_NEXT && !resize_window(window)) forget_rows(window); /* The box is still on the screen. */
     }
+    if (command == COMMAND_GO_TO) { go_to_command(window); redraw_all(window); }
     if (command == COMMAND_PRINTER_SETUP) use_printer_box(window);
     if (command == COMMAND_PDF) pdf_command(window);
+    if (command == COMMAND_WORD_COUNT) word_count_command(window);
     if (command == COMMAND_PREVIEW) {
         preview_command(window);
         if (!resize_window(window)) forget_rows(window);
@@ -1218,6 +1222,7 @@ static int use_key(Window *window, uint32_t key) {
     else if (key == STRIKE_KEY) toggle_letters(window, STRIKE);
     else if (key == LAYOUT_KEY) use_command(window, COMMAND_LAYOUT);
     else if (key == SEARCH_KEY) use_command(window, COMMAND_SEARCH);
+    else if (key == 7 || key == KEY_F5) use_command(window, COMMAND_GO_TO);
     else if (key == KEY_F3) use_command(window, COMMAND_FIND_NEXT);
     else if (key == KEY_F1) use_command(window, COMMAND_KEYS);
     else if (key == KEY_CONTROL_BACKSPACE) use_command(window, COMMAND_REPLACE);
@@ -1296,12 +1301,14 @@ void window_run(Editor *editor, const char *path, const char *message) {
     window->has_status_bar = view_settings.status_bar;
     asking_window = window;
     store_ask = ask_for_disk;
+    hidden_progress_begin(window);
     /* A slow PC begins in Draft, whatever was used last. */
     if (view_settings.layout && !screen_is_slow() && !layout_begin(window)) window->message = "There isn't enough memory for Layout view.";
     if (!resize_window(window)) refuse_screen();
     else for (show_limits(window);;) {
         int height, width;
         uint32_t key;
+        if (lines_hidden_cancelled) hidden_finish_cancel(window);
         if (window->needs_layout) { window->needs_layout = 0; resize_window(window); }
         if (!may_draw_later(window)) draw_and_time(window);
         if (store_failed() && !window->message) {
@@ -1325,6 +1332,7 @@ void window_run(Editor *editor, const char *path, const char *message) {
     }
     store_ask = NULL;
     asking_window = NULL;
+    lines_hidden_progress = NULL;
     pages_free(&window->pages);
     layout_end(window);
     memory_free(window->search);

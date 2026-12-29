@@ -43,6 +43,7 @@ typedef struct {
     Pages pages;
     PagePoint below;      /* What the page count is behind the last visible row. */
     int is_typing;        /* 1 between a typed letter and the next drawing. */
+    int typing_hidden;    /* Pending letter format, decoded before drawing so a typing burst needs no new lookups. */
     int has_typed_letter; /* The same, but only if that was a letter inside a word: then its line is all that can change, */
     int is_above_right;   /* and 1 if the pages of the rows above it stay too. */
     int is_undrawn;       /* 1 if letters were typed, but nothing that follows from them was worked out yet: */
@@ -130,6 +131,10 @@ void select_in_row(Row *row, uint32_t from, uint32_t to); /* Notes which part of
 
 /* window_mouse.c */
 int window_mouse(Window *window); /* Returns a command to carry out, or COMMANDS to open the menu there. */
+
+/* go_to.c */
+void go_to_command(Window *window); /* Edit > Go To. */
+void go_to_bookmark(Window *window, uint32_t from, uint32_t to); /* Selects a bookmark for both commands. */
 
 /* search_commands.c */
 void search_command(Window *window, int command); /* COMMAND_SEARCH, COMMAND_FIND_NEXT or COMMAND_REPLACE. */

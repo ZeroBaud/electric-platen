@@ -5,6 +5,8 @@
 #include "codepage.h"
 #include "memory.h"
 #include "store.h"
+#include "view_settings.h"
+#include "hidden_text.h"
 #include <string.h>
 
 enum { TYPED_ROOM = STORE_PAGE, MOST_MERGED = 25, SPECIAL_MARK_BYTE = 3, SPECIAL_MARK = 0x40, FIRST_REAL_LETTER = 128 };
@@ -862,6 +864,11 @@ int edit_erase(Editor *editor, uint32_t *cursor, uint32_t from, uint32_t to) {
 }
 
 int edit_backspace(Editor *editor, uint32_t *cursor) {
+    if (!view_settings.hidden_text) {
+        uint32_t from, until;
+        if (!hidden_erase_range(&editor->document, *cursor, 1, &from, &until)) return EDIT_NOTHING;
+        return remove_text(editor, cursor, from, until, SINGLE_STEP, until - from == 2 ? JOINING : IN_TEXT);
+    }
     const uint32_t place = *cursor;
     TextReader reader;
     int is_break;
@@ -873,6 +880,11 @@ int edit_backspace(Editor *editor, uint32_t *cursor) {
 }
 
 int edit_delete(Editor *editor, uint32_t *cursor) {
+    if (!view_settings.hidden_text) {
+        uint32_t from, until;
+        if (!hidden_erase_range(&editor->document, *cursor, 0, &from, &until)) return EDIT_NOTHING;
+        return remove_text(editor, cursor, from, until, SINGLE_STEP, until - from == 2 ? JOINING : IN_TEXT);
+    }
     const uint32_t place = *cursor;
     TextReader reader;
     if (place >= editor->document.length) return EDIT_NOTHING;

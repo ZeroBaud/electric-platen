@@ -3,7 +3,7 @@
 ## 1. What you need
 
 Electric Platen edits one document at a time. It reads and writes Word for DOS documents and plain text.
-This manual describes version 0.6.3.
+This manual describes version 0.6.4.
 
 On DOS, use EP.EXE on any PC from the 8088 on, with at least 384 KB of memory. A mouse driver is optional.
 It works with VGA, EGA, CGA, MDA and Hercules cards. On MDA and Hercules, which have no colors, shortcut
@@ -175,6 +175,12 @@ it goes on from the beginning, and the bottom line says so. `Text not found` mea
 These choices stay until you leave the program. A search looks within one paragraph at a time, so it doesn't find words
 that run on from one paragraph into the next.
 
+Edit > Go To (Ctrl+G or F5) jumps to a page, section, footnote, annotation or bookmark.
+Page numbers match the status bar in the current view. A count shows its progress; Esc stops it
+and leaves the cursor in place. Note numbers go to their marks in the main text; when numbering
+restarts, Go To takes the next match after the cursor, wrapping to the start. Bookmarks are selected.
+A number beyond the end goes to the last one. Go To remembers the last kind until you exit.
+
 Edit > Replace also asks for the new text; on DOS Ctrl+H opens it. The box stays open while you work:
 
 - **Find Next** selects the next match and changes nothing.
@@ -182,6 +188,16 @@ Edit > Replace also asks for the new text; on DOS Ctrl+H opens it. The box stays
 - **Replace All** changes every match in the document and says how many. One Ctrl+Z takes them all back.
 
 The new text gets the look of the first letter it replaces. Leave Replace with empty to delete the matches.
+
+### Word Count
+
+Utilities > Word Count shows pages, words, letters with and without spaces, and
+nonempty paragraphs. A selection adds its own column. Footnote and annotation
+words appear in a separate row and stay out of the main totals. Hidden text is
+excluded. Apostrophes and hyphens stay within words; punctuation alone is not a
+word. Optional hyphens are ignored, hard spaces separate words, and each date,
+time or page field counts as one word. Esc cancels word counting. If pages are
+still being counted, Esc stops that work and shows "at least" the pages reached.
 
 ## 7. Files
 
@@ -512,8 +528,14 @@ View > Preferences edits screen choices without editing your document. Tab, Shif
 a control; Space or Left/Right changes a checkbox. Its marked letter changes it directly, or with Alt.
 Enter accepts, except when Colors or Cancel is selected. Esc cancels the checkbox changes.
 
-Show All controls Tabs, Paragraph Marks and Spaces together. Tabs show arrows, paragraph ends show ¶,
-and stored spaces show middle dots. These marks do not print or take extra room. The other choices show
+Show All controls Tabs, Paragraph Marks, Spaces and Hidden Text together. Tabs show arrows, paragraph ends show ¶,
+and stored spaces show middle dots. These marks do not print or take extra room.
+Hidden Text starts on and is saved as `hidden_text` in `ep.ini`. Turn it off to leave hidden letters out of Draft and
+Layout; lines and pages then change. The cursor, Search and Replace skip the hidden text. Backspace and Delete
+leave it in place and remove the visible letter beyond it; deleting a selection includes its hidden text.
+Esc during a long hidden stretch stops the work and turns Hidden Text back on.
+Saving always keeps all text, and paper and Print Preview always omit hidden text regardless of this choice.
+The other choices show
 or hide the menu, window borders, message bar, scroll bars and line numbers in the status bar. Hidden bars
 give their room to the text; Esc or F10 still opens menus. A temporary message may cover the last text row.
 The splash screen and mouse can be switched off here too.
@@ -576,10 +598,10 @@ Saving also uses `EPSAVnnn.TMP` beside the destination. Preserve your document a
 ## 13. Not built yet
 
 The permanently grey commands are File > Print, and
-Utilities > Spelling and Word Count.
+Utilities > Spelling.
 Their displayed shortcuts do not enable them.
 In both views pictures are boxes with their names; Print Preview and PDF files show them. Footnotes stand at the end of the text in both views, not at the foot
-of each page. There is one document window.
+of each page, including when Hidden Text is off. There is one document window.
 
 ## 14. Keys and mouse actions
 
@@ -605,6 +627,7 @@ The marked menu and box letters are shown on screen; Alt+letter uses those short
 | Ctrl+I on DOS | Text | Toggle italic |
 | Ctrl+D / Ctrl+K | Text | Toggle double underline / strikethrough |
 | Ctrl+F / F3 | Text | Search / find next |
+| Ctrl+G / F5 | Text | Go To |
 | Ctrl+L | Text | Change between Draft and Layout view |
 | Ctrl+H on DOS | Text | Replace |
 | Ctrl+N / Ctrl+O | Text | New / open |
@@ -613,6 +636,8 @@ The marked menu and box letters are shown on screen; Alt+letter uses those short
 | F2 / F4 | Text | Font / size list |
 | Esc / F10; Alt alone on DOS | Text | Menu bar |
 | Alt+F/E/V/I/O/U/H | Text or menus | File / Edit / View / Insert / Format / Utilities / Help |
+| Alt+U, W | Text | Word Count |
+| Esc | Word Count progress | Cancel words; stop pages and show the count reached |
 | Left / Right | Menus | Previous / next menu |
 | Down / Enter | Menu bar | Open menu |
 | Up / Down | Open menu | Choose item |
@@ -620,6 +645,7 @@ The marked menu and box letters are shown on screen; Alt+letter uses those short
 | Esc / F10 | Menus | Cancel |
 | Tab / Shift+Tab | Boxes | Next / previous control |
 | Alt+marked letter | Boxes | Select control; toggle a check box |
+| Alt+H / Alt+Z | Preferences | Toggle Hidden Text / horizontal scroll bar |
 | Enter / Esc | Boxes | Accept or press focused button / cancel |
 | Space | Check box | Change setting |
 | Up / Down | Character box | Previous / next control |

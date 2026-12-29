@@ -5,6 +5,7 @@
  * functions for Draft view while `window->layout` isn't NULL. */
 #include "window_parts.h"
 
+Sheets *layout_sheets(Window *window);    /* The pages of Layout view, for commands that count or find them. */
 int layout_begin(Window *window);         /* Switches to Layout view. Returns 0 without memory. */
 void layout_end(Window *window);
 void layout_restart(Window *window);      /* After another document was put in the window. */

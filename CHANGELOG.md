@@ -2,6 +2,14 @@
 
 Newest first. Each version has a tag, such as `v0.6.0`, except 0.4.2.
 
+## 0.6.4 (2026-12-28)
+
+- Edit > Go To (Ctrl+G or F5) goes to a page, section, footnote, annotation or bookmark (#27).
+- Utilities > Word Count counts pages, words, letters and paragraphs, of the document and of the selected text (#19).
+- View > Preferences > Hidden Text: switched off, hidden text such as index marks leaves the screen, and lines and pages close up.
+  Backspace, Delete, Search and Replace then leave it alone. Paper never shows it, as before (#65).
+- In View > Preferences, the letter for the horizontal scroll bar is now Z; H is for Hidden Text.
+
 ## 0.6.3 (2026-12-28)
 
 - On DOS it runs on any PC from the 8088 on, no longer only on a 386.

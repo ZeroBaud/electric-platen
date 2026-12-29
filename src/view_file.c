@@ -12,7 +12,7 @@ static const ViewName names[] = {
     CHOICE(ruler,0), CHOICE(ribbon,1), CHOICE(status_bar,1), CHOICE(tabs,1),
     CHOICE(paragraph_marks,0), CHOICE(spaces,0), CHOICE(menu,1), CHOICE(window_borders,1),
     CHOICE(message_bar,1), CHOICE(horizontal_scroll,1), CHOICE(vertical_scroll,1),
-    CHOICE(line_numbers,1)
+    CHOICE(line_numbers,1), CHOICE(hidden_text,1)
 };
 
 /* Invalid values reset to defaults, including invalid duplicate assignments. */

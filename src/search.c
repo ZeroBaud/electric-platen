@@ -3,6 +3,8 @@
 #include "codepage.h"
 #include "edit_parts.h"
 #include "store.h"
+#include "view_settings.h"
+#include "hidden_text.h"
 #include <string.h>
 
 enum { IS_START = 1, IN_WORD = 2, NO_BYTE = -1 };
@@ -57,7 +59,10 @@ static int is_match(const Search *search, TextReader *reader, uint32_t place, in
         const int byte = text_byte(reader, place + (uint32_t)number);
         if (byte < 0 || search->folded[byte] != search->pattern[number]) return 0;
     }
+    if (!view_settings.hidden_text && hidden_between(reader, place, end)) return 0;
     if (!search->whole_word) return 1;
+    if (!view_settings.hidden_text) return !in_word(search, hidden_visible_byte(reader, place, 1)) &&
+        !in_word(search, hidden_visible_byte(reader, end, 0));
     if (before == NO_BYTE && place) before = text_byte(reader, place - 1);
     return !in_word(search, before) && !in_word(search, text_byte(reader, end));
 }

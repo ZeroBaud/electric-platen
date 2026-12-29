@@ -13,6 +13,14 @@
 #include "../src/settings.h"
 #include "../src/store.h"
 #include "../src/codepage.h"
+#include "../src/insert.h"
+#include "../src/layout_view.h"
+#include "../src/word_count.h"
+#include "../src/edit_parts.h"
+#include "../src/properties.h"
+#include "../src/styles.h"
+#include "../src/view_settings.h"
+#include <assert.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,7 +38,23 @@ static int box_key_count;
 static int typed_ahead; /* How many keys still wait that were typed quickly after a letter. */
 static const Document *checked_document;
 static int wrong_text;
+static int hidden_script, hidden_script_step, hidden_script_column; /* Deterministic visible movement and deletion. */
 static int only_preview; /* 1 while the text preview is checked: the only key is Esc. */
+static const uint32_t *go_keys; /* A deterministic dialog script, or NULL for random editing. */
+static size_t go_key_count, go_key_next; /* Bounds of the current script. */
+static int cancel_count; /* Let Esc arrive during pagination rather than before OK. */
+static int shortcut_script; /* Verify each shortcut actually opens the Go To box. */
+
+/* Shared with the scripted shortcut checks below. */
+static int has_words(const char *const *words);
+static int word_count_test, count_key, cancelled_count; /* Deterministic menu and dialog checks. */
+static const char *const *count_expected; /* Five document rows, five selection rows, then both note counts. */
+static int count_selected; /* Whether the test extended a selection before opening Utilities. */
+static uint32_t count_from, count_to; /* Bounds selected with ordinary movement keys. */
+static int count_move; /* Which movement key is next. */
+static int count_close_mode, count_mouse_down; /* Alternate OK shortcuts, Enter, Esc, and a mouse click. */
+static uint32_t word_count_key(void); /* Defined beside the screen assertions below. */
+static int word_count_waiting(void); /* Only a requested cancellation is queued during long work. */
 
 /* Opens the simulated screen. */
 int screen_open(void) { return 1; }
@@ -208,7 +232,12 @@ static int shows_layout(void) {
 }
 
 /* Lets the program count pages for a while; before the screens are compared, until it is done. */
-int screen_key_waiting(void) { return typed_ahead || (step == 0 && rand() % 8 == 0); }
+int screen_key_waiting(void) {
+    if (hidden_script == 3 && !hidden_script_step) return 1;
+    if (go_keys) return cancel_count && go_key_next < go_key_count && go_keys[go_key_next] == 27;
+    if (word_count_test) return count_key < 2 || count_key >= 3 || word_count_waiting();
+    return typed_ahead || (step == 0 && rand() % 8 == 0);
+}
 
 /* The mouse needs nothing here, and a held button repeats at once. */
 void screen_use_mouse(int wanted) { (void)wanted; }
@@ -249,8 +278,65 @@ static void plan_box(int replaces) {
     box_keys[box_key_count++] = (uint32_t)letters[rand() % 6];
 }
 
+/* Verify raw stored text and the visible cursor before delivering the next scripted key. */
+static uint32_t hidden_script_key(void) {
+    if (hidden_script == 3) {
+        static const uint32_t cancel_keys[] = {27,17,'d'};
+        if (hidden_script_step == 1) assert(view_settings.hidden_text && checked_document->length == HIDDEN_PROGRESS_STEP * 3ul);
+        assert(hidden_script_step < 3);
+        return cancel_keys[hidden_script_step++];
+    }
+    if (hidden_script == 2) {
+        static const uint32_t empty_keys[] = {KEY_CONTROL_HOME, KEY_RIGHT, KEY_LEFT, KEY_HOME, KEY_END, KEY_UP,
+            KEY_DOWN, KEY_PAGE_UP, KEY_PAGE_DOWN, KEY_CONTROL_LEFT, KEY_CONTROL_RIGHT, KEY_DELETE, 8, 17, 'd'};
+        if (!hidden_script_step) hidden_script_column = cursor_column;
+        if (hidden_script_step < 14) {
+            assert(checked_document->length == 8);
+            assert(cursor_column == hidden_script_column);
+        }
+        assert(hidden_script_step < (int)(sizeof empty_keys / sizeof *empty_keys));
+        return empty_keys[hidden_script_step++];
+    }
+    static const uint32_t keys[] = {KEY_RIGHT, KEY_LEFT, KEY_RIGHT, 8, 26, KEY_HOME,
+        KEY_DELETE, 26, KEY_RIGHT, KEY_DELETE, 26, KEY_SHIFT+KEY_CONTROL_HOME, KEY_DELETE, 26, KEY_CONTROL_RIGHT, KEY_CONTROL_LEFT, KEY_ALT+'v', 'e', 'h', 13, KEY_ALT+'v', 'e', 'h', 13, 17, 'd'};
+    static const int columns[] = {0,1,0,1,0,1,0,0,0,1,1,1,0,0,0};
+    static const char *const text[] = {"asecretb","asecretb","asecretb","asecretb","secretb","asecretb",
+        "asecretb","secretb","asecretb","asecretb","asecret","asecretb","asecretb","b","asecretb"};
+    TextReader reader;
+    uint32_t place;
+    if (!hidden_script_step) hidden_script_column = cursor_column;
+    if (hidden_script_step < 15) {
+        if (cursor_column != hidden_script_column + columns[hidden_script_step])
+            fprintf(stderr,"hidden script step %d: column %d, expected %d\n",hidden_script_step,cursor_column,hidden_script_column+columns[hidden_script_step]);
+        assert(cursor_column == hidden_script_column + columns[hidden_script_step]);
+        assert(checked_document->length == strlen(text[hidden_script_step]));
+        reader_begin(&reader, checked_document, 0);
+        for (place = 0; place < checked_document->length; ++place)
+            assert(text_byte(&reader, place) == text[hidden_script_step][place]);
+    }
+    if (hidden_script_step == 15) assert(cursor_column == hidden_script_column + 2);
+    if (hidden_script_step == 16) assert(cursor_column == hidden_script_column);
+    if (hidden_script_step == 20 || hidden_script_step == 24) {
+        assert(view_settings.hidden_text == (hidden_script_step == 20));
+        assert(checked_document->length == 8 && cursor_column == hidden_script_column);
+    }
+    assert(hidden_script_step < (int)(sizeof keys / sizeof *keys));
+    return keys[hidden_script_step++];
+}
+
 /* A random key, then two changes of height, over and over. */
 uint32_t screen_key(void) {
+    if (go_keys) {
+        if (shortcut_script && (go_key_next == 1 || go_key_next == 3 || go_key_next == 6)) {
+            static const char *const title[] = {"Go To", NULL};
+            if (!has_words(title)) ++wrong;
+        }
+        if (go_key_next < go_key_count) return go_keys[go_key_next++];
+        ++wrong;
+        return 27;
+    }
+    if (word_count_test) return word_count_key();
+    if (hidden_script) return hidden_script_key();
     if (only_preview) return 27;
     if (keys_pressed > keys_wanted) return 'd'; /* Don't save. */
     if (step == 2) { compare_screens(); if (finds_words && !shows_layout()) check_text_rows(); }
@@ -309,6 +395,177 @@ static int has_words(const char *const *words) {
     return 0;
 }
 
+/* Compares a right-aligned numeric cell exactly, so a small number cannot match part of a larger one. */
+static void count_cell(int row, int first, int end, const char *expected) {
+    char text[30];
+    int used = 0;
+    while (first < end && cells[row][first].letter == ' ') ++first;
+    while (first < end) text[used++] = (char)cells[row][first++].letter;
+    text[used] = 0;
+    if (strcmp(text, expected)) { fprintf(stderr, "count row %d: '%s', expected '%s'\n", row, text, expected); abort(); }
+}
+
+/* Offers Esc only after the desired progress panel is visible. */
+static int word_count_waiting(void) {
+    const char *words[] = {cancel_count == 1 ? "Counting the words:" : "Counting the pages:", NULL};
+    return cancel_count && !cancelled_count && has_words(words);
+}
+
+/* Drives the real Utilities menu, selection keys, and the modal box; verifies its values before closing it. */
+static uint32_t word_count_key(void) {
+    if (word_count_waiting()) { cancelled_count = 1; return 27; }
+    if (count_selected && count_move < (int)count_to) {
+        uint32_t key = count_move < (int)count_from ? KEY_RIGHT : KEY_SHIFT + KEY_RIGHT;
+        ++count_move;
+        return key;
+    }
+    if (count_key == 0) { ++count_key; return KEY_ALT + 'u'; }
+    if (count_key == 1) { ++count_key; return 'w'; }
+    if (count_key == 2) {
+        const char *words[] = {"Letters without spaces", NULL};
+        int row;
+        assert(has_words(words) == (cancel_count != 1));
+        if (cancel_count != 1) {
+            for (row = 0; row < 5; ++row) {
+                if (!row && cancel_count == 2) {
+                    const char *least[] = {"Pages", "at least ", NULL};
+                    assert(has_words(least));
+                } else count_cell(8 + row, 52, 73, count_expected[row]);
+                if (count_selected) count_cell(8 + row, 36, 49, row ? count_expected[5 + row] : "");
+            }
+            count_cell(14, 52, 73, count_expected[10]);
+            if (count_selected) count_cell(14, 36, 49, count_expected[11]);
+        }
+    }
+    if (count_key == 4 && count_close_mode == 3) {
+        memset(&mouse, 0, sizeof mouse);
+        mouse.row = 16;
+        mouse.column = 66;
+        mouse.button = 1;
+        mouse.kind = count_mouse_down ? MOUSE_RELEASE : MOUSE_PRESS;
+        count_mouse_down = !count_mouse_down;
+        if (!count_mouse_down) ++count_key;
+        return KEY_MOUSE;
+    }
+    ++count_key;
+    if (cancel_count == 1) return count_key == 3 ? 17 : 'd';
+    if (count_key == 3) return 9;
+    if (count_key == 4) return KEY_SHIFT + 9;
+    if (count_key == 5) return count_close_mode == 1 ? 13 : count_close_mode == 2 ? 27 : KEY_ALT + 'o';
+    return count_key == 6 ? 17 : 'd';
+}
+
+/* Adds raw fixture bytes through the same disk-backed pieces as a loaded document. */
+static void count_fixture(Document *document, const char *bytes, size_t length) {
+    Piece piece;
+    assert(make_piece(&piece, bytes, length, 0, 0));
+    assert(pieces_replace(document, document->length, document->length, &piece, 1));
+    document->main_end = document->length;
+}
+
+/* Runs one fixture through the real window, including progress cancellation and the menu's marked letter. */
+static void count_window(Editor *editor, const char *const *expected, uint32_t from, uint32_t to, int cancel) {
+    word_count_test = 1;
+    count_key = count_move = cancelled_count = count_mouse_down = 0;
+    count_expected = expected;
+    count_selected = from < to;
+    count_from = from;
+    count_to = to;
+    cancel_count = cancel;
+    window_run(editor, "", NULL);
+    assert(count_key >= (cancel == 1 ? 3 : 6));
+    if (cancel) assert(cancelled_count);
+    word_count_test = 0;
+}
+
+/* Covers whitespace, boundaries, formatting, notes, code pages, long streaming input, and both kinds of Esc. */
+static void check_word_count(void) {
+    static const char *const empty[] = {"1", "0", "0", "0", "0", "", "0", "0", "0", "0", "0", "0"};
+    static const char *const spaces[] = {"1", "0", "0", "4", "0", "", "0", "0", "0", "0", "0", "0"};
+    static const char *const syntax[] = {"1", "5", "28", "34", "2", "", "0", "0", "0", "0", "0", "0"};
+    static const char *const controls[] = {"2", "9", "17", "19", "2", "", "0", "0", "0", "0", "0", "0"};
+    static const char *const selected[] = {"1", "2", "12", "13", "1", "", "1", "3", "3", "1", "0", "0"};
+    static const char *const hidden[] = {"1", "2", "14", "15", "1", "", "0", "0", "0", "0", "0", "0"};
+    static const char *const notes[] = {"1", "1", "4", "4", "1", "", "0", "0", "0", "0", "4", "1"};
+    static const char *const large[] = {"", "81,920", "327,680", "409,600", "1", "", "0", "0", "0", "0", "0", "0"};
+    static const char *const million[] = {"", "81,920", "327,680", "1,234,567", "1", "", "0", "0", "0", "0", "0", "0"};
+    const char *texts[] = {"", "   \t\r\n\r\n", "don't well-known - !!! 123\r\n\r\ncaf\x82 \x82 \xC4\r\n",
+                          "ab\x1f" "cd\xff" "ef\tgh\vij\x0e" "kl\fmn\x01\x02\x03", "alphabet soup", "alphaSECRETbeta gamma",
+                          "body\x05\r\n\x05" "foot words\r\n\x04" "note text\r\n"};
+    const char *const *expected[] = {empty, spaces, syntax, controls, selected, hidden, notes};
+    unsigned fixture;
+    for (fixture = 0; fixture < sizeof texts / sizeof *texts; ++fixture) {
+        Document document;
+        Editor editor;
+        assert(document_begin(&document));
+        if (*texts[fixture]) count_fixture(&document, texts[fixture], strlen(texts[fixture]));
+        if (fixture == 6) document.main_end = 7;
+        editor_begin(&editor, &document);
+        if (fixture == 5) {
+            int values[LETTER_PROPERTIES], property;
+            for (property = 0; property < LETTER_PROPERTIES; ++property) values[property] = MIXED;
+            values[HIDDEN] = 1;
+            assert(edit_format_letters(&editor, 0, 5, 11, values) == EDIT_DONE);
+            values[HIDDEN] = MIXED;
+            values[BOLD] = 1;
+            assert(edit_format_letters(&editor, 0, 11, 15, values) == EDIT_DONE);
+        }
+        count_close_mode = fixture % 4;
+        count_window(&editor, expected[fixture], fixture == 4 ? 2 : fixture == 6 ? 8 : 0,
+                     fixture == 4 ? 5 : fixture == 6 ? 12 : 0, 0);
+        editor_free(&editor);
+    }
+    {
+        const char *problem = NULL;
+        Document document;
+        Editor editor;
+        Style style;
+        StyleSheet *sheet = style_sheet_empty(&problem), *changed;
+        Piece mark;
+        uint8_t bytes[255], paragraph_style = 61 * 2 + 1;
+        int values[LETTER_PROPERTIES], property;
+        size_t length;
+        assert(sheet && style_plain(61, &style));
+        for (property = 0; property < LETTER_PROPERTIES; ++property) values[property] = MIXED;
+        values[HIDDEN] = 1;
+        length = properties_change(bytes, 0, values, 1);
+        style.letters = (uint16_t)format_number(LETTER_FORMATS, bytes, length);
+        changed = style_sheet_change(sheet, &style, style.code, &problem);
+        style_sheet_release(sheet);
+        assert(changed && document_begin(&document));
+        count_fixture(&document, "secret", 6);
+        assert(make_piece(&mark, "\r\n", 2, 0, (unsigned)format_number(PARAGRAPH_FORMATS, &paragraph_style, 1)));
+        assert(pieces_replace(&document, 6, 6, &mark, 1));
+        document.main_end = document.length;
+        document.shown_sheet = (uint16_t)styles_add(changed);
+        assert(document.shown_sheet);
+        editor_begin(&editor, &document);
+        colors_choose(ONE_COLOR);
+        count_window(&editor, empty, 0, 0, 0);
+        colors_choose(USUAL_COLORS);
+        editor_free(&editor);
+    }
+    {
+        Document document;
+        Editor editor;
+        char chunk[5120];
+        unsigned offset, block;
+        for (offset = 0; offset < sizeof chunk; offset += 5) memcpy(chunk + offset, "word ", 5);
+        assert(document_begin(&document));
+        for (block = 0; block < 80; ++block) count_fixture(&document, chunk, sizeof chunk);
+        editor_begin(&editor, &document);
+        count_window(&editor, large, 0, 0, 1);
+        count_window(&editor, large, 0, 0, 2);
+        memset(chunk, ' ', sizeof chunk);
+        while (editor.document.length < 1234567ul) {
+            uint32_t left = 1234567ul - editor.document.length;
+            count_fixture(&editor.document, chunk, left < sizeof chunk ? (size_t)left : sizeof chunk);
+        }
+        count_window(&editor, million, 0, 0, 2);
+        editor_free(&editor);
+    }
+}
+
 /* Shows the newsletter's columns in the text preview: each must have its own words. Returns 1 if they are wrong. */
 static int check_text_preview(Editor *editor) {
     static const char *const words[] = {"Members gathered", "spools to the next", "which finger", NULL};
@@ -332,6 +589,117 @@ static int check_text_preview(Editor *editor) {
     return is_wrong;
 }
 
+/* Press real form keys, checking that navigation never adds an undo step. */
+static void go_script(Window *window, const uint32_t *keys, size_t count, uint32_t expected) {
+    uint32_t done = window->editor->done;
+    go_keys = keys; go_key_count = count; go_key_next = 0;
+    go_to_command(window);
+    if (window->cursor != expected || window->editor->done != done || go_key_next != count) {
+        printf("Go To: cursor %lu, expected %lu; keys %lu/%lu\n", (unsigned long)window->cursor,
+               (unsigned long)expected, (unsigned long)go_key_next, (unsigned long)count);
+        ++wrong;
+    }
+    go_keys = NULL;
+}
+
+/* Exercise empty text, both page engines, bad input, restarts, notes and shared bookmark selection. */
+static void check_go_to(void) {
+    static const uint32_t empty_page[] = {'p', 9, '1', 13};
+    static const uint32_t bad_page[] = {'p', 9, 13, '0', 13, 'q', 13, 27};
+    static const uint32_t page_two[] = {'p', 9, '2', 13};
+    static const uint32_t last_page[] = {'p', 9, '9', '9', '9', 13};
+    static const uint32_t cancelled[] = {'p', 9, '9', '9', '9', 13, 27, 27};
+    static const uint32_t section_two[] = {'s', 9, '2', 13};
+    static const uint32_t note_one[] = {'f', 9, '1', 13};
+    static const uint32_t annotation_two[] = {'a', 9, '2', 13};
+    static const uint32_t bookmark[] = {'b', 9, 13};
+    static const uint32_t no_bookmark[] = {'b', 9, 13, 27};
+    static const uint32_t shortcuts[] = {7, 27, KEY_F5, 27, KEY_ALT + 'e', 'g', 27, 17};
+    Document document;
+    Editor editor;
+    static Window window;
+    uint32_t cursor = 0, second_page, second_section, note_first, note_second, annotation;
+    size_t link_number;
+    if (!document_begin(&document)) { ++wrong; return; }
+    editor_begin(&editor, &document);
+    memset(&window, 0, sizeof window);
+    window.editor = &editor;
+    pages_begin(&window.pages, &editor.document);
+    go_script(&window, empty_page, sizeof empty_page / sizeof *empty_page, 0);
+    go_script(&window, bad_page, sizeof bad_page / sizeof *bad_page, 0);
+    go_script(&window, no_bookmark, sizeof no_bookmark / sizeof *no_bookmark, 0);
+    if (!layout_begin(&window)) ++wrong;
+    else {
+        go_script(&window, empty_page, sizeof empty_page / sizeof *empty_page, 0);
+        go_script(&window, last_page, sizeof last_page / sizeof *last_page, 0);
+        layout_end(&window);
+    }
+    edit_letter(&editor, &cursor, 'A');
+    insert_break(&editor, &cursor, cursor, cursor, BREAK_PAGE);
+    second_page = cursor;
+    edit_letter(&editor, &cursor, 'B');
+    insert_break(&editor, &cursor, cursor, cursor, BREAK_NEXT_PAGE);
+    second_section = cursor;
+    edit_letter(&editor, &cursor, 'C');
+    pages_begin(&window.pages, &editor.document);
+    window.cursor = window.anchor = 1;
+    window.is_selecting = 1;
+    go_script(&window, page_two, sizeof page_two / sizeof *page_two, second_page);
+    if (window.top != second_page || window.is_selecting) ++wrong;
+    go_script(&window, last_page, sizeof last_page / sizeof *last_page, second_section);
+    if (!window.message || !strstr(window.message, "last page")) ++wrong;
+    pages_begin(&window.pages, &editor.document);
+    cancel_count = 1;
+    go_script(&window, cancelled, sizeof cancelled / sizeof *cancelled, second_section);
+    cancel_count = 0;
+    go_script(&window, section_two, sizeof section_two / sizeof *section_two, second_section);
+    if (!layout_begin(&window)) ++wrong;
+    else {
+        go_script(&window, page_two, sizeof page_two / sizeof *page_two, second_page);
+        go_script(&window, last_page, sizeof last_page / sizeof *last_page, second_section);
+        cancel_count = 1;
+        go_script(&window, cancelled, sizeof cancelled / sizeof *cancelled, second_section);
+        cancel_count = 0;
+        layout_end(&window);
+    }
+    cursor = 0;
+    insert_note(&editor, &cursor, 1, NULL, " ");
+    note_first = 1;
+    /* Insert into the next section; both footnotes display 1. */
+    second_section = 0;
+    for (link_number = 0; link_number < editor.document.link_count; ++link_number)
+        if (editor.document.links[link_number].kind == SECTION_END) second_section = editor.document.links[link_number].place;
+    insert_note(&editor, &cursor, second_section + 1, NULL, " ");
+    note_second = second_section + 1;
+    insert_note(&editor, &cursor, note_second + 1, "LC", " ");
+    annotation = note_second + 1;
+    window.cursor = note_first;
+    go_script(&window, note_one, sizeof note_one / sizeof *note_one, note_second);
+    go_script(&window, note_one, sizeof note_one / sizeof *note_one, note_first);
+    window.cursor = cursor; /* From inside an annotation's text, wrap to the main-text reference. */
+    go_script(&window, annotation_two, sizeof annotation_two / sizeof *annotation_two, annotation);
+    window.cursor = cursor;
+    pages_begin(&window.pages, &editor.document);
+    lines_begin(&window.breaker, &editor.document);
+    go_script(&window, page_two, sizeof page_two / sizeof *page_two, second_page + 1);
+    bookmark_set(&editor, 0, 0, 1, "Start");
+    go_script(&window, bookmark, sizeof bookmark / sizeof *bookmark, 1);
+    if (!window.is_selecting || window.anchor != 0) ++wrong;
+    pages_free(&window.pages);
+    memory_free(window.rows);
+    lines_remember(NULL);
+    /* Run the top-level bindings too, so a working dialog cannot hide a missing menu or key. */
+    edit_saved(&editor);
+    go_keys = shortcuts; go_key_count = sizeof shortcuts / sizeof *shortcuts; go_key_next = 0;
+    shortcut_script = 1;
+    window_run(&editor, "", NULL);
+    shortcut_script = 0;
+    go_keys = NULL;
+    editor_free(&editor);
+}
+
+/* Open storage and a sample, then run scripted navigation or random editing checks. */
+/* Opens a sample and checks redraws, or runs the deterministic preview and Word Count cases. */
 int main(int argument_count, char **arguments) {
     Document document;
     Editor editor;
@@ -343,18 +711,42 @@ int main(int argument_count, char **arguments) {
         store_close();
         return 1;
     }
+    if (argument_count > 4 && !strcmp(arguments[4], "hidden")) view_settings.hidden_text = 0;
     if (argument_count > 3) { keys_wanted = atol(arguments[3]); finds_words = 0; }
     srand(argument_count > 2 ? (unsigned)atoi(arguments[2]) : 7);
     document.cannot_save = NULL; /* Else a box about it would be the first thing on the screen. */
     editor_begin(&editor, &document);
     checked_document = &editor.document;
-    if (argument_count > 2 && !strcmp(arguments[2], "preview")) {
+    if (argument_count > 2 && !strcmp(arguments[2], "goto")) {
+        check_go_to();
+        keys_wanted = 0;
+    } else if (argument_count > 2 && !strcmp(arguments[2], "word-count")) {
+        check_word_count();
+        keys_wanted = 0;
+    } else if (argument_count > 2 && (!strcmp(arguments[2], "hidden-keys") || !strcmp(arguments[2], "hidden-layout-keys") ||
+        !strcmp(arguments[2], "all-hidden-keys") || !strcmp(arguments[2], "all-hidden-layout-keys") ||
+        !strcmp(arguments[2], "hidden-cancel") || !strcmp(arguments[2], "hidden-layout-cancel"))) {
+        uint32_t cursor = 0;
+        int number, values[MOST_PROPERTIES];
+        editor_free(&editor); assert(document_begin(&document)); editor_begin(&editor, &document);
+        hidden_script = strstr(arguments[2], "cancel") ? 3 : !strncmp(arguments[2], "all-", 4) ? 2 : 1;
+        for (number = 0; number < (hidden_script == 3 ? HIDDEN_PROGRESS_STEP * 3 : 8); ++number)
+            assert(edit_letter(&editor, &cursor, hidden_script == 3 ? 'a' : (uint8_t)"asecretb"[number]) == EDIT_DONE);
+        for (number = 0; number < MOST_PROPERTIES; ++number) values[number] = MIXED;
+        values[HIDDEN] = 1;
+        assert(edit_format_letters(&editor, cursor, hidden_script >= 2 ? 0 : 1, hidden_script >= 2 ? cursor : 7, values) == EDIT_DONE);
+        checked_document = &editor.document;
+        view_settings.hidden_text = 0; view_settings.layout = strstr(arguments[2], "layout") != NULL;
+        window_run(&editor, "", NULL);
+        assert(hidden_script_step >= (hidden_script == 3 ? 2 : hidden_script == 2 ? 14 : 25)); hidden_script = 0; keys_wanted = hidden_script_step;
+    } else if (argument_count > 2 && !strcmp(arguments[2], "preview")) {
         wrong = check_text_preview(&editor);
         keys_wanted = 0;
     } else window_run(&editor, arguments[1], NULL);
     editor_free(&editor);
     clipping_free();
     settings_end(); /* It keeps the message that Layout view couldn't be remembered. */
+    styles_close(); /* The inherited-hidden-text fixture registers an immutable sheet. */
     formats_close();
     store_close();
     printf("%s: %ld keys, %d screens wrong, %d text checks wrong\n", arguments[1], keys_wanted, wrong, wrong_text);

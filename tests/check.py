@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run builds and checks through one pool of at most six workers."""
+"""Run builds and checks through one pool of at most three workers."""
 import argparse
 import concurrent.futures
 import hashlib
@@ -13,9 +13,9 @@ import subprocess
 import tempfile
 import time
 
-CORE = 'scan utf8 memory store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files settings view_settings view_file colors color_math color_file folder_linux edit search insert picture_file entries'.split()
-WINDOW = 'mouse dialog drop_list file_commands lines sheets layout_view pages lists menu box form_fields printer font_lists format_box paragraph_boxes section_boxes ruler_tabs insert_boxes list_boxes insert_commands style_commands style_boxes style_forms color_box preferences start_screen key_help bars page_paint window window_mouse search_commands preview text_preview graphic_preview graphic_linux preview_options pdf_command'.split()
-PRINT = 'paper_lines print_pages page_list print_strokes picture_image letter_shapes page_image pdf_file'.split()
+CORE = 'scan utf8 memory store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files settings view_settings view_file colors color_math color_file folder_linux edit hidden_text search insert picture_file entries'.split()
+WINDOW = 'mouse dialog drop_list file_commands lines sheets layout_view pages lists menu box form_fields printer font_lists format_box paragraph_boxes section_boxes ruler_tabs insert_boxes list_boxes insert_commands style_commands style_boxes style_forms color_box preferences start_screen key_help bars page_paint window window_mouse search_commands go_to go_to_pages preview text_preview graphic_preview graphic_linux preview_options pdf_command hidden_view word_count'.split()
+PRINT = 'paper_lines screen_lines print_pages page_list print_strokes picture_image letter_shapes page_image pdf_file'.split()
 FLAGS = '-std=c99 -D_XOPEN_SOURCE=700 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-pie -no-pie'.split()
 
 
@@ -235,9 +235,9 @@ def main():
         os.environ['HOME'] = str(work)
         os.environ['XDG_CONFIG_HOME'] = str(work)
         os.environ['TZ'] = 'UTC'
-        os.environ['ASAN_OPTIONS'] = 'detect_leaks=1:halt_on_error=1'
+        os.environ.setdefault('ASAN_OPTIONS', 'detect_leaks=1:halt_on_error=1')
         os.environ['UBSAN_OPTIONS'] = 'halt_on_error=1:print_stacktrace=1'
-        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
             sources = [('src', part) for part in CORE]
             sources += [('src', part) for part in WINDOW + PRINT]
             objects = {}
@@ -252,14 +252,16 @@ def main():
             core = [objects['src', part] for part in CORE]
             names = ['resave', 'backup_check', 'measure', 'style_key_check']
             tasks = [(link_program, (compiler, 'tests/%s.c' % name, work / name, core)) for name in names]
+            tasks.append((link_program, (compiler, 'tests/hidden_check.c', work / 'hidden_check',
+                          core + [objects['src', part] for part in ('lines', 'paper_lines', 'screen_lines', 'sheets', 'printer')])))
             tasks.append((link_program, (compiler, 'tests/breaks_check.c', work / 'breaks_check',
-                          core + [objects['src', part] for part in ('lines', 'paper_lines', 'printer')])))
+                          core + [objects['src', part] for part in ('lines', 'paper_lines', 'screen_lines', 'printer')])))
             tasks.append((link_program, (compiler, 'tests/pages_check.c', work / 'pages_check',
-                          core + [objects['src', part] for part in ('lines', 'paper_lines', 'pages', 'printer')])))
+                          core + [objects['src', part] for part in ('lines', 'paper_lines', 'screen_lines', 'pages', 'printer')])))
             tasks.append((link_program, (compiler, 'tests/sheets_check.c', work / 'sheets_check',
-                          core + [objects['src', part] for part in ('lines', 'paper_lines', 'sheets', 'printer')])))
+                          core + [objects['src', part] for part in ('lines', 'paper_lines', 'screen_lines', 'sheets', 'printer')])))
             tasks.append((link_program, (compiler, 'tests/edit_check.c', work / 'edit_check',
-                          core + [objects['src', part] for part in ('lines', 'paper_lines', 'sheets', 'lists', 'printer')])))
+                          core + [objects['src', part] for part in ('lines', 'paper_lines', 'screen_lines', 'sheets', 'lists', 'printer')])))
             tasks.append((link_program, (compiler, 'tests/window_check.c', work / 'window_check',
                           core + [objects['src', part] for part in WINDOW + PRINT])))
             tasks.append((link_program, (compiler, 'tests/preferences_check.c', work / 'preferences_check',
@@ -272,7 +274,7 @@ def main():
             _, failed = pool_run(pool, tasks)
             if failed:
                 return 1
-            tasks = [(expect_same, (work / 'breaks_check', []))]
+            tasks = [(expect_same, (work / 'breaks_check', [])), (expect_same, (work / 'hidden_check', [work]))]
             looks = [(kind, path) for path in files for kind in ('lines', 'pages', 'drawn')] + [('colors', 'all schemes')]
             tasks += [(look_sum, (work, number, kind, path, expected_looks, options.new_sums)) for number, (kind, path) in enumerate(looks)]
             randomizer = random.Random(550384)
@@ -317,6 +319,16 @@ def main():
                         for printer in ('pdf.epf', '-'):
                             tasks.append((expect_same, (work / 'sheets_check', [path, seed, '150', printer, 'kept'])))
             tasks.append((window_check, (work, 'demos/NEWSLET.DOC', 'preview')))
+            tasks.append((window_check, (work, 'demos/NEWSLET.DOC', 'goto')))
+            tasks.append((window_check, (work, 'demos/LETTER.DOC', 'word-count')))
+            tasks.append((window_check, (work, 'demos/NEWSLET.DOC', 'hidden-keys')))
+            tasks.append((window_check, (work, 'demos/NEWSLET.DOC', 'hidden-layout-keys')))
+            tasks.append((window_check, (work, 'demos/NEWSLET.DOC', 'all-hidden-keys')))
+            tasks.append((window_check, (work, 'demos/NEWSLET.DOC', 'all-hidden-layout-keys')))
+            tasks.append((window_check, (work, 'demos/NEWSLET.DOC', 'hidden-cancel')))
+            tasks.append((window_check, (work, 'demos/NEWSLET.DOC', 'hidden-layout-cancel')))
+            for seed in ('4', '5', '6'):
+                tasks.append((window_check, (work, 'demos/NEWSLET.DOC', seed, '1500', 'hidden')))
             # The long document has page numbers of one to three digits.
             for seed in ('1', '2', '3'):
                 tasks.append((expect_same, (work / 'pages_check', ['demos/SHOPBOOK.DOC', seed, '300'])))

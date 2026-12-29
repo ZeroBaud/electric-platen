@@ -9,6 +9,9 @@
 #include <string.h>
 
 #define NEVER 0xFFFFFFFFul
+#ifndef SCREEN_COPY
+#define SCREEN_COPY 0 /* 1 in the copy for the screen: see screen_lines.c. */
+#endif
 enum { FIRST_NOTE_FIELD = 4, LAST_FIELD = 5 };
 enum { LONGEST_RUN = 100 }; /* Hardly a line has more letters, so looking further would be wasted. */
 
@@ -80,6 +83,57 @@ int paper_leaves_out(LineBreaker *breaker, uint32_t place, int letter) {
     return !(letter >= FIRST_NOTE_FIELD && letter <= LAST_FIELD && field_value(breaker, place, letter));
 }
 
+#if SCREEN_COPY
+/* Screen symbols keep their ordinary meaning unless their format hides them. */
+int screen_leaves_out(LineBreaker *breaker, uint32_t place, int letter) {
+    return letter >= 0 && paper_look(breaker, place)->is_hidden && paper_leaves_out(breaker, place, letter);
+}
+
+/* Limit ordinary bytes to one format, jumping hidden stretches without decoding each letter.
+   Paragraph ends remain structural, and note numbers and picture links follow paper's exceptions. */
+const uint8_t *screen_text_run(LineBreaker *breaker, uint32_t *place, unsigned *count) {
+    uint32_t progress = *place;
+    for (;;) {
+        const PaperLook *look = paper_look(breaker, *place);
+        const uint32_t until = look->until;
+        const int hidden = look->is_hidden && !breaker->shows_hidden;
+        const uint8_t *bytes = text_run(&breaker->text, *place, count);
+        unsigned plain;
+        if (!bytes) return NULL;
+        if (until - *place < *count) *count = (unsigned)(until - *place);
+        if (!hidden) return bytes;
+        plain = scan_printable(bytes, *count);
+        if (plain) {
+            *place += plain;
+            if (*place - progress >= HIDDEN_PROGRESS_STEP) {
+                progress = *place;
+                if (lines_hidden_progress && !lines_hidden_progress(*place)) { *count = 0; return NULL; }
+            }
+            continue;
+        }
+        if (*bytes == LETTER_CR || *bytes == LETTER_LF || *bytes == LETTER_BREAK ||
+            !paper_leaves_out(breaker, *place, *bytes)) return bytes;
+        ++*place;
+    }
+}
+
+/* Use paper's empty-paragraph rule while leaving one caret row for an entirely hidden document. */
+uint32_t screen_line_start(LineBreaker *breaker, uint32_t start) {
+    if (starts_paragraph(&breaker->text, start)) {
+        const uint32_t next = paper_paragraph(breaker, start);
+        if (next != NEVER) return next;
+        if (start) {
+            const uint32_t above = paper_place_above(breaker, start);
+            if (above != NEVER) return paragraph_start(&breaker->text, above);
+        }
+        return 0; /* Paper also keeps the first paragraph's empty row when everything is hidden. */
+    }
+    return start;
+}
+#else
+#define screen_leaves_out paper_leaves_out
+#endif
+
 int paper_letter_width(LineBreaker *breaker, uint32_t place, int letter) {
     const PaperLook *look = paper_look(breaker, place);
     int half_points = look->half_points;
@@ -117,7 +171,15 @@ static int is_all_hidden(LineBreaker *breaker, uint32_t start, uint32_t *next) {
     int letter, is_hidden = 1;
     breaker->shows_hidden = 0;
     for (;; ++place) {
+#if SCREEN_COPY
+        {
+            unsigned count;
+            const uint8_t *bytes = screen_text_run(breaker, &place, &count);
+            letter = bytes ? *bytes : -1;
+        }
+#else
         letter = text_byte(&breaker->text, place);
+#endif
         if (letter < 0 || (letter == LETTER_CR && text_byte(&breaker->text, place + 1) == LETTER_LF)) break;
         is_hidden = paper_leaves_out(breaker, place, letter);
         if (!is_hidden || letter == LETTER_BREAK) break;
@@ -162,6 +224,7 @@ void paper_begin_paragraph(LineBreaker *breaker, uint32_t place) {
 
 /* ---- Lines ---- */
 
+#if !SCREEN_COPY
 /* Ends a line behind the spaces from a place on, since they may hang over the edge. */
 static void end_behind_spaces(LineBreaker *breaker, TextLine *line, uint32_t place) {
     int letter;
@@ -170,6 +233,8 @@ static void end_behind_spaces(LineBreaker *breaker, TextLine *line, uint32_t pla
     else if (letter == LETTER_CR && text_byte(&breaker->text, place + 1) == LETTER_LF) end_line(line, place, place + 2, 1);
     else end_line(line, place, place, 0);
 }
+
+#endif
 
 /* Returns visible ASCII with rounded table widths, or ordinary fixed-width bytes; zero uses the slow path. */
 unsigned paper_run(LineBreaker *breaker, uint32_t place, const uint8_t **bytes, int *width, const uint16_t **table) {
@@ -190,6 +255,7 @@ unsigned paper_run(LineBreaker *breaker, uint32_t place, const uint8_t **bytes, 
     return *table ? scan_ascii(*bytes, count) : scan_printable(*bytes, count);
 }
 
+#if !SCREEN_COPY
 /* Finds the next paper line, counting ordinary words directly from buffered text. */
 void paper_find_end(LineBreaker *breaker, TextLine *line) {
     TextReader *text = &breaker->text;
@@ -279,6 +345,8 @@ void paper_find_end(LineBreaker *breaker, TextLine *line) {
     }
 }
 
+#endif
+
 /* Aligns a paper line without crossing overlays for its letters. */
 void paper_align_line(LineBreaker *breaker, TextLine *line, int alignment) {
     uint32_t place, first_word = 0, text_end = line->start;
@@ -289,11 +357,16 @@ void paper_align_line(LineBreaker *breaker, TextLine *line, int alignment) {
     walk_begin(&walk, line);
     for (place = line->start; place < line->end; ) {
         unsigned count, letters;
-        const uint8_t *bytes = text_run(&breaker->text, place, &count);
+        const uint8_t *bytes;
+#if SCREEN_COPY
+        screen_text_run(breaker, &place, &count);
+        if (place >= line->end) break;
+#endif
+        bytes = text_run(&breaker->text, place, &count);
         const uint32_t from = place;
         if (!bytes) break;
         if (count > line->end - place) count = (unsigned)(line->end - place);
-        if (paper_leaves_out(breaker, place, *bytes)) { ++place; continue; }
+        if (screen_leaves_out(breaker, place, *bytes)) { ++place; continue; }
         {
             int width;
             const uint16_t *table;
@@ -352,6 +425,7 @@ void paper_align_line(LineBreaker *breaker, TextLine *line, int alignment) {
     line->stretch_more = extra % spaces_before_word;
 }
 
+#if !SCREEN_COPY
 /* Measures a paper line beyond its page without crossing overlays for its letters. */
 int paper_line_overflow(LineBreaker *breaker, const TextLine *line) {
     LineWalk walk;
@@ -385,6 +459,8 @@ int paper_line_overflow(LineBreaker *breaker, const TextLine *line) {
     return WALK_COLUMN(&walk) > line->page_width ? WALK_COLUMN(&walk) - line->page_width : 0;
 }
 
+#endif
+
 /* Measures the text after a paper tab, retaining the first decimal point's position. */
 void paper_measure_behind(LineBreaker *breaker, uint32_t place, int most, int32_t *all, int32_t *before_point) {
     int is_found = 0;
@@ -393,7 +469,16 @@ void paper_measure_behind(LineBreaker *breaker, uint32_t place, int most, int32_
         const uint8_t *bytes;
         const uint16_t *table;
         int width;
-        unsigned count = paper_run(breaker, place, &bytes, &width, &table);
+        unsigned count;
+#if SCREEN_COPY
+        bytes = screen_text_run(breaker, &place, &count);
+        if (!bytes) break;
+        count = scan_printable(bytes, count);
+        width = 1;
+        table = NULL;
+#else
+        count = paper_run(breaker, place, &bytes, &width, &table);
+#endif
         if (count) {
             unsigned offset;
             for (offset = 0; offset < count && *all <= most; ++offset, ++place) {
@@ -403,7 +488,7 @@ void paper_measure_behind(LineBreaker *breaker, uint32_t place, int most, int32_
         } else {
             const int letter = text_byte(&breaker->text, place);
             if (letter < 0 || letter == LETTER_TAB || letter == LETTER_NEW_LINE || letter == LETTER_BREAK || letter == LETTER_CR) break;
-            if (!paper_leaves_out(breaker, place, letter)) {
+            if (!screen_leaves_out(breaker, place, letter)) {
                 if (letter == '.' && !is_found) { *before_point = *all; is_found = 1; }
                 *all += paper_width(breaker, place, letter);
             }

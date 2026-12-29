@@ -6,6 +6,7 @@ typedef struct {
     uint8_t splash_screen, mouse, layout, printed_breaks, ruler, ribbon, status_bar;
     uint8_t tabs, paragraph_marks, spaces, menu, window_borders, message_bar;
     uint8_t horizontal_scroll, vertical_scroll, line_numbers;
+    uint8_t hidden_text; /* Show stored hidden letters; paper always leaves them out. */
 } ViewSettings;
 extern ViewSettings view_settings;
 extern const char preferences_save_failed[]; /* A returned message must outlive the loaded box. */
