@@ -141,6 +141,8 @@ static void set_tabs(Document *document, unsigned distance) {
 uint8_t usual_text_form(void) {
 #ifdef __WATCOMC__
     return PLAIN_TEXT;
+#elif defined(_WIN32)
+    return PLAIN_TEXT | TEXT_IS_UTF8;
 #else
     return PLAIN_TEXT | TEXT_IS_UTF8 | TEXT_ENDS_IN_LF;
 #endif

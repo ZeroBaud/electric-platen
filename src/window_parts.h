@@ -74,6 +74,7 @@ typedef struct {
     int ribbon_row, title_row, ruler_row, text_top, status_row;
     int row_count;        /* Of text. */
     int page_width;       /* The widest section's columns. */
+    int section_whole;    /* The columns of the section with the cursor, all side by side: Draft view centers these. */
     int overflow;         /* How far the longest line seen runs into the margin, if lines break as the printer will. */
     int text_left, text_width; /* The part of the screen that shows the page. */
     int first_column;     /* The page's first visible column. */
@@ -160,6 +161,7 @@ int ruler_mouse(Window *window, int *command); /* 0 if the mouse is busy elsewhe
 void set_ruler_tabs(Window *window, uint32_t from, uint32_t to); /* Format > Tabs on Ruler. */
 
 /* bars.c */
+void fit_letters_to_paper(const Window *window); /* Only on Windows: the letters suit the paper that the cursor is on. */
 void place_bars(Window *window); /* Works out where everything stands, from the screen's size and the page's width. */
 void paint_empty_window(Window *window); /* The menu bar and the window without its text; the bars draw themselves anew. */
 void paint_title(Window *window);

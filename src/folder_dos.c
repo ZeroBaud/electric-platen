@@ -123,9 +123,11 @@ int folder_is_top(const char *folder) {
     return has_drive(folder) && is_separator(folder[2]) && folder[3] == 0;
 }
 
-/* Ask DOS whether the selected path is a folder. It knows no attributes for a drive's top folder, so that is searched. */
+/* Ask DOS whether the selected path is a folder. It knows no attributes for a drive's top folder, so that is searched. A separator at
+   the end is left out: the DOS of emulators doesn't mind it, but MS-DOS finds no folder then. */
 int folder_exists(const char *path) {
     unsigned attributes;
+    const size_t length = strlen(path);
     if (folder_is_top(path)) {
         struct find_t found;
         char pattern[] = "C:\\*.*";
@@ -133,6 +135,16 @@ int folder_exists(const char *path) {
         pattern[0] = path[0];
         status = _dos_findfirst(pattern, _A_NORMAL | _A_SUBDIR, &found);
         return !status || status == 2 || status == 18; /* An empty disk is a folder too. */
+    }
+    if (length > 1 && is_separator(path[length - 1])) {
+        char *shorter = memory_resize(NULL, length);
+        int exists;
+        if (!shorter) return 0;
+        memcpy(shorter, path, length - 1);
+        shorter[length - 1] = 0;
+        exists = folder_exists(shorter);
+        memory_free(shorter);
+        return exists;
     }
     return _dos_getfileattr(path, &attributes) == 0 && (attributes & _A_SUBDIR);
 }

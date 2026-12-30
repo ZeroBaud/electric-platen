@@ -66,8 +66,23 @@ static const char *path_of(void *context, const char *name) {
 /* ---- Places ---- */
 
 /* From twips on the paper to dots on the screen, and back. */
-static int32_t dots_of(const GraphicView *view, int32_t twips) { return twips * view->scale / view->preview->widest; } /* Only for places near the screen. */
-static int32_t twips_of(const GraphicView *view, int32_t dots) { return dots * view->preview->widest / view->scale; }
+static int32_t dots_of(const GraphicView *view, int32_t twips) {
+#ifdef _WIN32
+    /* Large monitor dimensions, including during resize, can overflow a 32-bit product. */
+    return (int32_t)((int64_t)twips * view->scale / view->preview->widest);
+#else
+    return twips * view->scale / view->preview->widest;
+#endif
+} /* Only for places near the screen. */
+/* Keep the inverse conversion safe on a large Windows monitor too. */
+static int32_t twips_of(const GraphicView *view, int32_t dots) {
+#ifdef _WIN32
+    /* Even 22-inch paper may overflow when multiplied by a large window's dots. */
+    return (int32_t)((int64_t)dots * view->preview->widest / view->scale);
+#else
+    return dots * view->preview->widest / view->scale;
+#endif
+}
 /* Where a page begins, in twips from the top of the first, with the gaps between the sheets. */
 static int32_t top_of(const GraphicView *view, unsigned page) {
     return preview_top(view->preview, page, 0) * PRINT_ROW + (int32_t)page * twips_of(view, 2 * EDGE);
@@ -83,11 +98,21 @@ static unsigned page_at(const GraphicView *view, int32_t place) {
 /* Works out how large pages are shown: an inch needn't be larger than on paper by far. */
 static void choose_scale(GraphicView *view) {
     enum { MOST_DOTS_PER_INCH = 150, TWIPS_PER_INCH = 1440, LEAST = 50 };
+#ifdef _WIN32
+    /* Follow monitor scaling so pages remain readable on a fine monitor. */
+    const int32_t largest = (int32_t)((int64_t)view->preview->widest * screen_picture_dpi() / TWIPS_PER_INCH);
+#else
     const int32_t largest = view->preview->widest * MOST_DOTS_PER_INCH / TWIPS_PER_INCH;
+#endif
     view->scale = view->width - 2 * EDGE;
     if (view->scale > largest) view->scale = largest;
     if (view->is_whole) {
+#ifdef _WIN32
+        /* A resized window can temporarily have many more dots than the paper. */
+        const int32_t fitting = (int32_t)((int64_t)(view->height - 2 * EDGE) * view->preview->widest / view->preview->highest);
+#else
         const int32_t fitting = (view->height - 2 * EDGE) * view->preview->widest / view->preview->highest;
+#endif
         if (view->scale > fitting) view->scale = fitting;
     }
     if (view->scale < LEAST) view->scale = LEAST;
@@ -252,7 +277,14 @@ static void draw_view(GraphicView *view) {
         may_stop = view->height - (view->good_until - view->good_from) > view->height / 4;
         if (view->good_from > first && !view->problem) draw_rows(view, shown, count, first, view->good_from, 1, may_stop);
         if (view->good_until < last && !view->problem) draw_rows(view, shown, count, view->good_until, last, 0, may_stop);
-    } else draw_rows(view, shown, count, first, last, 0, 1);
+    } else {
+#ifdef _WIN32
+        /* Finish the whole picture; waiting keys are consumed together before the next drawing. */
+        draw_rows(view, shown, count, first, last, 0, 0);
+#else
+        draw_rows(view, shown, count, first, last, 0, 1);
+#endif
+    }
     memory_free(shown);
 }
 
@@ -376,7 +408,7 @@ static int open_image_beside(GraphicView *view, unsigned bytes_left) {
     return view->image && page_image_rows(view->image) >= graphic_step();
 }
 
-/* The same, with much room for the layout if there is that much, or else with as little as it can do with: a PC with 384 KB needs that. */
+/* The same, with much room for the layout if there is that much, or else with as little as it can do with: a PC with little free memory needs that. */
 static int open_image(GraphicView *view) {
     enum { MUCH = 16000, LITTLE = 8000 };
     return open_image_beside(view, MUCH) || open_image_beside(view, LITTLE);
@@ -444,7 +476,7 @@ int graphic_preview(Preview *preview, const char **reason) {
     view->preview = preview;
     do {
         result = open_view(view, mode) ? show_pages(view) : FAILED;
-        if (view->image) page_image_close(view->image); /* Without a 386 its code must not run. */
+        page_image_close(view->image);
         view->image = NULL;
         graphic_close();
         screen_refresh_colors();

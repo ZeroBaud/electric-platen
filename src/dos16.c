@@ -38,8 +38,8 @@ static void ask_for_program_disk(void) {
     static unsigned column, columns;
     columns = PEEK_WORD(0x44A);
     if (columns > 132) columns = 132;
-    row = (uint16_t __far *)MK_FP(PEEK_BYTE(0x449) == 7 ? 0xB000 : 0xB800, 0);
-    row += (PEEK_BYTE(0x484) ? PEEK_BYTE(0x484) : 24) * columns;
+    row = (uint16_t __far *)MK_FP(0xB800, 0);
+    row += PEEK_BYTE(0x484) * columns;
     for (column = 0; column < columns; ++column) {
         kept[column] = row[column];
         row[column] = 0x7000 | (column < sizeof message - 1 ? (uint8_t)message[column] : ' ');
@@ -93,12 +93,18 @@ static unsigned switched_flags(void);
     "mov al,ch" \
     value [ax] modify [cx];
 
-int dos_has_286(void) { return (switched_flags() & 0xF0) != 0xF0; }
-
 int dos_has_386(void) {
     const unsigned flags = switched_flags();
     const unsigned when_off = flags & 0xF0, when_on = flags >> 8;
     return when_off != 0xF0 && when_on != 0;
+}
+
+int dos_has_vga(void) {
+    union REGPACK registers;
+    memset(&registers, 0, sizeof registers);
+    registers.x.ax = 0x1A00;
+    intr(0x10, &registers);
+    return registers.h.al == 0x1A;
 }
 
 void dos_idle(void) {

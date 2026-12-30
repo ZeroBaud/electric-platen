@@ -12,6 +12,8 @@ typedef struct {
     uint32_t from, to, inserted;
     Piece before, after; /* Left out if their length is 0; the list goes between them. */
     StoredList pieces;
+    int (*fill)(void *context, BlockWriter *writer); /* Gives the pieces instead of the list, if set: see PieceSource. */
+    void *context;
     StoredList links;    /* Their places count from `from`. */
     uint32_t first_note; /* AT_LAST_NOTE: footnotes from here on go. */
     uint16_t paragraph_format, mark_format; /* Of the last paragraph from now on. */

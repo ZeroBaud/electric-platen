@@ -4,6 +4,7 @@
 #include "pdf_file.h"
 #include "picture_file.h"
 #include "printer.h"
+#include "progress.h"
 #include "store.h"
 #include "view_settings.h"
 #include <string.h>
@@ -14,29 +15,21 @@ static int find_picture(void *context, const char *name, char *path, size_t room
     return picture_find(name, window->path, path, room);
 }
 
-/* Shows how far it is, and sees whether the user gave up. */
-static int must_stop(void *context, unsigned page) {
-    char text[64] = "Writing page ";
-    (void)context;
-    add_digits(text, page);
-    strcat(text, "...    Esc  Cancel");
-    hint_draw(text);
-    screen_show();
-    return screen_key_waiting() && screen_key() == 27;
-}
-
 /* Writes the file with the fonts of the PDF printer. Returns what went wrong, or NULL. */
 static const char *write_file(Window *window, const char *path, int *was_stopped) {
     PdfWishes wishes;
     PrintPages *pages;
     const char *problem = printer_breaks(1);
     if (problem) return problem;
-    pages = print_begin(&window->editor->document);
+    pages = print_begin_kept(&window->editor->document, &window->kept_pages); /* It sees by itself whether those are of use. */
     if (!pages) return "There isn't enough memory for that.";
     wishes.title = file_name(window->path);
     wishes.context = window;
     wishes.find_picture = find_picture;
-    wishes.must_stop = must_stop;
+    wishes.begin_page = progress_page;
+    wishes.must_stop = progress_step;
+    progress_begin("Save as PDF", print_all_known(pages) ? print_known(pages) : 0);
+    print_watch(pages, progress_step);
     problem = pdf_write(pages, path, &wishes, was_stopped);
     print_end(pages);
     return problem;
@@ -64,6 +57,7 @@ static int choose_file(Window *window, char *path) {
     return done && may_replace(window, path, "Save as PDF");
 }
 
+/* Lets the user save the document as PDF, with progress and cancellation. */
 void pdf_command(Window *window) {
     char *path = memory_resize(NULL, PATH_ROOM), before[PRINTER_NAME_ROOM];
     const int has_layout = window->layout != NULL;
@@ -75,7 +69,7 @@ void pdf_command(Window *window) {
         store_make_room();
         strcpy(before, printer_file());
         printer_breaks(0);
-        problem = printer_choose("pdf.epf");
+        problem = printer_choose((!strcmp(before, "pdf.epf") || !strcmp(before, "PDF.EPF")) ? before : "pdf.epf"); /* The same name, so that pages worked out ahead still hold. */
         if (!problem) problem = write_file(window, path, &was_stopped);
         printer_breaks(0);
         if (*before) printer_choose(before);

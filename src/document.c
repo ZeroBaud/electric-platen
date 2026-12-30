@@ -49,8 +49,14 @@ int format_damage(void) {
     return damage;
 }
 
+/* Numbers in a file have their lowest byte first. So has a DOS PC, which can read them at any place in one go. */
+#ifdef __WATCOMC__
+#define number16(bytes) (*(const uint16_t *)(bytes))
+#define number32(bytes) (*(const uint32_t *)(bytes))
+#else
 static unsigned number16(const uint8_t *bytes) { return bytes[0] | (unsigned)bytes[1] << 8; }
 static uint32_t number32(const uint8_t *bytes) { return number16(bytes) | (uint32_t)number16(bytes + 2) << 16; }
+#endif
 
 /* The place in the text where a format page begins, or 0 if it can't be read. */
 static uint32_t page_start(int file, uint32_t page) {
@@ -80,8 +86,9 @@ static uint32_t search_page(int file, int table, uint32_t place) {
 /* If the page found last doesn't cover a place, takes the one found before that instead if it does, and else keeps the last one. */
 static void change_page(int file, int table, uint32_t place) {
     FoundRun *found = &found_runs[file][table], *other = &other_runs[table];
-    const FoundRun last = *found;
-    if (!last.page_until || (place >= last.page_from && place < last.page_until)) return;
+    FoundRun last;
+    if (!found->page_until || (place >= found->page_from && place < found->page_until)) return;
+    last = *found;
     if (other_files[table] == file && place >= other->page_from && place < other->page_until) *found = *other;
     *other = last;
     other_files[table] = file;
@@ -91,6 +98,17 @@ static void change_page(int file, int table, uint32_t place) {
 static void find_page(int file, int table, uint32_t place) {
     FoundRun *found = &found_runs[file][table];
     if (place >= found->page_from && place < found->page_until) return;
+    if (place == found->page_until && place && found->page + 1 < places_of[file].after_pages[table]) {
+        /* Going through the text in order: the next page begins right there, and only its end must be looked up. */
+        const uint32_t until = found->page + 2 < places_of[file].after_pages[table] ? page_start(file, found->page + 2) : 0xFFFFFFFFul;
+        if (until > place) {
+            found->page_from = place;
+            found->page_until = until;
+            found->next_run = 0;
+            ++found->page;
+            return;
+        }
+    }
     found->page = search_page(file, table, place);
     found->page_from = page_start(file, found->page);
     found->page_until = found->page + 1 < places_of[file].after_pages[table] ? page_start(file, found->page + 1) : 0xFFFFFFFFul;
@@ -199,6 +217,75 @@ unsigned stored_format(int file, int table, uint32_t place, uint32_t *from, uint
     return found->format;
 }
 
+/* Takes a page to go through. Returns 0 if it can't be read or is damaged. */
+static int load_runs(StoredRuns *runs, uint32_t page) {
+    size_t available;
+    const uint8_t *bytes = page < places_of[runs->file].after_pages[runs->table] ? store_view(runs->file, page * WORD_PAGE, &available) : NULL;
+    runs->run = runs->count = 0;
+    if (!bytes || available < WORD_PAGE || RUNS_START + bytes[RUN_COUNT_PLACE] * RUN_SIZE > RUN_COUNT_PLACE) return 0;
+    memcpy(runs->bytes, bytes, WORD_PAGE); /* Other pages are looked at in between. */
+    runs->page = page;
+    runs->count = bytes[RUN_COUNT_PLACE];
+    return 1;
+}
+
+void runs_begin(StoredRuns *runs, int file, int table, uint32_t place, uint32_t limit) {
+    uint32_t start;
+    memset(runs, 0, sizeof *runs);
+    runs->file = file;
+    runs->table = table;
+    runs->from = runs->until = place;
+    runs->limit = limit;
+    if (places_of[file].first_page[table] >= places_of[file].after_pages[table] || !load_runs(runs, search_page(file, table, place))) return;
+    start = number32(runs->bytes);
+    if (start > place) runs->count = 0;
+    for (; runs->run < runs->count; ++runs->run) {
+        const uint32_t end = number32(runs->bytes + RUNS_START + RUN_SIZE * runs->run);
+        if (end <= start) runs->count = 0; /* Damaged: runs_next() then goes the usual way. */
+        if (end > place) break;
+        start = end;
+    }
+}
+
+void runs_next(StoredRuns *runs) {
+    uint32_t place = runs->until;
+    unsigned last_offset = 0;
+    int is_begun = 0;
+    runs->from = place;
+    for (;;) {
+        const uint8_t *run;
+        uint32_t end;
+        unsigned offset;
+        if (runs->run >= runs->count) {
+            last_offset = 0; /* No format stands there. */
+            if (!runs->page || !load_runs(runs, runs->page + 1) || !runs->count || number32(runs->bytes) != place) break;
+        }
+        run = runs->bytes + RUNS_START + RUN_SIZE * runs->run;
+        end = number32(run);
+        if (end <= place) break;
+        if (is_begun && end > runs->limit) return;
+        offset = number16(run + 4);
+        if (offset != last_offset || !last_offset) {
+            const int number = format_on_page(runs->file, runs->page, runs->bytes, runs->run, runs->table);
+            if (number < 0) break;
+            if (is_begun && (unsigned)number != runs->format) return;
+            runs->format = (unsigned)number;
+            last_offset = offset;
+        }
+        runs->until = place = end;
+        ++runs->run;
+        is_begun = 1;
+    }
+    /* Something is missing or wrong there. The usual way knows what to do. */
+    runs->run = runs->count = 0;
+    runs->page = 0;
+    if (is_begun) return;
+    {
+        uint32_t from;
+        runs->format = stored_format(runs->file, runs->table, place, &from, &runs->until);
+    }
+}
+
 /* ---- Pages of pieces ---- */
 
 /* Reads a block's pieces. Returns how many, 0 after a disk error. */
@@ -252,7 +339,7 @@ static int goes_on(const Piece *first, const Piece *second) {
 }
 
 /* New pages of pieces being filled. */
-typedef struct {
+struct BlockWriter {
     PieceBlock *blocks;
     size_t count, room;
     Piece pieces[STORE_PAGE / sizeof(Piece)];
@@ -261,7 +348,7 @@ typedef struct {
     uint32_t added;       /* Of the text in the new pieces that weren't in the document. */
     uint16_t files;       /* A bit for each file these come from. */
     int failed;
-} BlockWriter;
+};
 
 /* Puts the waiting pieces in a new page. */
 static void end_block(BlockWriter *writer) {
@@ -332,12 +419,12 @@ static int replace_blocks(Document *document, size_t first, size_t removed, cons
     return 1;
 }
 
-/* Adds a piece that is new to the document. */
-static void add_new_piece(BlockWriter *writer, const Piece *piece) {
-    if (!piece->length) return;
+int pieces_add(BlockWriter *writer, const Piece *piece) {
+    if (!piece->length) return 1;
     add_piece(writer, piece);
     writer->added += piece->length;
     writer->files |= (uint16_t)(1u << piece->source);
+    return !writer->failed;
 }
 
 /* Adds all pieces of a source. Returns 0 if they can't be read. */
@@ -345,12 +432,13 @@ static int add_source(BlockWriter *writer, const PieceSource *source) {
     Piece piece;
     uint32_t number;
     size_t count;
-    for (count = 0; count < source->first_count; ++count) add_new_piece(writer, source->first + count);
+    for (count = 0; count < source->first_count; ++count) pieces_add(writer, source->first + count);
     for (number = 0; number < source->list.count && !writer->failed; ++number) {
         if (!store_read(SCRATCH, source->list.place + number * (uint32_t)sizeof piece, &piece, sizeof piece)) return 0;
-        add_new_piece(writer, &piece);
+        pieces_add(writer, &piece);
     }
-    add_new_piece(writer, &source->last);
+    if (source->fill && !source->fill(source->context, writer)) return 0;
+    pieces_add(writer, &source->last);
     return 1;
 }
 
@@ -426,6 +514,7 @@ int pieces_put(Document *document, uint32_t from, uint32_t to, const PieceSource
     }
     done = done && add_source(&writer, source);
     if (document->block_count && done) done = add_block_part(&writer, document, last, to - last_start, 0xFFFFFFFFul);
+    if (source->fill) forget_found_pieces(); /* It has read the old text meanwhile. */
     if (done && removed == 1 && !writer.count && writer.waiting) {
         /* Everything still fits in the page: the common case when typing. */
         PieceBlock *block = &document->blocks[first];
@@ -738,8 +827,10 @@ static int find_mark(TextReader *reader, uint32_t place, unsigned *format) {
     }
     /* In a Word file a stretch of one paragraph format always ends with a paragraph. */
     *format = paragraph_format_at(reader, place, NULL);
-    stored_format((int)piece.source, PARAGRAPH_FORMATS, piece.place + (place - start), &from, &until);
-    if (until > piece.place + piece.length) return -1;
+    if (reader->paragraphs_until >= start + piece.length) { /* If not, it surely ends in this piece. */
+        stored_format((int)piece.source, PARAGRAPH_FORMATS, piece.place + (place - start), &from, &until);
+        if (until > piece.place + piece.length) return -1;
+    }
     /* This file-format stretch ends with its paragraph mark and has one format throughout. */
     reader->format_from = place;
     reader->format_until = reader->paragraphs_until;
@@ -793,4 +884,14 @@ unsigned format_of_paragraph(TextReader *reader, uint32_t place) {
     reader->format_from = reader->found_start;
     reader->format_until = next;
     return reader->found_format;
+}
+
+unsigned format_of_paragraphs(TextReader *reader, uint32_t place, uint32_t *until) {
+    int format;
+    if (place < reader->format_from || place >= reader->format_until) {
+        format = format_from_pieces(reader, place);
+        if (format < 0) format = (int)format_of_paragraph(reader, place);
+    } else format = (int)reader->found_format;
+    *until = place >= reader->format_from && place < reader->format_until ? reader->format_until : paragraph_next(reader, place);
+    return (unsigned)format;
 }

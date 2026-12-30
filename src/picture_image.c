@@ -2,6 +2,7 @@
    Word 5.5's RIBBON.SCR sample. */
 #include "picture_image.h"
 #include "memory.h"
+#include "files.h"
 #include <fcntl.h>
 #include <string.h>
 #ifdef __WATCOMC__

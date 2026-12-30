@@ -117,8 +117,9 @@ static int compare(Sheets *kept, int unit) {
         if (okay && one->count) {
             const SheetPiece *piece = &one->pieces[random_below((uint32_t)one->count)], *found;
             if ((piece->flags & PIECE_HAS_TEXT) && !(piece->flags & PIECE_IS_COPY)) {
-                const Sheet *sheet = sheet_with(kept, piece->start, &found);
-                okay = sheet && found && sheet->index == index && found->start == other->pieces[piece - one->pieces].start;
+                const uint32_t wanted = piece->start;
+                const Sheet *sheet = sheet_with(kept, wanted, &found);
+                okay = sheet && found && sheet->index == index && found->start == wanted;
                 if (!okay) printf("sheet %u: a line isn't found\n", index);
             }
         }
@@ -265,7 +266,7 @@ int main(int count, char **arguments) {
     if (count > 5) {
         const int is_plain = !strcmp(arguments[4], "-");
         printer_begin("ep");
-        if (!is_plain && printer_choose(arguments[4])) { puts("no such printer"); return 2; }
+        if (printer_choose(is_plain ? "tty.epf" : arguments[4])) { puts("no such printer"); return 2; }
         okay = check_kept(is_plain ? 144 : 1, steps);
         printer_breaks(0);
     }

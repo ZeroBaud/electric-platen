@@ -9,10 +9,16 @@
 #include <errno.h>
 #include <string.h>
 
+/* Whether names are in the code page of DOS, or in UTF-8; and whether paths have drives and backslashes. */
 #ifdef __WATCOMC__
-#define DOS_NAMES 1
+#define CP437_NAMES 1
 #else
-#define DOS_NAMES 0
+#define CP437_NAMES 0
+#endif
+#if defined(__WATCOMC__) || defined(_WIN32)
+#define DRIVE_PATHS 1
+#else
+#define DRIVE_PATHS 0
 #endif
 
 enum { NAME_FOCUS, FOLDER_FOCUS, FILE_FOCUS, TYPE_FOCUS, ACCEPT_FOCUS, CANCEL_FOCUS, FOCUS_COUNT };
@@ -57,6 +63,8 @@ static const BoxKind box_kinds[] = {
      {FILTER_PICTURES, FILTER_ALL, 0, 0}, 2, 0, ACCEPT_HINT("Insert")},
     {"Save as PDF", "Save", {"PDF files", "All files", NULL, NULL, NULL}, ".PDF",
      {FILTER_PDF, FILTER_ALL, 0, 0}, 2, 0, ACCEPT_HINT("Save")},
+    {"Print to a File", "Print", {"All files", NULL, NULL, NULL, NULL}, ".PRN",
+     {FILTER_ALL, 0, 0, 0}, 1, 0, ACCEPT_HINT("Print")},
 };
 
 typedef struct {
@@ -102,7 +110,7 @@ static int folded_compare(const char *first, const char *second) {
 static const char *name_ending(const char *name) {
     const char *ending = NULL, *start = name;
     for (; *name; ++name) {
-        if (*name == '/' || (DOS_NAMES && *name == '\\')) { start = name + 1; ending = NULL; }
+        if (*name == '/' || (DRIVE_PATHS && *name == '\\')) { start = name + 1; ending = NULL; }
         else if (*name == '.' && name != start) ending = name;
     }
     return ending ? ending : name;
@@ -249,7 +257,7 @@ static int navigate(FileBox *box, const char *destination, const char *child) {
 
 /* Decode a filename in its host's encoding, keeping code page bytes out of UTF-8 helpers. */
 static uint32_t name_letter(const char *name, size_t place, size_t *size) {
-    if (DOS_NAMES) { *size = 1; return letter_from_byte((uint8_t)name[place], 437); }
+    if (CP437_NAMES) { *size = 1; return letter_from_byte((uint8_t)name[place], 437); }
     return letter_at(name, strlen(name), place, size);
 }
 
@@ -263,14 +271,14 @@ static int name_columns(const char *name) {
 
 /* Shorten a native filename by letters with the reference's platform-specific ellipsis. */
 static void name_draw(int row, int column, const char *name, int room, int tail, Colors colors) {
-    int count = name_columns(name), mark = DOS_NAMES ? 3 : 1, skip = 0, number = 0, kept = room;
+    int count = name_columns(name), mark = CP437_NAMES ? 3 : 1, skip = 0, number = 0, kept = room;
     size_t place = 0, size;
     if (room <= 0) return;
     if (count > room) {
         if (room < mark) { screen_fill(row, column, room, '.', colors); return; }
         kept -= mark;
         if (tail) {
-            if (DOS_NAMES) screen_write(row, column, "...", 3, colors);
+            if (CP437_NAMES) screen_write(row, column, "...", 3, colors);
             else screen_letter(row, column, 0x2026, colors);
             column += mark;
             skip = count - kept;
@@ -282,7 +290,7 @@ static void name_draw(int row, int column, const char *name, int room, int tail,
         place += size;
     }
     if (count > room && !tail) {
-        if (DOS_NAMES) screen_write(row, column, "...", 3, colors);
+        if (CP437_NAMES) screen_write(row, column, "...", 3, colors);
         else screen_letter(row, column, 0x2026, colors);
     }
 }
@@ -362,7 +370,7 @@ static void entry_draw(const FileBox *box, int side, int number, int is_drawn) {
         screen_fill(row, left + 2, width - 5 < 17 ? width - 5 : 17, 0x2500, colors);
     } else {
         const uint32_t mark = record->kind == ENTRY_UP ? 0x2191 : !strcmp(name, "Home") ? 0x2302 :
-                              record->kind == ENTRY_PLACE ? 0x25CA : (DOS_NAMES ? 0x25A0 : 0x25AA);
+                              record->kind == ENTRY_PLACE ? 0x25CA : (CP437_NAMES ? 0x25A0 : 0x25AA);
         const Colors tint = is_chosen ? colors : color_for(record->kind == ENTRY_UP || record->kind == ENTRY_PLACE ? COLOR_FIELD_ACCENT : COLOR_FIELD_ICON);
         screen_letter(row, left + 2, mark, tint);
         screen_letter(row, left + 3, ' ', colors);
@@ -383,7 +391,7 @@ static void list_draw(const FileBox *box, int side) {
 static size_t previous_letter(const char *name, size_t cursor) {
     if (!cursor) return 0;
     --cursor;
-    if (!DOS_NAMES) while (cursor && ((unsigned char)name[cursor] & 0xC0) == 0x80) --cursor;
+    if (!CP437_NAMES) while (cursor && ((unsigned char)name[cursor] & 0xC0) == 0x80) --cursor;
     return cursor;
 }
 
@@ -396,18 +404,18 @@ static void path_draw(FileBox *box) {
     if (!steps) { name_draw(box->top + 3, box->left + 14, path, box->width - 17, 1, colors); return; }
     while (path[place]) {
         size_t start = place, length;
-        if (path[place] == '/' || (DOS_NAMES && path[place] == '\\')) ++place;
-        else while (path[place] && path[place] != '/' && (!DOS_NAMES || path[place] != '\\')) ++place;
+        if (path[place] == '/' || (DRIVE_PATHS && path[place] == '\\')) ++place;
+        else while (path[place] && path[place] != '/' && (!DRIVE_PATHS || path[place] != '\\')) ++place;
         length = place - start;
         if (used) {
             steps[used++] = ' ';
-            if (DOS_NAMES) steps[used++] = '>';
+            if (CP437_NAMES) steps[used++] = '>';
             else used += put_letter(steps + used, 0x25B8);
             steps[used++] = ' ';
         }
         memcpy(steps + used, path + start, length); used += length;
         /* Separators delimit components but only the root is itself a component. */
-        if (path[place] == '/' || (DOS_NAMES && path[place] == '\\')) ++place;
+        if (path[place] == '/' || (DRIVE_PATHS && path[place] == '\\')) ++place;
     }
     steps[used] = 0;
     name_draw(box->top + 3, box->left + 14, steps, box->width - 17, 1, colors);
@@ -419,7 +427,7 @@ static int name_area_draw(FileBox *box) {
     int column, cursor_column = 0, field_width = box->width - 19;
     size_t first = 0, size, place;
     box->name_first = 0;
-    screen_fill(box->top + 2, box->left + 14, box->width - 17, ' ', color_entry(COLOR_FIELD));
+    screen_fill(box->top + 2, box->left + 14, box->width - 17, ' ', color_for(COLOR_FIELD));
     for (place = 0; place < box->cursor; place += size) { name_letter(box->name, place, &size); ++cursor_column; }
     while (cursor_column >= field_width) {
         name_letter(box->name, first, &size);
@@ -430,7 +438,7 @@ static int name_area_draw(FileBox *box) {
     place = first; column = 0;
     while (box->name[place] && column < field_width) {
         uint32_t letter = name_letter(box->name, place, &size);
-        screen_letter(box->top + 2, box->left + 15 + column++, letter, color_entry(COLOR_FIELD)); place += size;
+        screen_letter(box->top + 2, box->left + 15 + column++, letter, color_for(COLOR_FIELD)); place += size;
     }
     return cursor_column;
 }
@@ -450,7 +458,7 @@ static void type_area_draw(const FileBox *box) {
     for (choice = 0; choice < box->kind->type_count; ++choice) {
         Colors colors = color_for(COLOR_BOX);
         if (box->focus == TYPE_FOCUS && choice == box->type) colors |= LOOK_UNDERLINE << LOOK_SHIFT;
-        screen_letter(box->top + box->list_height + 8, column, choice == box->type ? (DOS_NAMES ? 0x25CF : 0x25C9) : 0x25CB, colors);
+        screen_letter(box->top + box->list_height + 8, column, choice == box->type ? (CP437_NAMES ? 0x25CF : 0x25C9) : 0x25CB, colors);
         screen_letter(box->top + box->list_height + 8, column + 1, ' ', colors);
         screen_write(box->top + box->list_height + 8, column + 2, types[choice], strlen(types[choice]), colors);
         control_place(TYPE_CONTROL + choice, box->top + box->list_height + 8, column, (int)strlen(types[choice]) + 2);
@@ -559,7 +567,7 @@ static void edit_name(FileBox *box, uint32_t key) {
         name_letter(box->name, box->cursor, &size);
         memmove(box->name + box->cursor, box->name + box->cursor + size, length - box->cursor - size + 1);
     } else if (key >= 32 && key < KEY_UP && key != 127) {
-        if (DOS_NAMES) {
+        if (CP437_NAMES) {
             int byte = byte_from_letter(key, 437);
             if (byte < 32) return;
             letter[0] = (char)byte; size = 1;
@@ -573,10 +581,10 @@ static void edit_name(FileBox *box, uint32_t key) {
 
 /* Split an already normalized path, preserving the root and remembering its final name. */
 static void split_path(char *path, char *name) {
-    char *separator = strrchr(path, DOS_NAMES ? '\\' : '/');
+    char *separator = strrchr(path, DRIVE_PATHS ? '\\' : '/');
     if (!separator) { strcpy(name, path); path[0] = 0; return; }
     strcpy(name, separator + 1);
-    if (separator == path || (DOS_NAMES && separator == path + 2)) separator[1] = 0;
+    if (separator == path || (DRIVE_PATHS && separator == path + 2)) separator[1] = 0;
     else *separator = 0;
 }
 

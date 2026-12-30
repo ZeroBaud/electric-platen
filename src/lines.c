@@ -134,6 +134,15 @@ int widest_section(const Document *document) {
     return widest;
 }
 
+int section_whole(const Document *document, uint32_t place) {
+    const Link *end = section_end(document, place);
+    const unsigned format = end ? end->value : last_section(document);
+    const int widest = widest_section(document), columns = (int)section_value(document, format, 17, 1, 1);
+    long whole = width_of_section(document, format, TWIPS_PER_COLUMN);
+    if (columns > 1) whole = whole * columns + (long)cells_from((long)section_value(document, format, 22, 2, 0), TWIPS_PER_COLUMN) * (columns - 1);
+    return whole < widest ? (int)whole : widest;
+}
+
 unsigned section_number(const Document *document, uint32_t place) {
     unsigned found = 1;
     size_t number;
@@ -597,14 +606,71 @@ static void find_end(LineBreaker *breaker, TextLine *line) {
     }
 }
 
+/* Reuses paragraph stretches and decoded formats; lines_begin forgets all after edits.
+   It is here, and not in paper_lines.c, because the screen, paper and the counting of pages all need it for nearly every row: on DOS
+   it must stay in memory, or the parts that are loaded for them would push each other out. */
+const PaperLook *paper_look(LineBreaker *breaker, uint32_t place) {
+    PaperLook *look = &breaker->look;
+    uint32_t until;
+    size_t length;
+    const uint8_t *bytes;
+    if (place >= look->from && place < look->until) return look;
+    unsigned format, shown, number;
+    uint32_t paragraph_until;
+    unsigned paragraph = 0;
+    if (look->until) {
+        for (number = 0; number < 7; ++number) {
+            PaperLook *recent = &breaker->recent_looks[number];
+            if (place >= recent->from && place < recent->until) {
+                PaperLook previous = *look;
+                *look = *recent;
+                *recent = previous;
+                return look;
+            }
+        }
+        breaker->recent_looks[breaker->next_look] = *look;
+        breaker->next_look = (breaker->next_look + 1) % 7;
+    }
+    format = letter_format_at(&breaker->text, place, &until);
+    if (!format && breaker->text.document->shown_sheet) {
+        const TextReader *text = &breaker->text;
+        paragraph = format_of_paragraph(&breaker->text, place);
+        /* Mostly that has just found how far the format holds. */
+        if (place >= text->format_from && place < text->format_until) paragraph_until = text->format_until;
+        else paragraph_format_at(&breaker->text, place, &paragraph_until);
+        if (paragraph_until < until) until = paragraph_until;
+    }
+    shown = shown_letters(breaker->text.document->shown_sheet, format, paragraph);
+    for (number = 0; number < 7; ++number) {
+        const PaperLook *recent = &breaker->recent_looks[number];
+        if (recent->has_properties && recent->shown == shown) {
+            *look = *recent;
+            look->from = place;
+            look->until = until > place ? until : place + 1;
+            return look;
+        }
+    }
+    bytes = format_bytes(LETTER_FORMATS, shown, &length);
+    look->shown = shown;
+    look->has_properties = 1;
+    look->from = place;
+    look->until = until > place ? until : place + 1;
+    look->font = letter_property(bytes, length, FONT_NUMBER);
+    look->half_points = letter_property(bytes, length, SIZE_HALF_POINTS);
+    look->bold = letter_property(bytes, length, BOLD) != 0;
+    look->italic = letter_property(bytes, length, ITALIC) != 0;
+    look->capitals = letter_property(bytes, length, CAPITALS) != 0;
+    look->small_capitals = letter_property(bytes, length, SMALL_CAPITALS) != 0;
+    look->is_hidden = letter_property(bytes, length, HIDDEN) != 0;
+    return look;
+}
+
 /* Measures a displayed letter or field in printer twips. */
 static int32_t printed_letter(LineBreaker *breaker, uint32_t place, int letter) {
-    size_t length;
-    const uint8_t *bytes = letters_shown_at(breaker, place, &length);
-    int font = letter_property(bytes, length, FONT_NUMBER);
-    int size = letter_property(bytes, length, SIZE_HALF_POINTS);
-    int bold = letter_property(bytes, length, BOLD), italic = letter_property(bytes, length, ITALIC);
-    int capitals = letter_property(bytes, length, CAPITALS), small = letter_property(bytes, length, SMALL_CAPITALS);
+    const PaperLook *look = paper_look(breaker, place);
+    int font = look->font, size = look->half_points;
+    int bold = look->bold, italic = look->italic;
+    int capitals = look->capitals, small = look->small_capitals;
     const char *value = field_value(breaker, place, letter);
     int32_t width = 0;
     if (value) {
@@ -657,6 +723,30 @@ static int printed_tab(LineBreaker *breaker, uint32_t place, int32_t column, int
     return (int)(stop > limit ? (limit > column ? limit - column : 1) : stop - column);
 }
 
+/* Goes past the plain letters from a place on that have one look and fit in the room, without looking up each. Returns how many, and
+   adds their widths to `*column`. It gives exactly what printed_letter() would; 0 leaves the next letter to that. */
+static unsigned printed_run(LineBreaker *breaker, uint32_t place, int32_t *column, int32_t room, unsigned *last_space) {
+    const uint8_t *bytes;
+    const uint16_t *widths;
+    const PaperLook *look;
+    uint32_t until, fitting;
+    unsigned count;
+    *last_space = 0;
+    if (*column >= room || room > 32767) return 0;
+    look = paper_look(breaker, place);
+    until = look->until;
+    widths = printer_ready_widths(look->font, look->half_points, look->bold, look->italic,
+        look->capitals, look->small_capitals);
+    /* The letters come last: looking up formats can put something else where they were. */
+    if (!widths || !(bytes = text_run(&breaker->text, place, &count))) return 0;
+    if (until - place < count) count = (unsigned)(until - place);
+    fitting = scan_widths(bytes, widths, count, (unsigned)(room - *column));
+    count = (unsigned)(fitting & 0xFFFF);
+    *column += (int32_t)(fitting >> 16);
+    *last_space = scan_last_space(bytes, count);
+    return count;
+}
+
 /* Chooses a line in twips, leaving its displayed columns in screen cells. */
 static void find_printed_end(LineBreaker *breaker, TextLine *line, int is_first) {
     const Document *document = breaker->text.document;
@@ -678,8 +768,15 @@ static void find_printed_end(LineBreaker *breaker, TextLine *line, int is_first)
     if (column >= room - right) column = room - right - 1;
     room -= right;
     for (;; ++place) {
-        int letter = text_byte(&breaker->text, place);
+        int letter;
         int32_t width;
+        if (!breaker->hides_hidden) {
+            unsigned last_space;
+            const unsigned count = printed_run(breaker, place, &column, room, &last_space);
+            if (last_space) word = place + last_space;
+            place += count;
+        }
+        letter = text_byte(&breaker->text, place);
         if (letter < 0) { end_line(line, place, place, 1); line->final = 1; return; }
         if (letter == LETTER_CR && text_byte(&breaker->text, place + 1) == LETTER_LF) { end_line(line, place, place + 2, 1); return; }
         if (breaker->hides_hidden && screen_leaves_out(breaker, place, letter)) {
@@ -857,7 +954,7 @@ static int rows_for_letters(LineBreaker *breaker, const TextLine *line) {
     for (; place < line->end; place = until > place ? until : place + 1) {
         int size;
         if (breaker->is_paper || breaker->hides_hidden) {
-            const PaperLook *look = breaker->hides_hidden ? screen_look(breaker, place) : paper_look(breaker, place);
+            const PaperLook *look = paper_look(breaker, place);
             until = look->until;
             if (breaker->hides_hidden ? screen_leaves_out(breaker, place, text_byte(&breaker->text, place)) :
                 paper_leaves_out(breaker, place, text_byte(&breaker->text, place))) {

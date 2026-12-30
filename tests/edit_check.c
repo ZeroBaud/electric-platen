@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "on_windows.h"
 
 enum { STEPS = 20000 };
 static uint32_t random_state;

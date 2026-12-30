@@ -77,6 +77,7 @@ struct Sheets {
     SheetSection section;          /* The one looked up last. */
     int has_section;
     Sheet kept[SHEETS_KEPT];
+    SheetNotes first_notes, first_endnotes; /* Repeated frame trials must begin with the same outstanding notes. */
 };
 
 /* The document that is laid out. */
@@ -135,6 +136,7 @@ static void measure_section(const Document *document, uint32_t place, SheetSecti
     fit_columns(section, bytes, unit);
     section->height = within(cells_from(stored_number(bytes, AT_TEXT_HEIGHT), TWIPS_PER_ROW), 1, MOST_PAGE_ROWS);
     section->start = (unsigned)section_setting(bytes, SECTION_SETTINGS, SECTION_START);
+    section->end_notes = (int)section_setting(bytes, SECTION_SETTINGS, SECTION_END_NOTES);
     section->first_number = (uint16_t)section_setting(bytes, SECTION_SETTINGS, SECTION_FIRST_PAGE);
     section->top_margin = cells_from(section_setting(bytes, MARGIN_SETTINGS, MARGIN_TOP), TWIPS_PER_ROW);
     section->paper_height = cells_from(section_setting(bytes, MARGIN_SETTINGS, PAGE_HEIGHT), TWIPS_PER_ROW);
@@ -169,19 +171,6 @@ void sheet_span(const SheetSection *section, int overflow, int *left, int *right
 }
 
 int sheets_overflow(const Sheets *sheets) { return sheets->overflow; }
-
-int widest_sheet(const Document *document) {
-    SheetSection section;
-    uint32_t place = 0;
-    int widest = 1;
-    do {
-        sheet_section(document, place, &section);
-        if (section.whole > widest) widest = section.whole;
-        if (section.until <= place) break;
-        place = section.until;
-    } while (place < document->length);
-    return widest;
-}
 
 const SheetSection *sheets_section(Sheets *sheets, uint32_t place) {
     if (!sheets->has_section || place < sheets->section.from || place >= sheets->section.until)
@@ -423,7 +412,7 @@ static FlowLine line_at(Sheets *sheets, uint32_t start, int wanted) {
         }
     }
     reach = line_reach(sheets, line);
-    if (reach > sheets->seen) sheets->seen = reach;
+    if (reach > sheets->seen && (!sheets->notes || start < document_of(sheets)->main_end)) sheets->seen = reach;
     if (wanted && start < sheets->narrow_from) sheets->narrow_from = start;
     if (wanted && reach > sheets->narrow_until) sheets->narrow_until = reach;
     /* A line in its own width matters here only if it follows one in another width, or else it is on the sheet itself. */
@@ -526,6 +515,11 @@ typedef struct {
     unsigned next_start;           /* How the next section starts. */
     int has_body, bottom;          /* The first row below all text that isn't in a frame. */
     long rows;                     /* Of the text, frames left out. */
+    SheetNotes notes;              /* Notes waiting below this column, in the order of their numbers. */
+    SheetNotes endnotes;           /* Notes flowing after the section while its break waits. */
+    int note_rows;                /* Reserved rows, including the separator; zero leaves the old layout alone. */
+    int continued_notes;          /* A continued note gets a rule as wide as the column. */
+    uint32_t next_number;         /* Lines before the next reference need only one comparison for notes. */
 } Flow;
 
 /* 1 if a row is at or behind a limit in the text. */
@@ -567,6 +561,174 @@ static void next_row(Flow *flow, const FlowLine *line, int part) {
     flow->at.width = 0;
 }
 
+/* Finds a note's words and their end by their order, using the existing links rather than another index. */
+static uint32_t note_text(const Document *document, unsigned wanted, uint32_t *until) {
+    size_t number;
+    unsigned order = 0;
+    uint32_t start = NOWHERE;
+    *until = document->length;
+    for (number = 0; number < document->link_count; ++number) {
+        const Link *link = &document->links[number];
+        if (link->kind != NOTE_TEXT) continue;
+        if (++order == wanted) start = link->place;
+        else if (order > wanted) { *until = link->place; break; }
+    }
+    return start;
+}
+
+/* Whether a note belongs after its section, rather than below its reference's column. */
+static int is_end_note(const Document *document, unsigned wanted) {
+    size_t number;
+    unsigned order = 0;
+    for (number = 0; number < document->link_count; ++number) {
+        const Link *link = &document->links[number];
+        if (link->kind == NOTE_NUMBER && ++order == wanted) {
+            const uint8_t *stored;
+            uint8_t bytes[SECTION_SIZE];
+            size_t length;
+            section_around(document, link->place, &stored, &length);
+            section_expand(bytes, stored, length);
+            return (int)section_setting(bytes, SECTION_SETTINGS, SECTION_END_NOTES);
+        }
+    }
+    return 0;
+}
+
+/* Finds a note's reference without keeping an entry for each note. */
+static uint32_t note_reference(const Document *document, unsigned wanted) {
+    size_t number;
+    unsigned order = 0;
+    for (number = 0; number < document->link_count; ++number)
+        if (document->links[number].kind == NOTE_NUMBER && ++order == wanted) return document->links[number].place;
+    return 0;
+}
+
+/* The last note number in a body line, or zero when the line has none. */
+static unsigned line_notes(const Document *document, const FlowLine *line) {
+    size_t low = 0, high = document->link_count, number;
+    unsigned order = 0, found = 0;
+    while (low < high) {
+        const size_t middle = low + (high - low) / 2;
+        if (document->links[middle].place < line->start) low = middle + 1; else high = middle;
+    }
+    for (number = low; number < document->link_count && document->links[number].place < line->next; ++number)
+        if (document->links[number].kind == NOTE_NUMBER) found = (unsigned)(number + 1);
+    if (!found) return 0;
+    for (number = 0; number < found; ++number) order += document->links[number].kind == NOTE_NUMBER;
+    return order;
+}
+
+/* Finds the next reference once, so lines without one do not search the links. */
+static uint32_t next_note_number(const Document *document, uint32_t from) {
+    size_t low = 0, high = document->link_count;
+    while (low < high) {
+        const size_t middle = low + (high - low) / 2;
+        if (document->links[middle].place < from) low = middle + 1; else high = middle;
+    }
+    for (; low < document->link_count; ++low)
+        if (document->links[low].kind == NOTE_NUMBER) return document->links[low].place;
+    return NOWHERE;
+}
+
+/* Gets the next row of a note, suppressing the old separator at the document's end. */
+static int note_row(Flow *flow, SheetNotes *notes, FlowLine *line, int *part) {
+    const Document *document = document_of(flow->sheets);
+    while (notes->next <= notes->until) {
+        uint32_t until;
+        const uint32_t start = note_text(document, notes->next, &until);
+        if (!notes->is_endnotes && is_end_note(document, notes->next)) {
+            ++notes->next;
+            notes->at.start = 0;
+            continue;
+        }
+        if (!notes->at.start) { notes->at.start = start; notes->at.part = FIRST_ROW; }
+        if (start == NOWHERE || notes->at.start == NOWHERE || notes->at.start >= until) {
+            ++notes->next;
+            notes->at.start = 0;
+            continue;
+        }
+        *line = line_at(flow->sheets, notes->at.start, flow->section.width);
+        if (line->flags & HAS_NOTES_RULE) { --line->above; line->flags &= ~HAS_NOTES_RULE; }
+        *part = notes->at.part == FIRST_ROW ? -(int)line->above : notes->at.part;
+        return !flow->sheets->is_stopped;
+    }
+    return 0;
+}
+
+/* Advances only the small note cursor, so trials and saved sheet starts have the same continuation. */
+static void advance_note(SheetNotes *notes, const FlowLine *line, int part) {
+    if (part < line->below) { notes->at.part = (int16_t)(part + 1); notes->at.width = line->width; }
+    else { notes->at.start = line->next; notes->at.part = FIRST_ROW; notes->at.width = 0; }
+}
+
+/* Counts no more than the available rows, and says which note's first text row fits there. */
+static int measure_notes(Flow *flow, SheetNotes notes, int room, unsigned *first_fits) {
+    FlowLine line;
+    int part, rows = 0;
+    *first_fits = 0;
+    while (rows < room && note_row(flow, &notes, &line, &part)) {
+        if (!part) *first_fits = notes.next;
+        ++rows;
+        advance_note(&notes, &line, part);
+    }
+    return rows;
+}
+
+/* Reserves the notes already on their way from an earlier column; these may occupy the whole column. */
+static void reserve_notes(Flow *flow) {
+    unsigned first;
+    const int rule = flow->height > 1;
+    const int rows = measure_notes(flow, flow->notes, larger(flow->height - rule, 0), &first);
+    flow->note_rows = rows ? rows + rule : 0;
+}
+
+/* Puts the reserved notes at the foot, leaving unused room between the body and their rule. */
+static void finish_notes(Flow *flow) {
+    FlowLine line;
+    int part, row = flow->top + flow->height - flow->note_rows;
+    const int left = SHEET_EDGE + flow->column * (flow->section.width + flow->section.gap);
+    if (!note_row(flow, &flow->notes, &line, &part) || !flow->note_rows) { flow->note_rows = 0; return; }
+    if (flow->height > 1) {
+        put_piece(flow, &line, part ? part : -1, row++, left, flow->continued_notes ? flow->section.width :
+            smaller(flow->section.width, 2880 / flow->sheets->breaker.unit), 0);
+        if (!flow->is_trial && !flow->sheets->has_failed) {
+            SheetPiece *rule = &flow->sheet->pieces[flow->sheet->count - 1];
+            rule->kind = ROW_NOTES_RULE;
+            rule->flags = 0;
+        }
+    }
+    while (row < flow->top + flow->height && note_row(flow, &flow->notes, &line, &part)) {
+        put_piece(flow, &line, part, row++, left, line.width, 0);
+        advance_note(&flow->notes, &line, part);
+    }
+    /* Pass a completed note's end now, even when the last row exactly filled the column. */
+    note_row(flow, &flow->notes, &line, &part);
+    flow->note_rows = 0;
+    flow->bottom = larger(flow->bottom, row);
+    flow->continued_notes = flow->notes.next <= flow->notes.until;
+}
+
+/* Admits a body line only when the first text row of each of its notes fits beside it. */
+static int admit_notes(Flow *flow, const FlowLine *line) {
+    SheetNotes notes = flow->notes;
+    unsigned first, until;
+    int rows, room;
+    if (line->next <= flow->next_number) return 1;
+    until = line_notes(document_of(flow->sheets), line);
+    if (flow->section.end_notes || until <= notes.until) {
+        flow->next_number = next_note_number(document_of(flow->sheets), line->next);
+        return 1;
+    }
+    notes.until = until;
+    room = flow->top + flow->height - flow->row - 2; /* One body row and the rule. */
+    rows = measure_notes(flow, notes, larger(room, 0), &first);
+    if (first < until && flow->height > 2 && (flow->row > flow->top || flow->notes.next <= flow->notes.until)) return 0;
+    flow->notes = notes;
+    flow->note_rows = rows ? rows + 1 : 0;
+    flow->next_number = next_note_number(document_of(flow->sheets), line->next);
+    return 1;
+}
+
 /* The widest stretch of a row in a column that no frame covers. */
 static void find_free(Flow *flow, int row, int column) {
     const SheetSection *section = &flow->section;
@@ -593,6 +755,21 @@ static void find_free(Flow *flow, int row, int column) {
 
 /* Finds the next row with room for text, in this column or a later one. Returns 0 if the band is full. */
 static int find_row(Flow *flow) {
+    if (flow->sheets->notes) {
+        while (flow->column < flow->last_column) {
+            if (flow->row < flow->top + flow->height - flow->note_rows) {
+                find_free(flow, flow->row, flow->column);
+                if (flow->free_width) return 1;
+                ++flow->row;
+                continue;
+            }
+            finish_notes(flow);
+            ++flow->column;
+            flow->row = flow->top;
+            if (flow->column < flow->last_column) reserve_notes(flow);
+        }
+        return 0;
+    }
     /* With no frames a positive-height band has no holes. Only crossing its
        bottom can change the column; the normal loop makes the same advance. */
     if (!flow->frame_count && flow->height > 0) {
@@ -608,6 +785,49 @@ static int find_row(Flow *flow) {
             if (flow->free_width) return 1;
         }
     return 0;
+}
+
+/* Flows this section's end notes before advancing past its last line or section break. */
+static int place_endnotes(Flow *flow) {
+    const Document *document = document_of(flow->sheets);
+    SheetNotes *notes = &flow->endnotes;
+    unsigned order = 0, first = 0, last = 0;
+    size_t number;
+    FlowLine line;
+    int part;
+    if (!flow->section.end_notes) return 1;
+    for (number = 0; number < document->link_count; ++number) {
+        const Link *link = &document->links[number];
+        if (link->kind != NOTE_NUMBER) continue;
+        ++order;
+        if (link->place < flow->section.from || link->place >= flow->section.until) continue;
+        if (!first) first = order;
+        last = order;
+    }
+    if (last > notes->until) {
+        memset(notes, 0, sizeof *notes);
+        notes->next = first;
+        notes->until = last;
+        notes->is_endnotes = notes->needs_rule = 1;
+    }
+    while (note_row(flow, notes, &line, &part)) {
+        if (!find_row(flow)) return 0;
+        if (notes->needs_rule) {
+            put_piece(flow, &line, -1, flow->row++, flow->free_left, smaller(flow->section.width, 2880 / flow->sheets->breaker.unit), 0);
+            if (!flow->is_trial && !flow->sheets->has_failed) {
+                SheetPiece *rule = &flow->sheet->pieces[flow->sheet->count - 1];
+                rule->kind = ROW_NOTES_RULE;
+                rule->flags = 0;
+            }
+            notes->needs_rule = 0;
+            continue;
+        }
+        put_piece(flow, &line, part, flow->row++, flow->free_left, line.width, 0);
+        flow->has_body = 1;
+        flow->bottom = larger(flow->bottom, flow->row);
+        advance_note(notes, &line, part);
+    }
+    return 1;
 }
 
 /* The number of a line's first row: those of space above the text count below 0. */
@@ -674,14 +894,16 @@ static void keep_together(Flow *flow, const FlowLine *line, int part) {
     const int rows = rows_together(flow, *line, part, &end), next = flow->column + 1;
     if (rows > 1) flow->has_kept = 1;
     if (!flow->frame_count) {
-        if (rows <= flow->top + flow->height - flow->row) return;
+        if (rows <= flow->top + flow->height - flow->note_rows - flow->row) return;
     } else {
         if (is_reached(&end, &flow->limit)) end = flow->limit;
         if (kept_rows_fit(flow, &end, flow->column, flow->row)) return;
         if (next < flow->section.count && !kept_rows_fit(flow, &end, next, flow->top)) return;
     }
+    if (flow->sheets->notes) finish_notes(flow);
     flow->column = next;
     flow->row = flow->top;
+    if (flow->sheets->notes && next < flow->last_column) reserve_notes(flow);
 }
 
 /* The number of the frame that has a place, or -1. */
@@ -730,7 +952,8 @@ static void place_break(Flow *flow, const FlowLine *line) {
         is_fixed = 1;
     }
     if (!is_fixed && flow->row >= flow->top + flow->height && flow->column + 1 < flow->section.count) { ++flow->column; flow->row = flow->top; }
-    put_piece(flow, line, 0, flow->row, SHEET_EDGE + flow->column * (flow->section.width + flow->section.gap), flow->section.width, 0);
+    put_piece(flow, line, 0, flow->sheets->notes ? smaller(flow->row, flow->top + flow->height - 1) : flow->row,
+        SHEET_EDGE + flow->column * (flow->section.width + flow->section.gap), flow->section.width, 0);
     ++flow->row;
     ++flow->rows;
     if (!(line->flags & IS_POSITIONED)) flow->bottom = larger(flow->bottom, flow->row);
@@ -807,7 +1030,7 @@ static void place_body(Flow *flow, FlowLine *line, int part) {
 }
 
 /* Places rows until the band is full, a break comes, or the text ends. */
-static void run_flow(Flow *flow) {
+static void run_plain_flow(Flow *flow) {
     while (!is_reached(&flow->at, &flow->limit)) {
         FlowLine line = line_at(flow->sheets, flow->at.start, flow->at.part == FIRST_ROW ? 0 : flow->at.width);
         const int part = flow->at.part == FIRST_ROW ? first_part(&line) : flow->at.part;
@@ -852,6 +1075,69 @@ static void run_flow(Flow *flow) {
     if (flow->at.start == NOWHERE) flow->is_complete = 1;
 }
 
+/* Fills a column while reserving its notes, or resumes notes that came from the sheet before. */
+static void run_noted_flow(Flow *flow) {
+    while (!is_reached(&flow->at, &flow->limit)) {
+        if (flow->sheets->notes && flow->at.start >= document_of(flow->sheets)->main_end) {
+            if (!place_endnotes(flow)) break;
+            flow->at.start = NOWHERE;
+            break;
+        }
+        FlowLine line = line_at(flow->sheets, flow->at.start, flow->at.part == FIRST_ROW ? 0 : flow->at.width);
+        const int part = flow->at.part == FIRST_ROW ? first_part(&line) : flow->at.part;
+        int is_break, frame;
+        is_break = (line.flags & IS_BREAK) && !part;
+        frame = flow->frame_count ? frame_at(flow, line.start) : -1;
+        if ((line.flags & IS_RUNNING) && !is_break) {
+            if (flow->sheets->notes && !part && !admit_notes(flow, &line)) {
+                flow->row = flow->top + flow->height;
+                if (!find_row(flow)) break;
+                continue;
+            }
+            if (!part) put_piece(flow, &line, part, 0, SHEET_EDGE, line.width, PIECE_IS_SOURCE);
+            next_row(flow, &line, part);
+            continue;
+        }
+        if (is_break) {
+            if (flow->sheets->notes && (line.flags & ENDS_SECTION) && !place_endnotes(flow)) break;
+            place_break(flow, &line); break;
+        }
+        if (frame >= 0) {
+            if (flow->sheets->notes && !part && !admit_notes(flow, &line)) {
+                flow->row = flow->top + flow->height;
+                if (!find_row(flow)) break;
+                continue;
+            }
+            if (!place_in_frame(flow, &line, part, frame)) break;
+            continue;
+        }
+        if (!find_row(flow)) break;
+        if (!flow->ignores_keeps && (begins_kept(&line, part) || ((line.flags & KEEPS_NEXT) && part == line.below))) {
+            keep_together(flow, &line, part);
+            if (!find_row(flow)) break;
+        }
+        fit_box(flow, &line, part);
+        if (flow->sheets->notes && !part && !admit_notes(flow, &line)) {
+            flow->row = flow->top + flow->height;
+            continue;
+        }
+        place_body(flow, &line, part);
+    }
+    if (flow->sheets->notes) {
+        if (flow->column < flow->last_column) finish_notes(flow);
+        if (flow->at.start == NOWHERE && flow->notes.next <= flow->notes.until) {
+            flow->at.start = document_of(flow->sheets)->main_end;
+            flow->ends_page = 1;
+        }
+    }
+    if (flow->at.start == NOWHERE) flow->is_complete = 1;
+}
+
+/* Documents without notes keep their original flow, including its ordinary-line fast path. */
+static void run_flow(Flow *flow) {
+    if (flow->sheets->notes) run_noted_flow(flow); else run_plain_flow(flow);
+}
+
 /* ---- Bands ---- */
 
 /* Begins a flow at the sheet's next row of text. */
@@ -870,6 +1156,13 @@ static void begin_flow(Flow *flow, Sheets *sheets, Sheet *sheet, const FlowPlace
     flow->limit = *limit;
     flow->frame = -1;
     flow->band_start = flow->at.start;
+    flow->notes = sheet->after.notes;
+    flow->endnotes = sheet->after.endnotes;
+    if (sheets->notes) {
+        flow->next_number = next_note_number(document_of(sheets), flow->at.start);
+        flow->continued_notes = flow->notes.next <= flow->notes.until;
+        reserve_notes(flow);
+    }
 }
 
 /* 1 if a frame that belongs to text elsewhere narrows some rows of a band only partly; else counts its free rows. */
@@ -895,6 +1188,7 @@ static int counted_height(Flow *flow) {
     FlowPlace at = flow->at;
     long rows = 0;
     int number, height = 0, has_break = 0;
+    if (flow->sheets->notes) return 0; /* Notes need the reservations made by the real flow. */
     while (!has_break && at.start != NOWHERE) {
         FlowLine line;
         if (is_reached(&at, &flow->limit)) return 0;
@@ -940,6 +1234,8 @@ static void fill_band(Flow *flow) {
     }
     *flow = begin;
     run_flow(flow);
+    if (flow->sheets->notes && (flow->notes.until != begin.notes.until || begin.notes.next <= begin.notes.until ||
+        flow->endnotes.until != begin.endnotes.until || begin.endnotes.next <= begin.endnotes.until)) return;
     if (columns == 1 || !flow->is_complete || flow->ends_page || flow->forced_column || flow->has_kept || flow->next_start) return;
     if (!flow->frame_count && begin.at.part == FIRST_ROW) shortest = longest = within((int)((flow->rows + columns - 1) / columns), 1, longest);
     for (shortest = larger(shortest, 1); shortest < longest; ) {
@@ -958,6 +1254,8 @@ static void compose_sections(Sheets *sheets, Sheet *sheet, const FlowPlace *firs
     int top = sheet->body_top, column = 0;
     Flow flow;
     sheet->after.first = *first;
+    sheet->after.notes = sheets->first_notes;
+    sheet->after.endnotes = sheets->first_endnotes;
     sheet->after.starts_section = sheet->after.is_empty = 0;
     sheet->count = 0;
     sheets->found_count = 0;
@@ -968,6 +1266,8 @@ static void compose_sections(Sheets *sheets, Sheet *sheet, const FlowPlace *firs
         begin_flow(&flow, sheets, sheet, limit, top, column, room);
         fill_band(&flow);
         sheet->after.first = flow.at;
+        sheet->after.notes = flow.notes;
+        sheet->after.endnotes = flow.endnotes;
         sheet->after.starts_section = flow.is_complete && flow.at.start != NOWHERE;
         if (flow.ends_page || !flow.is_complete || flow.next_start >= 2) break;
         if (flow.next_start == 1) column = flow.column + 1;
@@ -1257,6 +1557,8 @@ static void compose_sheet(Sheets *sheets, Sheet *sheet, unsigned index, SheetPoi
     sheet->height = sheet->body_height = sheet->section.height;
     sheet->body_top = 1;
     sheet->after = point;
+    sheets->first_notes = point.notes;
+    sheets->first_endnotes = point.endnotes;
     if (point.is_empty) { /* Nothing is printed on it, and the section still begins. */
         sheet->section.number_place = 0;
         begin_next_sheet(sheets, sheet);
@@ -1333,7 +1635,8 @@ static void add_point(Sheets *sheets, unsigned index, const SheetPoint *point) {
     size_t number;
     if (index % sheets->every) return;
     number = index / sheets->every;
-    if (number == MOST_POINTS) {
+    /* A larger point with note cursors must still fit in the allotted scratch pages. */
+    if (number == MOST_POINTS || number == MOST_POINT_PAGES * (STORE_PAGE / sizeof *point)) {
         thin_out(sheets);
         if (index % sheets->every) return;
         number = index / sheets->every;
@@ -1355,7 +1658,8 @@ static int meets_old_sheets(const Sheets *sheets, unsigned index, const SheetPoi
     const SheetPoint *old;
     if (index % sheets->every || index / sheets->every >= sheets->stored) return 0;
     old = &sheets->points[index / sheets->every];
-    return is_same_place(&old->first, &point->first) && old->top == point->top && old->number == point->number &&
+    return is_same_place(&old->first, &point->first) && !memcmp(&old->notes, &point->notes, sizeof old->notes) &&
+        !memcmp(&old->endnotes, &point->endnotes, sizeof old->endnotes) && old->top == point->top && old->number == point->number &&
         old->starts_section == point->starts_section && old->is_empty == point->is_empty;
 }
 
@@ -1433,6 +1737,9 @@ const Sheet *sheet_get_stoppable(Sheets *sheets, unsigned index, int (*must_stop
     sheets->is_stopped = 0;
     return sheet;
 }
+
+void sheets_watch(Sheets *sheets, int (*must_stop)(void)) { sheets->must_stop = must_stop; }
+int sheets_stopped(const Sheets *sheets) { return sheets->is_stopped; }
 
 /* Changes to the other list of lines, or back. */
 static void change_lines(Sheets *sheets) {
@@ -1517,13 +1824,40 @@ static const SheetPiece *find_piece(const Sheet *sheet, uint32_t place) {
     size_t number;
     for (number = 0; number < sheet->count; ++number) {
         const SheetPiece *piece = &sheet->pieces[number];
-        if ((piece->flags & PIECE_IS_COPY) || piece->start > place) break;
-        if (piece->flags & PIECE_HAS_TEXT) best = piece;
+        if ((piece->flags & PIECE_IS_COPY) || piece->start > place) continue;
+        if ((piece->flags & PIECE_HAS_TEXT) && (!best || piece->start > best->start)) best = piece;
     }
     return best;
 }
 
 const Sheet *sheet_with(Sheets *sheets, uint32_t place, const SheetPiece **piece) {
+    if (sheets->notes && place >= document_of(sheets)->main_end) {
+        const Document *document = document_of(sheets);
+        size_t link;
+        unsigned index, order = 0;
+        uint32_t reference;
+        const SheetPiece *number_piece;
+        const Sheet *number_sheet;
+        for (link = 0; link < document->link_count && document->links[link].place <= place; ++link)
+            order += document->links[link].kind == NOTE_TEXT;
+        reference = note_reference(document, order);
+        number_sheet = reference < document->main_end ? sheet_with(sheets, reference, &number_piece) : NULL;
+        for (index = number_sheet ? number_sheet->index : 0; ; ++index) {
+            const Sheet *sheet = sheet_get(sheets, index);
+            size_t number;
+            *piece = NULL;
+            if (!sheet) return NULL;
+            for (number = 0; number < sheet->count; ++number) {
+                const SheetPiece *candidate = &sheet->pieces[number];
+                uint32_t next;
+                unsigned format;
+                if (!(candidate->flags & PIECE_HAS_TEXT) || (candidate->flags & PIECE_IS_COPY) ||
+                    candidate->start < document_of(sheets)->main_end || candidate->start > place) continue;
+                piece_facts(sheets, sheet, candidate, &next, &format);
+                if (next > place) { *piece = candidate; return sheet; }
+            }
+        }
+    }
     unsigned index = known_before(sheets, place, 0);
     const Sheet *sheet = sheet_get(sheets, index);
     while (sheet && sheet->after.first.start <= place) {
@@ -1630,6 +1964,8 @@ static Sheets *begin_sheets(const Document *document, int unit) {
     memset(sheets, 0, sizeof *sheets);
     memset(&first, 0, sizeof first);
     first.first.part = FIRST_ROW;
+    first.notes.next = 1;
+    first.endnotes.next = 1;
     first.starts_section = 1;
     sheets->every = 1;
     sheets->lines = memory_resize(NULL, LINES_KEPT * sizeof *sheets->lines);
@@ -1902,6 +2238,25 @@ static int move_only(Sheets *sheets, uint32_t from, uint32_t old_end, uint32_t a
     return ALL_MOVED;
 }
 
+/* Moves one place along behind an edit; 0 means that its note hasn't begun. */
+static void move_note(SheetNotes *notes, uint32_t old_end, uint32_t added) {
+    if (notes->at.start && notes->at.start != NOWHERE && notes->at.start >= old_end) notes->at.start += added;
+}
+
+/* Moves the places where unfinished notes go on, after an edit in the body before them. The kept sheets' own are needed too, since
+   a sheet can stay as it is. */
+static void move_notes(Sheets *sheets, uint32_t old_end, uint32_t added) {
+    size_t number;
+    for (number = 0; number < sheets->stored; ++number) {
+        move_note(&sheets->points[number].notes, old_end, added);
+        move_note(&sheets->points[number].endnotes, old_end, added);
+    }
+    for (number = 0; number < SHEETS_KEPT; ++number) {
+        move_note(&sheets->kept[number].after.notes, old_end, added);
+        move_note(&sheets->kept[number].after.endnotes, old_end, added);
+    }
+}
+
 void sheets_edited(Sheets *sheets, uint32_t from, uint32_t behind) {
     const Document *document = document_of(sheets);
     const uint32_t old_end = sheets->length - behind, added = document->length - sheets->length;
@@ -1912,6 +2267,47 @@ void sheets_edited(Sheets *sheets, uint32_t from, uint32_t behind) {
     int is_changed = 1, changes_section, is_line_moved = 0;
     begin_lines(sheets, document, sheets->breaker.is_paper ? sheets->breaker.unit : 0);
     sheets->are_others_old = 1;
+    /* Letters in the body only push the words of the notes along; all else about notes stays as it is. */
+    if (notes && notes == sheets->notes && from <= document->main_end && behind >= document->length - document->main_end)
+        move_notes(sheets, old_end, added);
+    else if (notes || sheets->notes) {
+        SheetPoint first;
+        if (notes == sheets->notes && from > document->main_end) {
+            unsigned order = 0;
+            uint32_t reference = 0;
+            for (number = 0; number < document->link_count; ++number) {
+                const Link *link = &document->links[number];
+                if (link->kind != NOTE_TEXT) continue;
+                if (link->place > from) break;
+                ++order;
+            }
+            if (order) reference = note_reference(document, order);
+            index = unchanged_before(sheets, reference);
+            sheets->known = index + 1;
+            sheets->stored = index / sheets->every + 1;
+            sheets->is_settled = 0;
+            forget_lines(sheets);
+            for (number = 0; number < SHEETS_KEPT; ++number)
+                if (sheets->kept[number].index >= index) sheets->kept[number].is_known = 0;
+            return;
+        }
+        memset(&first, 0, sizeof first);
+        first.first.part = FIRST_ROW;
+        first.notes.next = 1;
+        first.endnotes.next = 1;
+        first.starts_section = 1;
+        if (sheets->breaker.is_paper) first.first.start = paper_paragraph(&sheets->breaker, 0);
+        else if (sheets->breaker.hides_hidden) first.first.start = screen_paragraph(&sheets->breaker, 0);
+        if (first.first.start == NOWHERE) first.first.start = 0;
+        sheets->points[0] = first;
+        sheets->known = sheets->total = sheets->stored = 1;
+        sheets->mark_count = 0;
+        sheets->marked = 0;
+        sheets->is_settled = 0;
+        forget_lines(sheets);
+        for (number = 0; number < SHEETS_KEPT; ++number) sheets->kept[number].is_known = 0;
+        return;
+    }
     if (section_ends == sheets->section_ends && notes == sheets->notes) {
         const int result = move_only(sheets, from, old_end, added, behind);
         if (result == ALL_MOVED) return;
@@ -1966,6 +2362,17 @@ static uint32_t sum_of_settings(const Document *document) {
     return sum;
 }
 
+/* Checks note positions as well as settings when no recorded edit explains their movement. */
+static uint32_t sum_of_notes(const Document *document) {
+    uint32_t sum = 0;
+    size_t number;
+    for (number = 0; number < document->link_count; ++number) {
+        const Link *link = &document->links[number];
+        if (link->kind == NOTE_NUMBER || link->kind == NOTE_TEXT) sum = sum * 31 + link->place;
+    }
+    return sum;
+}
+
 /* The day of the year. */
 static int present_day(void) {
     const time_t now = time(NULL);
@@ -1976,7 +2383,8 @@ static int present_day(void) {
 /* 1 if what was kept can still be used, after its edits are followed. */
 static int is_still_good(const KeptSheets *kept, const Document *document, int unit) {
     return kept->is_valid && kept->unit == unit && !strcmp(kept->printer, printer_file()) && (kept->has_edits || kept->length == document->length) &&
-        (!kept->clock_fields || kept->day == present_day()) && kept->sum == sum_of_settings(document);
+        (!kept->clock_fields || kept->day == present_day()) && kept->sum == sum_of_settings(document) &&
+        (kept->has_edits || kept->note_sum == sum_of_notes(document));
 }
 
 /* Writes a list to pages of the scratch file, as many items to each as fit whole. Pages that are right already stay as they
@@ -2073,6 +2481,7 @@ void sheets_keep(Sheets *sheets, KeptSheets *kept) {
     if (kept->clock_fields) kept->day = present_day();
     kept->length = document->length;
     kept->sum = sum_of_settings(document);
+    kept->note_sum = sum_of_notes(document);
     kept->known = sheets->known;
     kept->every = sheets->every;
     kept->total = sheets->total;

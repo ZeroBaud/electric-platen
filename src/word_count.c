@@ -101,7 +101,7 @@ static int show_progress(Counting *counting, int pages) {
    non-whitespace content count; line/column breaks split words, while paragraph/page breaks also end paragraphs.
    The ends of a selection bound its words and paragraphs. Note text is counted separately from the main text. */
 static void count_bytes(Count *count, const uint8_t *bytes, unsigned length, const uint8_t *kinds) {
-    /* A store run is at most 512 bytes: native-word subtotals avoid 32-bit work for every byte on an 8088. */
+    /* A store run is at most 512 bytes: native-word subtotals avoid 32-bit work for every byte on DOS. */
     unsigned words = 0, letters = 0, spaces = 0, paragraphs = 0;
     int in_word = count->in_word, in_paragraph = count->in_paragraph;
     for (; length; --length, ++bytes) {

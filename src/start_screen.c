@@ -65,8 +65,8 @@ static void draw_box(int clears_screen) {
     draw_frame_row(top + BOX_HEIGHT - 1, left, 0x255A, 0x2550, 0x255D);
     for (number = 0; number < PAPER_LINES; ++number) {
         const int column = left + (BOX_WIDTH - PAPER_WIDTH) / 2;
-        screen_fill(top + PAPER_ROW + number, column, PAPER_WIDTH, ' ', color_solid(COLOR_FIELD));
-        write_centered(top + PAPER_ROW + number, column, PAPER_WIDTH, paper[number], color_solid(COLOR_FIELD));
+        screen_fill(top + PAPER_ROW + number, column, PAPER_WIDTH, ' ', color_for(COLOR_FIELD));
+        write_centered(top + PAPER_ROW + number, column, PAPER_WIDTH, paper[number], color_for(COLOR_FIELD));
     }
     screen_cursor(-1, 0);
     screen_show();

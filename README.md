@@ -5,9 +5,9 @@ saves Word for DOS (`.DOC`) documents and plain text.
 
 ![The screen: a newsletter in three columns, in Layout view](docs/pictures/layout.png)
 
-**[User's manual](docs/manual.md)** · **[Example documents](demos/README.md)** · **[Changes](CHANGELOG.md)** · **[What is planned](https://github.com/users/ZeroBaud/projects/5)**
+**[User's manual](docs/manual.md)** · **[Example documents](demos)** · **[Changes](CHANGELOG.md)** · **[What is planned](https://github.com/users/ZeroBaud/projects/5)**
 
-> Version 0.6.4. It doesn't print on paper yet, but it saves the pages as PDF.
+> Version 0.6.4. On paper it prints only plain text yet, and only on DOS, but it saves the pages as PDF.
 
 ## What it does
 
@@ -21,36 +21,30 @@ Do you have old Word for DOS files? Electric Platen opens, edits and saves Word 
 - **Style sheets:** use Word's own `.STY` files, or make your own.
 - **Inserts** footnotes, annotations, bookmarks, page numbers, pictures, whole files, an index and a table of contents.
 - **Finds and replaces** text, and undoes as many steps as you like.
-- **Handles long documents:** a book of 165 pages is no trouble on a PC with 384 KB of memory.
+- **Handles long documents:** a book of 165 pages is no trouble on an old 386 with 640 KB of memory.
 - **Shows the printed pages** in Print Preview, with real letters and pictures where the screen can, and **saves them as a PDF file.**
+- **Prints plain text,** which almost any older printer takes: to a parallel or serial port on DOS, or to a file.
 
 ![The same newsletter in Print Preview, with its picture](docs/pictures/preview.png)
 
-Still to come: printing on paper. Commands that aren't ready are grey in the menus.
+Still to come: printing with the printer's own fonts, and to today's printers. Commands that aren't ready are grey in the menus.
 
 ## What you need
 
 | System | Needs |
 |---|---|
-| MS-DOS | Any PC from the 8088 on, with 384 KB of memory. Real pages in Print Preview need a 386 and VGA. A mouse is optional. Copy `EP.EXE` and you are done; the folders `printers` and `fonts` beside it add more fonts and the pictures in Print Preview |
+| MS-DOS | A 386 or newer with a VGA card and 640 KB of memory. A mouse is optional. Copy `EP.EXE` and you are done; the folders `printers` and `fonts` beside it add more fonts and the pictures in Print Preview |
 | Linux | A terminal of at least 80 columns by 25 rows. It works over SSH too. Print Preview shows real pages only in [some terminals](docs/manual.md#real-pages-in-a-linux-terminal), such as foot; others show them as text |
 | Windows | Not ready yet |
 
 ### On old PCs
 
-It runs on every PC from the 8088 on, and suits its looks to the graphics card. The same menu on three of them:
+![The File menu on a VGA card, in color](docs/pictures/vga.png)
 
-| VGA | CGA | Hercules |
-|---|---|---|
-| ![The File menu on a VGA card, in color](docs/pictures/vga.png) | ![The File menu on a CGA card, in its 16 fixed colors](docs/pictures/cga.png) | ![The File menu on a Hercules card, in green on black, with underlined shortcut letters](docs/pictures/hercules.png) |
+A PC with an 8088, 8086 or 286, or with a CGA, EGA, MDA or Hercules card, is too small for this version. The last one that runs on them is 0.6.4; a separate version for them is being made.
 
-- **8088 and 8086:** Draft view keeps up with your typing. Layout view works but is slow, and so is Print Preview of a long document.
-- **CGA:** no "snow" while the screen changes.
-- **MDA and Hercules:** shortcut letters are bright and underlined, and what is chosen stands on a light bar.
-- **386 with VGA:** Print Preview shows real pages. Others show them as text.
-
-On DOS it has been tried only in the DOSBox-X emulator so far, not on a real PC.
-If you try it on one, please [tell us how it went](https://github.com/ZeroBaud/electric-platen/issues).
+On DOS it is tested in the DOSBox-X emulator, and it runs on one real PC so far, a 486DX2/66.
+If you try it on another, please [tell us how it went](https://github.com/ZeroBaud/electric-platen/issues).
 
 **Keep a copy of documents that matter to you.** Saving also keeps the previous version, with the ending `.BAK`.
 
@@ -77,13 +71,13 @@ On Linux you need a C compiler, `make` and ncurses:
 
 ```
 make
-build/ep demos/NEWSLET.DOC
+build/bin/linux/ep demos/NEWSLET.DOC
 ```
 
 For DOS you also need [Open Watcom](https://github.com/open-watcom/open-watcom-v2) 2.0 in `/opt/watcom`:
 
 ```
-make dos                # makes build/dos/EP.EXE
+make dos                # makes build/bin/dos/EP.EXE
 ```
 
 ## First steps

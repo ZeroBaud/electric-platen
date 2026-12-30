@@ -109,9 +109,6 @@ static void load_palette(void) {
 static const char *mode_name(unsigned mode) {
     return mode == 0x10 ? "640x350x16" : mode == 0x12 ? "640x480x16" : mode == 0x101 ? "640x480x256" : mode == 0x103 ? "800x600x256" : "1024x768x256";
 }
-/* 1 if there is a VGA card: only its BIOS answers this call. */
-static int has_vga(void) { return (video_call(0x1A00, 0, 0, 0) & 255) == 0x1A; }
-
 /* 1 if the card has a VESA mode with 256 colors whose memory is reached through a window of at most 64 KB. */
 static int can_use(unsigned mode) {
     if (!mode_answer(mode) || (mode_word(0) & 0x11) != 0x11 || mode_info[24] != 1 || mode_info[25] != 8 || mode_info[27] != 4) return 0;
@@ -120,7 +117,6 @@ static int can_use(unsigned mode) {
 }
 const char *graphic_mode(int number) {
     unsigned mode;
-    if (!dos_has_386() || !has_vga()) return NULL;
     if (number < 2) return mode_name(number ? 0x12 : 0x10);
     for (mode = 0x101; mode <= 0x105; mode += 2) if (can_use(mode) && number-- == 2) return mode_name(mode);
     return NULL;
@@ -132,8 +128,6 @@ int graphic_open(const char *mode, const char **reason) {
     union REGS registers;
     *reason = NULL;
     if (opened) return 1;
-    if (!dos_has_386()) { *reason = "real pages need a 386"; return 0; }
-    if (!has_vga()) { *reason = "this video card needs VGA graphics"; return 0; }
     if (mode && !strcmp(mode, "640x350x16")) chosen = 0x10;
     for (candidate = 0x101; candidate <= 0x105; candidate += 2) {
         if (!can_use(candidate)) continue;

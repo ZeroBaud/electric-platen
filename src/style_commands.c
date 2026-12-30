@@ -6,6 +6,7 @@
 #include "paragraph_boxes.h"
 #include "style_boxes.h"
 #include "style_files.h"
+#include "files.h"
 
 #include <string.h>
 #include <unistd.h>

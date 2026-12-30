@@ -1,6 +1,6 @@
 /* The only resident view choices. File names live in the loaded reader. */
 #include "view_settings.h"
-ViewSettings view_settings = {1,1,0,0,0,1,1,1,0,0,1,1,1,1,1,1,1};
+ViewSettings view_settings = {1,1,0,1,0,1,1,1,0,0,1,1,1,1,1,1,1};
 const char preferences_save_failed[] = "Cannot save preferences.";
 
 /* Show All includes hidden text as well as the non-printing symbols. */

@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include "on_windows.h"
 
 enum { HEIGHT = 25, WIDTH = 80, MOST_KEYS = 100 };
 static uint32_t cells[HEIGHT][WIDTH], keys[MOST_KEYS];
@@ -162,5 +163,4 @@ int screen_move_rows(int top, int left, int count, int width, int distance) {
 /* Nothing is typed into a text here. */
 int screen_insert(int behind, uint32_t letter) { (void)behind; (void)letter; return 0; }
 /* Drawing takes no time here. */
-int screen_is_slow(void) { return 0; }
 unsigned screen_ticks(void) { return 0; }

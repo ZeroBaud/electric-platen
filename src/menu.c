@@ -18,13 +18,13 @@ static const Item items_0[] = {
     {"Save &As...", COMMAND_SAVE_AS, "Saves the document under a new name", ""},
     {"Save as P&DF...", COMMAND_PDF, "Writes the pages to a PDF file", ""},
     {"", COMMAND_NONE, "", ""},
-    {"&Print...", COMMAND_NONE, "Prints the document", ""},
+    {"&Print...", COMMAND_PRINT, "Prints the document as plain text", ""},
     {"Print Pre&view", COMMAND_PREVIEW, "Shows the pages as they will print", ""},
     {"Printer Set&up...", COMMAND_PRINTER_SETUP, "Selects a printer font description", ""},
     {"", COMMAND_NONE, "", ""},
     {"E&xit", COMMAND_EXIT, "Leaves Electric Platen", "Ctrl+Q"},
 };
-#ifdef __WATCOMC__
+#if defined(__WATCOMC__) || defined(_WIN32)
 #define REPLACE_KEY "Ctrl+H"
 #else
 #define REPLACE_KEY "" /* In a terminal that is Backspace. */
@@ -189,7 +189,11 @@ static const char *disabled_reason(const Item *item) {
     case COMMAND_UNDO: return "nothing to undo";
     case COMMAND_REDO: return "nothing to redo";
     case COMMAND_CUT: case COMMAND_COPY: return "select text first";
+#ifdef _WIN32
+    case COMMAND_PASTE: return "no text to paste";
+#else
     case COMMAND_PASTE: return "nothing copied yet";
+#endif
     case COMMAND_FIND_NEXT: return "search for something first";
     case COMMAND_SELECT_ALL: return "the document is empty";
     default: return "not built yet";
@@ -263,10 +267,6 @@ static void draw_items(int number, int chosen, int left, int width, const int *u
         draw_label(row, left + 4, item->label, colors, enabled ?
                    color_for(index == chosen ? COLOR_MENU_CHOSEN_LETTER : COLOR_MENU_LETTER) : colors);
         screen_write(row, left + width - 2 - (int)strlen(item->key), item->key, strlen(item->key), colors);
-        if (color_is_single() && index != chosen) { /* Nothing else would part the menu from the text beside it. */
-            screen_letter(row, left, 0x258F, colors);
-            screen_letter(row, left + width - 1, 0x2595, colors);
-        }
     }
     draw_help(present_item(&menu->items[chosen], usable), usable);
 }

@@ -6,6 +6,7 @@
 #include "formats.h"
 #include "properties.h"
 #include "sections.h"
+#include "files.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -712,7 +713,7 @@ static void parent_folders(char *path) {
     for (place = path + 1; *place; ++place) if (*place == '/' || *place == '\\') {
         char separator = *place;
         *place = 0;
-#if defined(__WATCOMC__) || defined(_WIN32)
+#ifdef __WATCOMC__
         mkdir(path);
 #else
         mkdir(path, 0777);

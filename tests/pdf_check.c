@@ -21,7 +21,7 @@ static int find_picture(void *context, const char *name, char *path, size_t room
 
 /* Arguments: a document, a printer's file name and the PDF file to write. */
 int main(int count, char **arguments) {
-    PdfWishes wishes = {"check", NULL, find_picture, NULL};
+    PdfWishes wishes = {"check", NULL, find_picture, NULL, NULL};
     const char *problem;
     Document document;
     PrintPages *pages;

@@ -2,7 +2,7 @@
 #define EP_PRINT_PAGES_H
 /* The pages as they will be on paper, for any output to use: the preview draws them, a PDF file or a printer writes them.
  * Nothing here knows about printers' codes or screens. Places are in twips (1440 to an inch) from the paper's upper left corner.
- * A page isn't kept: its parts are handed over one at a time, as a PC with 384 KB has no room for more. */
+ * A page isn't kept: its parts are handed over one at a time, as DOS has no room for more. */
 #include "document.h"
 #include "sheets.h"
 
@@ -54,6 +54,10 @@ PrintPages *print_begin(const Document *document);
 PrintPages *print_begin_kept(const Document *document, const KeptSheets *kept);
 void print_keep(PrintPages *pages, KeptSheets *kept);
 void print_end(PrintPages *pages);
+/* From now on asks `must_stop` about once a line. After it returned 1, print_stopped() does too, and nothing more can be had.
+   On DOS that function must always be in memory. */
+void print_watch(PrintPages *pages, int (*must_stop)(void));
+int print_stopped(const PrintPages *pages);
 /* Finds one more page. Returns 1 when all are known. */
 int print_count_on(PrintPages *pages);
 unsigned print_known(const PrintPages *pages);  /* How many are known until now, */
@@ -65,6 +69,6 @@ int print_reaches(PrintPages *pages, uint32_t place);
 /* Hands over a page: all shades first, then all letters, then the pictures. 0 if there is no such page. */
 int print_page(PrintPages *pages, unsigned page, const PrintOutput *output);
 unsigned print_page_with(PrintPages *pages, uint32_t place); /* The page that shows a place in the text, from 0. */
-int print_usual_letter(PrintPages *pages);      /* The usual width of the first pages' letters. */
+int print_usual_letter(PrintPages *pages);      /* The usual width of a letter, from samples of the text. */
 int print_failed(const PrintPages *pages);      /* 1 if there was too little memory. */
 #endif

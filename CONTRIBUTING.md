@@ -23,6 +23,8 @@ The [README](README.md#build-it-yourself) says how to build. Before you send a c
 make            # without warnings
 make check      # needs gcc and Python 3
 make dos        # needs Open Watcom
+make windows    # needs MinGW-w64
+make check-windows # needs MinGW-w64 and Wine
 ```
 
 If you can't build for DOS, say so in the pull request.
@@ -48,7 +50,7 @@ with one subject in it. [docs/design.md](docs/design.md) explains how the progra
 
 What a change has to keep to:
 
-- **It fits a DOS PC with 384 KB.** Never load a whole document or keep something in memory for each paragraph.
+- **It fits a DOS PC with 640 KB.** Never load a whole document or keep something in memory for each paragraph.
 - **It looks and works like Word 5.5** where Word has the same thing.
 - **It loses nothing in a Word file.** What the program doesn't understand is kept or reported.
 - C99, whole numbers only, all memory through `memory.h`, and no `printf` family in the program.

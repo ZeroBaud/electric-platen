@@ -45,4 +45,9 @@ preview, not the editor's fixed-cell wrapping.
 
 The program reads `.epf` files from `printers/` beside the program (`make`
 copies them there), or `printers/` in the working
-folder. Invalid descriptions produce a visible error when Printer Setup opens.
+folder. Invalid descriptions produce a visible error when Printer Setup opens,
+or, for letter widths, once they are needed.
+
+`make dos` also makes an `.epw` file from each: the same in a form that a slow PC
+reads quickly. Copy both. After you change an `.epf`, the program notices that the
+`.epw` no longer fits and reads the text.

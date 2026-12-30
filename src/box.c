@@ -91,7 +91,7 @@ static void draw_field(FormPlace place, BoxField *field, int row, int focused, i
         label_draw(row, place.left + 8, field->label, use);
         return;
     }
-    colors = use == COLOR_FIELD ? color_entry(use) : color_for(use);
+    colors = color_for(use);
     {
         int length = label_draw(row, place.left + (choices ? 2 : 4), field->label, COLOR_BOX);
         if (choices) screen_letter(row, place.left + 2 + length, ':', color_for(COLOR_BOX));
@@ -328,7 +328,7 @@ static void field_key(const Backdrop *backdrop, BoxField *fields, int count, For
     } else if (key == KEY_DOWN || (key == ' ' && (fields[state->focus].kind != FIELD_TEXT || state->replace)))
         choose_field(backdrop, fields, state, place, 0);
     else if (fields[state->focus].kind == FIELD_TEXT) edit_field(&fields[state->focus], state, key);
-    else if (key >= 'A' && key <= 'z' && fields[state->focus].choices) {
+    else if (((key >= 'A' && key <= 'z') || (key >= '0' && key <= '9')) && fields[state->focus].choices) {
         BoxField *field = &fields[state->focus];
         int current = -1;
         for (number = 0; field->choices[number]; ++number) if (!strcmp(field->value, field->choices[number])) current = number;
