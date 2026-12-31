@@ -459,7 +459,7 @@ static void direct_runs(const PrinterCodes *codes) {
     wishes.put = fixture_put;
     reset_printer(); fixture_bytes = fixture_returns = fixture_feeds = 0;
     require(fixture_write(NULL, NULL, &wishes, codes, &replaced) == TEXT_WRITTEN, "empty fixture failed");
-    require(sheets == 1 && !printed && !fixture_returns && !fixture_feeds && !replaced, "empty page was not just FF");
+    require(sheets == 1 && !printed && fixture_returns == 1 && !fixture_feeds && !replaced, "empty page was not just the CR that begins a job, and FF");
     puts("direct runs: fractional 257-twip spacing, 200-letter line, clipping, stand-ins, empty page and allocation failures covered");
 }
 
