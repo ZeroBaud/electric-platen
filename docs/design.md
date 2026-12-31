@@ -89,7 +89,7 @@ These rules don't help with code that always stays in memory, or with the 64 KB 
 ### The least PC
 
 **Since 2026-12-29 this version needs a 386 with VGA and 640 KB** (the maintainer's decision). PCs with an 8088, 8086 or 286, an older graphics card or little memory have a
-version of their own, Electric-Platen-XT, in its own repository. The two needn't stay in sync.
+version of their own, [Electric-Platen-XT](https://github.com/ZeroBaud/electric-platen-xt), in its own repository. The two needn't stay in sync.
 
 - What is only there for lesser PCs may go, and what makes a 386 faster may take more memory. The first such change: `sheets.c`, which works out the pages,
   always stays in memory. It used to share its place with what draws them in Print Preview, and the two were loaded from the disk again for every page. In
