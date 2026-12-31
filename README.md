@@ -7,7 +7,7 @@ saves Word for DOS (`.DOC`) documents and plain text.
 
 **[User's manual](docs/manual.md)** · **[Example documents](demos)** · **[Changes](CHANGELOG.md)** · **[What is planned](https://github.com/users/ZeroBaud/projects/5)**
 
-> Version 0.6.4. On paper it prints only plain text yet, and only on DOS, but it saves the pages as PDF.
+> Version 0.6.5. On paper it prints only plain text yet, and only on DOS, but it saves the pages as PDF.
 
 ## What it does
 
@@ -35,7 +35,7 @@ Still to come: printing with the printer's own fonts, and to today's printers. C
 |---|---|
 | MS-DOS | A 386 or newer with a VGA card and 640 KB of memory. A mouse is optional. Copy `EP.EXE` and you are done; the folders `printers` and `fonts` beside it add more fonts and the pictures in Print Preview |
 | Linux | A terminal of at least 80 columns by 25 rows. It works over SSH too. Print Preview shows real pages only in [some terminals](docs/manual.md#real-pages-in-a-linux-terminal), such as foot; others show them as text |
-| Windows | Not ready yet |
+| Windows | 64-bit Windows 10 or 11. It has a window of its own, and Print Preview shows real pages |
 
 ### On old PCs
 
@@ -63,6 +63,9 @@ Download it from the [releases page](https://github.com/ZeroBaud/electric-platen
 
   On a Raspberry Pi, `getconf LONG_BIT` says whether the system has 64 or 32 bits. For a Pi 1 or the first Zero, build it yourself.
 
+- **Windows:** the file that ends in `-windows.zip`. Unpack the whole file into a folder of your own, such as Documents, and start `EP.EXE` there.
+  Windows may warn that it doesn't know the publisher, as the program isn't signed: choose "More info", then "Run anyway".
+
 There is nothing to install. The manual and the example documents are included.
 
 ## Build it yourself
@@ -78,6 +81,13 @@ For DOS you also need [Open Watcom](https://github.com/open-watcom/open-watcom-v
 
 ```
 make dos                # makes build/bin/dos/EP.EXE
+```
+
+For Windows you need MinGW-w64 (on Debian and Ubuntu the package `gcc-mingw-w64-x86-64`) and Python 3:
+
+```
+make windows            # makes build/bin/windows/EP.EXE
+make windows-package    # makes the zip file in build/packages
 ```
 
 ## First steps
@@ -102,6 +112,8 @@ and Codex (OpenAI).
 
 The letters in Print Preview are small versions of the [Liberation Fonts](https://github.com/liberationfonts/liberation-fonts),
 under the SIL Open Font License 1.1 ([fonts/LICENSE.txt](fonts/LICENSE.txt)).
+
+The Windows program is built with [MinGW-w64](https://www.mingw-w64.org) and contains parts of its run-time library; `NOTICE` has its license.
 
 The MS-DOS program is built with [Open Watcom](https://github.com/open-watcom/open-watcom-v2) and contains
 parts of its run-time library, copyright Open Watcom Contributors and Sybase, Inc., under the Sybase Open Watcom Public

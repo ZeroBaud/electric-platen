@@ -984,8 +984,10 @@ static void type_key(Window *window, uint32_t key) {
     if (key == 13) {
         is_simple = !is_selected;
         result = edit_enter_over(editor, &window->cursor, from, to);
-    } else if (key == 26) result = edit_undo(editor, &window->cursor);
-    else if (key == 25) result = edit_redo(editor, &window->cursor);
+    } else if (key == 26) {
+        window->has_formatted = 1; /* Undo isn't typing either. */
+        result = edit_undo(editor, &window->cursor);
+    } else if (key == 25) result = edit_redo(editor, &window->cursor);
     else if (is_backspace || key == KEY_DELETE) {
         if (is_backspace && place) --place;
         is_simple = !is_selected && text_byte(&window->breaker.text, place) != LETTER_BREAK &&
@@ -1074,6 +1076,7 @@ void toggle_letters(Window *window, int property) {
     uint32_t from, to;
     selection_range(window, &from, &to);
     for (number = 0; number < MOST_PROPERTIES; ++number) values[number] = MIXED;
+    window->has_formatted = 1;
     values[property] = !edit_letters_have(window->editor, from, to, property);
     explain(window, edit_format_letters(window->editor, window->cursor, from, to, values));
     begin_lines(window, 0);
@@ -1096,6 +1099,7 @@ static void use_format_box(Window *window, int command, uint32_t from, uint32_t 
     const uint32_t cursor = window->cursor;
     Backdrop backdrop;
     int result;
+    window->has_formatted = 1;
     backdrop.draw = redraw_all;
     backdrop.context = window;
     switch (command) {
@@ -1119,6 +1123,7 @@ static void use_font_list(Window *window, int property) {
     char name[FONT_LABEL_ROOM];
     int values[MOST_PROPERTIES];
     uint32_t from, to;
+    window->has_formatted = 1;
     backdrop.draw = redraw_all;
     backdrop.context = window;
     selection_range(window, &from, &to);
@@ -1285,7 +1290,7 @@ static int use_key(Window *window, uint32_t key) {
     return 1;
 }
 
-enum { QUIET_TENTHS = 10 }; /* While keys follow each other within this time, no pages are counted: on a slow PC each key would have to wait. */
+enum { QUIET_TENTHS = 10, FORMAT_TENTHS = 2 }; /* While keys follow each other within this time, no pages are counted: on a slow PC each key would have to wait. */
 
 /* Goes on counting pages until a key is pressed, and shows the numbers once they are known. */
 static void count_while_idle(Window *window) {
@@ -1295,7 +1300,7 @@ static void count_while_idle(Window *window) {
         while (!layout_is_counted(window) && !screen_key_waiting()) if (layout_count(window)) { draw_window(window); return; }
         return;
     }
-    if (window->pages.is_settled || (window->has_keys && screen_key_within(QUIET_TENTHS))) return;
+    if (window->pages.is_settled || (window->has_keys && screen_key_within(window->has_formatted ? FORMAT_TENTHS : QUIET_TENTHS))) return;
     while (!window->pages.is_settled && !screen_key_waiting()) {
         window->pages.must_stop = screen_key_waiting;
         pages_count(&window->pages, LINES_AT_ONCE);
@@ -1376,6 +1381,7 @@ void window_run(Editor *editor, const char *path, const char *message) {
         window->has_keys = 1;
         if (window->is_undrawn && (key < 32 || key >= 0x110000 || key == 127)) draw_window(window); /* Other keys need the lines. */
         window->message = NULL;
+        window->has_formatted = 0;
         screen_size(&height, &width);
         if ((height != window->height || width != window->width) && !resize_window(window)) window->message = "The screen is too small.";
         if (!use_key(window, key) && may_close(window)) break;

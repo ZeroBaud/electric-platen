@@ -69,6 +69,8 @@ build/parts/dos/file_box.obj: DOS_FLAGS += -wcd=201
 CFLAGS ?= -O2 -g
 LINUX_FLAGS = -std=c99 -D_XOPEN_SOURCE=700 -Wall -Wextra
 WINDOWS_CC ?= x86_64-w64-mingw32-gcc
+WINDOWS_RC ?= x86_64-w64-mingw32-windres
+WINDOWS_STRIP ?= x86_64-w64-mingw32-strip
 WINDOWS_OBJECTS = $(PARTS:%=build/parts/windows/%.o) $(patsubst %,build/parts/windows/%.o,files_windows clipboard screen_windows folder_windows graphic_windows line_shapes port_none)
 # This compiler warns of names that strncpy() cuts on purpose.
 WINDOWS_FLAGS = -std=c99 -Wall -Wextra -Wno-stringop-truncation
@@ -116,13 +118,26 @@ build/parts/dos/%.obj: src/%.c $(HEADERS) src/color_schemes.inc
 # MinGW-w64, for 64-bit Windows. Everything but Windows itself is linked into the program.
 windows: build/bin/windows/EP.EXE $(PRINTERS:%=build/bin/windows/%) $(FONTS:%=build/bin/windows/%)
 
-build/bin/windows/EP.EXE: $(WINDOWS_OBJECTS)
+build/bin/windows/EP.EXE: $(WINDOWS_OBJECTS) build/parts/windows/icon.o
 	@mkdir -p $(@D)
 	$(WINDOWS_CC) -static -mwindows $^ -o $@ -lgdi32
 
 build/parts/windows/%.o: src/%.c $(HEADERS) src/color_schemes.inc
 	@mkdir -p $(@D)
 	$(WINDOWS_CC) $(WINDOWS_FLAGS) $(CFLAGS) -c $< -o $@
+
+build/parts/windows/ep.ico: tools/make_icon.py
+	@mkdir -p $(@D)
+	python3 $< $@
+
+build/parts/windows/icon.o: src/windows.rc build/parts/windows/ep.ico
+	$(WINDOWS_RC) -I build/parts/windows $< -o $@
+
+# The zip file for others, in build/packages. Its program goes without the names that only a debugger needs.
+windows-package: windows
+	@mkdir -p build/parts/windows/package
+	$(WINDOWS_STRIP) build/bin/windows/EP.EXE -o build/parts/windows/package/EP.EXE
+	python3 tools/pack_windows.py build/parts/windows/package build/packages
 
 build/bin/windows/printers/%: printers/%
 	@mkdir -p $(@D)

@@ -1,6 +1,6 @@
 # Electric Platen design
 
-How Electric Platen works inside, the choices behind it, and what is planned. It describes version 0.6.4.
+How Electric Platen works inside, the choices behind it, and what is planned. It describes version 0.6.5.
 To build it, see the [README](../README.md); to use it, the [manual](manual.md).
 
 - [Aims](#aims)
@@ -23,7 +23,7 @@ To build it, see the [README](../README.md); to use it, the [manual](manual.md).
   version of their own ([The least PC](#the-least-pc)).
 - It will print properly on whatever printer it is given, as word processors of that time had to: daisywheels, dot-matrix
   printers, lasers and today's printers.
-- The same program runs on MS-DOS, Linux and, later, Windows.
+- The same program runs on MS-DOS, Linux and Windows.
 
 Only the style of Word 5.5 is copied: no Microsoft code, names, text or artwork.
 
@@ -35,7 +35,7 @@ Not aims: Word for Windows `.doc` files, and a graphical interface that needs a 
 |---|---|
 | MS-DOS | A 386 or newer with VGA, 640 KB of memory ([The least PC](#the-least-pc)). A 16-bit program without a memory extender, built with Open Watcom |
 | Linux | A terminal of at least 80 columns by 25 rows, through ncurses |
-| Windows | 64-bit Windows 10 or 11, built with MinGW-w64. Being built: it has a window of its own, shares text with other programs and shows real pages in Print Preview; the package is still to come |
+| Windows | 64-bit Windows 10 or 11, built with MinGW-w64. It has a window of its own, shares text with other programs and shows real pages in Print Preview. `make windows-package` makes the zip file for users |
 
 - Only the files `screen_*.c`, `folder_*.c` and `graphic_*.c`, and `dos16.c` and `files_windows.c`, are made for one system. `scan.h` and
   `small_math.h` have assembly language for DOS and the same in C for the others.
@@ -490,6 +490,7 @@ The order isn't settled. The largest open part is printing on paper. Numbers are
 - Several documents open at once, and Close ([#26](https://github.com/ZeroBaud/electric-platen/issues/26)).
 - Spelling ([#19](https://github.com/ZeroBaud/electric-platen/issues/19)).
 - Reveal Codes, as WordPerfect had ([#23](https://github.com/ZeroBaud/electric-platen/issues/23)).
+- The manual in the Help menu ([#78](https://github.com/ZeroBaud/electric-platen/issues/78)).
 - Shortcut keys that can be changed ([#24](https://github.com/ZeroBaud/electric-platen/issues/24)).
 - Templates for new documents ([#62](https://github.com/ZeroBaud/electric-platen/issues/62)): our own files, made from publishers' rules, not copies of their templates.
 - Citations and a bibliography ([#61](https://github.com/ZeroBaud/electric-platen/issues/61)). How a Word 5.5 file keeps the sources is still to be decided.
@@ -511,5 +512,4 @@ The order isn't settled. The largest open part is printing on paper. Numbers are
 
 - More real DOS PCs; the first was a 486DX2/66 ([#17](https://github.com/ZeroBaud/electric-platen/issues/17)).
 - Speed: as fast as Word 5.5 on every key ([#28](https://github.com/ZeroBaud/electric-platen/issues/28)).
-- Windows ([#18](https://github.com/ZeroBaud/electric-platen/issues/18)).
 - An installer for DOS that asks for the folders, printer and screen, and writes them to `ep.ini`.

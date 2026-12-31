@@ -959,6 +959,7 @@ static DWORD WINAPI run_window(void *unused)
     klass.hInstance = GetModuleHandleW(NULL);
     klass.lpszClassName = L"ElectricPlaten";
     klass.hCursor = LoadCursor(NULL, IDC_ARROW);
+    klass.hIcon = LoadIconW(klass.hInstance, MAKEINTRESOURCEW(1)); /* From windows.rc. */
     if (!RegisterClassW(&klass)) goto finished;
     window_handle = CreateWindowExW(0,L"ElectricPlaten",L"Electric Platen",WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,
         CW_USEDEFAULT,CW_USEDEFAULT,NULL,NULL,klass.hInstance,NULL);

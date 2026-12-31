@@ -6,7 +6,8 @@
 #include "memory.h"
 #include <string.h>
 
-enum { KEPT_LETTERS = 256, NAME_BYTES = 84, FOLDER_BYTES = 260 };
+enum { KEPT_LETTERS = 512, /* A document with headings and several fonts needs more than 256. */
+       NAME_BYTES = 84, FOLDER_BYTES = 260 };
 /* A letter that was drawn before. */
 typedef struct {
     LetterImage image;

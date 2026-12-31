@@ -13,7 +13,7 @@ Open an [issue](https://github.com/ZeroBaud/electric-platen/issues). For a bug, 
 A small document that shows the problem helps most. Issues are public, so take private text out of it first.
 
 **Reports from a real DOS PC are especially useful**
-([#17](https://github.com/ZeroBaud/electric-platen/issues/17)): so far the program has run only in an emulator.
+([#17](https://github.com/ZeroBaud/electric-platen/issues/17)): so far it has run on one, a 486DX2/66.
 
 ## Build and check
 

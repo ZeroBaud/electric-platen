@@ -67,6 +67,7 @@ typedef struct {
     int vertical_grab, horizontal_grab, ruler_grab; /* What the mouse holds: see mouse_bar() and ruler_mouse(). */
     int needs_layout;     /* 1 if everything must be placed anew before the next drawing. */
     int has_keys;         /* 1 once a key was pressed: from then on counting pages waits for a pause. */
+    int has_formatted;    /* 1 if the last key changed how text looks, or was Undo: then the pause is short, as nobody is typing. */
 
     /* Where everything stands on the screen. A row of -1 isn't shown. */
     int height, width;

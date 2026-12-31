@@ -1,0 +1,2 @@
+/* What Windows shows for EP.EXE. The icon is drawn by tools/make_icon.py; screen_windows.c asks for it by this number. */
+1 ICON "ep.ico"

@@ -3,7 +3,7 @@
 ## 1. What you need
 
 Electric Platen edits one document at a time. It reads and writes Word for DOS documents and plain text.
-This manual describes version 0.6.4.
+This manual describes version 0.6.5.
 
 On DOS, use EP.EXE on a 386 or newer with a VGA card and 640 KB of memory. A mouse driver is optional.
 On Linux, use ep in a terminal with at least 80 columns and 25 rows. The terminal must support the
@@ -18,6 +18,7 @@ Print Preview takes the shapes of its letters from the `fonts` folder. Keep it t
 ## 2. Start and leave
 
 On DOS, type `EP` and press Enter. On Linux, type `build/bin/linux/ep` from the project folder.
+On Windows, unpack the whole zip file into a folder of your own and double-click `EP.EXE` there.
 If ep is installed elsewhere, use its path instead.
 To open a document immediately, add its name: `EP LETTER.DOC` or `build/bin/linux/ep LETTER.DOC`.
 A name that does not exist on the command line starts a new document with that name.
@@ -548,7 +549,8 @@ View > Printed Line Breaks breaks lines, in Draft and Layout view, where the cho
 Letters still occupy one screen cell, so such lines can run into the margin. The choice is remembered as `printed_breaks`.
 TTY leaves the breaks unchanged. If memory is short, screen breaks stay in use.
 
-On DOS, `ep.ini` is beside EP.EXE. On Linux it is
+On DOS and Windows, `ep.ini` is beside EP.EXE. Where Windows allows no writing there, as in Program Files, it is in the folder
+`Electric Platen` of your user folder, such as `C:\Users\NAME\Electric Platen`. On Linux it is
 `$XDG_CONFIG_HOME/electric-platen/ep.ini`, or `~/.config/electric-platen/ep.ini` when XDG_CONFIG_HOME is unset.
 Edit it while Electric Platen is closed. For example:
 
