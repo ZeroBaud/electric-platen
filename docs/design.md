@@ -1,6 +1,6 @@
 # Electric Platen design
 
-How Electric Platen works inside, the choices behind it, and what is planned. It describes version 0.8.0.
+How Electric Platen works inside, the choices behind it, and what is planned. It describes version 0.9.0.
 To build it, see the [README](../README.md); to use it, the [manual](manual.md).
 
 - [Aims](#aims)
@@ -8,6 +8,7 @@ To build it, see the [README](../README.md); to use it, the [manual](manual.md).
 - [The C version](#the-c-version)
 - [Screen](#screen)
 - [Documents and files](#documents-and-files)
+- [Spelling](#spelling)
 - [Printing](#printing)
 - [Differences](#differences) from Word 5.5 and the C++ version
 - [Speed and memory](#speed-and-memory)
@@ -240,6 +241,21 @@ What is known about each part of the file is in [COVERAGE.md](reference/word-doc
   A list can move the pages it names, so it is made again until the numbers stay the same, at most five times.
 - A picture is Word's link to a file, not a copy. The views show a box with its name; Print Preview and PDF show the picture if
   it is PCX or one of Word's screen captures (`.SCR`).
+
+## Spelling
+
+Utilities > Spelling and F7 check from the cursor's word through the main text and notes, or just a selection.
+The American English list is `words/american.lex` beside the program; its packed file format is in `src/words.h`.
+`tools/make_words.c` builds it from the two source lists. Own words are UTF-8 lines appended to `ep-words.txt` beside `ep.ini`.
+
+The document and list are read in small pieces. The keys take about 5 KB, and a 4 KB cache remembers known words.
+The session owns that cache, suggestions, own words and Ignore All / Change All choices; everything is freed when the command ends.
+Nothing is kept for each paragraph or for the whole document. Each replacement is its own undo step and keeps the first letter's look.
+The command, walker, list reader and suggestions share one DOS loaded group; resident editing and dialogs and the drawing groups
+in the second overlay place can run beside it. Menu constants leave DGROUP with `-zc`; no near pointer is used for their tables.
+
+Suggestions can take about two seconds on a slow 386. The box appears first and a waiting key interrupts the search without being lost.
+There are no red lines yet: checking is an explicit command so typing and scrolling never have to read the list or retain spelling state.
 
 ## Printing
 
@@ -500,7 +516,6 @@ The order isn't settled. The largest open part is printing on paper. Numbers are
 **Editing**
 
 - Several documents open at once, and Close ([#26](https://github.com/ZeroBaud/electric-platen/issues/26)).
-- Spelling ([#19](https://github.com/ZeroBaud/electric-platen/issues/19)).
 - Reveal Codes, as WordPerfect had ([#23](https://github.com/ZeroBaud/electric-platen/issues/23)).
 - Shortcut keys that can be changed ([#24](https://github.com/ZeroBaud/electric-platen/issues/24)).
 - Templates for new documents ([#62](https://github.com/ZeroBaud/electric-platen/issues/62)): our own files, made from publishers' rules, not copies of their templates.

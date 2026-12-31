@@ -1,7 +1,7 @@
 # Tandy DMP-133, catalog 26-2815, in its own mode ("Tandy" codes, DP mode), not the IBM mode.
 # Switches: 1 off (Tandy codes), 2 on (CR alone), 3 on (LF alone), 5 off (no skip at the fold), 7 on (IBM letters), 8 off (DP mode).
 # Codes: Radio Shack Faxback 4286, "DMP-133 Control Codes", 1993; the page follows each code. All bytes are decimal.
-# "Paper" means tested on a real DMP-133: 1 to 3 on 2026-12-19 and 20, 4 and 5 on 2026-12-31. "Manual" means not tested.
+# "Paper" means tested on a real DMP-133: 1 to 3 on 2026-12-19 and 20, 4 to 6 on 2026-12-31. "Manual" means not tested.
 # The font numbers are our own choice: which numbers Word's own driver uses isn't known.
 ep-printer-fonts 1
 name "Tandy DMP133"
@@ -20,7 +20,9 @@ letters 437 160 254
 
 # CR alone (p. 2, paper 2), no skip at the fold (p. 3, paper 3), Pica (p. 2, paper 1), six lines to an inch (p. 3, paper 1).
 # The 13 brings the head to the left edge, in case the job before was cut off within a line.
-begin 27 21 13 27 72 0 27 19 27 54
+# 27 52 66: sheets of 66 lines (p. 3), and this line is the top of one, which the manual doesn't say (paper 6). So a job starts right even if
+# the one before was cut off, as long as the fold is at the print head.
+begin 27 21 13 27 72 0 27 19 27 54 27 52 66
 finish 27 19 27 54
 
 # Fonts (p. 2, paper 1; condensed is 17.14 to an inch, paper 4). Wide (p. 1, paper 1 and 4) stays on, so the others end it with 27 15.

@@ -1,6 +1,6 @@
 # Electric Platen in C: Linux by default, real-mode 16-bit MS-DOS with Open Watcom.
 # The finished programs go to build/bin/linux, build/bin/dos and build/bin/windows, each with what it needs; the rest is in build/parts.
-PARTS = mouse dialog file_box drop_list file_commands utf8 memory scan store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files style_commands style_forms style_boxes edit hidden_text hidden_view lines paper_lines screen_lines sheets layout_view print_pages page_list print_strokes picture_image letter_shapes page_image preview text_preview graphic_preview preview_options pdf_file pdf_command output_file text_pages code_pages print_command serial_box pages colors view_settings view_file color_math color_file color_box preferences word_count progress menu box form_fields printer settings font_lists format_box paragraph_boxes section_boxes ruler_tabs insert insert_boxes insert_commands picture_file entries lists list_boxes bars page_paint window window_mouse search search_commands go_to go_to_pages start_screen key_help manual_view main
+PARTS = mouse dialog file_box drop_list file_commands utf8 memory scan store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files style_commands style_forms style_boxes edit hidden_text hidden_view lines paper_lines screen_lines sheets layout_view print_pages page_list print_strokes picture_image letter_shapes page_image preview text_preview graphic_preview preview_options pdf_file pdf_command output_file text_pages code_pages print_command serial_box pages colors view_settings view_file color_math color_file color_box preferences word_count progress words suggest spelling spelling_command menu box form_fields printer settings font_lists format_box paragraph_boxes section_boxes ruler_tabs insert insert_boxes insert_commands picture_file entries lists list_boxes bars page_paint window window_mouse search search_commands go_to go_to_pages start_screen key_help manual_view main
 HEADERS = $(wildcard src/*.h)
 PRINTERS = $(wildcard printers/*.epf)
 FONTS = $(wildcard fonts/*)
@@ -38,6 +38,8 @@ LOADED_17 = text_preview
 LOADED_18 = graphic_preview page_image letter_shapes graphic_dos
 LOADED_19 = go_to
 LOADED_20 = hidden_text hidden_view
+# Spelling calls resident edit/dialog/lines and the drawing groups in the second place. Its callbacks stay with its engine.
+LOADED_21 = words suggest spelling spelling_command
 # A second place, for what works together with some of the groups above: for every row of a page they call each other.
 BESIDE_1 = layout_view screen_lines
 BESIDE_2 = paper_lines print_pages preview text_pages code_pages output_file
@@ -49,17 +51,19 @@ BESIDE_5 = go_to_pages
 BESIDE_6 = word_count
 # These run before main.c has seen whether the PC has a 386, and must work on an 8088 to say so.
 ANY_PC = main dos16
-LOADED_GROUPS = LOADED_1 LOADED_2 LOADED_3 LOADED_4 LOADED_5 LOADED_6 LOADED_7 LOADED_8 LOADED_9 LOADED_10 LOADED_11 LOADED_12 LOADED_13 LOADED_14 LOADED_16 LOADED_17 LOADED_18 LOADED_19 LOADED_20
+LOADED_GROUPS = LOADED_1 LOADED_2 LOADED_3 LOADED_4 LOADED_5 LOADED_6 LOADED_7 LOADED_8 LOADED_9 LOADED_10 LOADED_11 LOADED_12 LOADED_13 LOADED_14 LOADED_16 LOADED_17 LOADED_18 LOADED_19 LOADED_20 LOADED_21
 BESIDE_GROUPS = BESIDE_1 BESIDE_2 BESIDE_3 BESIDE_4 BESIDE_5 BESIDE_6
 $(ANY_PC:%=build/parts/dos/%.obj): DOS_FLAGS += -0
 # Constants in these overlays belong to their loaded code segment, never DGROUP.
 $(LOADED_14:%=build/parts/dos/%.obj): DOS_FLAGS += -zc
+# Not spelling_command: it gives names to settings.c, which is loaded into the same place, and texts to boxes that draw the window behind them.
+build/parts/dos/words.obj build/parts/dos/suggest.obj build/parts/dos/spelling.obj: DOS_FLAGS += -zc
 $(BESIDE_6:%=build/parts/dos/%.obj): DOS_FLAGS += -zc
 # Only their own groups see the constants of these.
 build/parts/dos/text_pages.obj build/parts/dos/code_pages.obj build/parts/dos/manual_view.obj: DOS_FLAGS += -zc
 # These always stay in memory, and so do their constants, but they needn't be in DGROUP. The Print box is one of them, because its
 # texts must outlast the drawing of the document behind it.
-build/parts/dos/progress.obj build/parts/dos/print_command.obj build/parts/dos/serial_box.obj: DOS_FLAGS += -zc
+build/parts/dos/menu.obj build/parts/dos/progress.obj build/parts/dos/print_command.obj build/parts/dos/serial_box.obj: DOS_FLAGS += -zc
 LOADED = $(foreach group,$(LOADED_GROUPS) $(BESIDE_GROUPS),$($(group):%=build/parts/dos/%.obj))
 SHARED_PLACE = begin $(foreach group,$(1),section $(foreach part,$($(group)),file build/parts/dos/$(part).obj)) end
 # The linker's list of object files: first those that stay, then the groups.
@@ -75,17 +79,17 @@ WINDOWS_OBJECTS = $(PARTS:%=build/parts/windows/%.o) $(patsubst %,build/parts/wi
 # This compiler warns of names that strncpy() cuts on purpose.
 WINDOWS_FLAGS = -std=c99 -Wall -Wextra -Wno-stringop-truncation
 
-all: build/bin/linux/ep build/bin/linux/ep.hlp $(PRINTERS:%=build/bin/linux/%) $(FONTS:%=build/bin/linux/%)
+all: build/bin/linux/ep build/bin/linux/ep.hlp $(PRINTERS:%=build/bin/linux/%) $(FONTS:%=build/bin/linux/%) build/bin/linux/words/american.lex build/bin/linux/words/LICENSE.txt
 
 build/bin/linux/ep: $(LINUX_OBJECTS)
 	@mkdir -p $(@D)
 	$(CC) $(LDFLAGS) $^ -lncursesw $(LDLIBS) -o $@
 
-build/parts/linux/%.o: src/%.c $(HEADERS) src/color_schemes.inc
+build/parts/linux/%.o: src/%.c $(HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(LINUX_FLAGS) $(CFLAGS) -c $< -o $@
 
-dos: build/bin/dos/EP.EXE build/bin/dos/ep.hlp $(PRINTERS:%=build/bin/dos/%) $(PRINTERS:%.epf=build/bin/dos/%.epw) $(FONTS:%=build/bin/dos/%)
+dos: build/bin/dos/EP.EXE build/bin/dos/ep.hlp $(PRINTERS:%=build/bin/dos/%) $(PRINTERS:%.epf=build/bin/dos/%.epw) $(FONTS:%=build/bin/dos/%) build/bin/dos/words/american.lex build/bin/dos/words/LICENSE.txt
 
 # The manual for Help > Manual, with its lines already broken: a slow PC then only shows them.
 build/bin/%/ep.hlp: docs/manual.md build/parts/linux/make_help
@@ -95,6 +99,22 @@ build/bin/%/ep.hlp: docs/manual.md build/parts/linux/make_help
 build/parts/linux/make_help: tools/make_help.c src/manual_view.h
 	@mkdir -p $(@D)
 	$(CC) $(LINUX_FLAGS) $(CFLAGS) $< -o $@
+
+# The same packed American list for all three systems; built by a host tool like make_help.
+build/parts/linux/make_words: tools/make_words.c src/words.h
+	@mkdir -p $(@D)
+	$(CC) $(LINUX_FLAGS) $(CFLAGS) $< -o $@
+
+build/parts/linux/american.lex: words/american.txt words/american-common.txt build/parts/linux/make_words
+	build/parts/linux/make_words $< "American English" $@ words/american-common.txt
+
+build/bin/%/words/american.lex: build/parts/linux/american.lex
+	@mkdir -p $(@D)
+	cp $< $@
+
+build/bin/%/words/LICENSE.txt: words/LICENSE.txt
+	@mkdir -p $(@D)
+	cp $< $@
 
 # The program looks for them beside itself.
 build/bin/linux/printers/%: printers/%
@@ -120,18 +140,18 @@ build/bin/dos/fonts/%: fonts/%
 	@mkdir -p $(@D)
 	cp $< $@
 
-build/parts/dos/%.obj: src/%.c $(HEADERS) src/color_schemes.inc
+build/parts/dos/%.obj: src/%.c $(HEADERS)
 	@mkdir -p $(@D)
 	INCLUDE=$(WATCOM)/h $(WCC) $(DOS_FLAGS) -fo=$@ $<
 
 # MinGW-w64, for 64-bit Windows. Everything but Windows itself is linked into the program.
-windows: build/bin/windows/EP.EXE build/bin/windows/ep.hlp $(PRINTERS:%=build/bin/windows/%) $(FONTS:%=build/bin/windows/%)
+windows: build/bin/windows/EP.EXE build/bin/windows/ep.hlp $(PRINTERS:%=build/bin/windows/%) $(FONTS:%=build/bin/windows/%) build/bin/windows/words/american.lex build/bin/windows/words/LICENSE.txt
 
 build/bin/windows/EP.EXE: $(WINDOWS_OBJECTS) build/parts/windows/icon.o
 	@mkdir -p $(@D)
 	$(WINDOWS_CC) -static -mwindows $^ -o $@ -lgdi32
 
-build/parts/windows/%.o: src/%.c $(HEADERS) src/color_schemes.inc
+build/parts/windows/%.o: src/%.c $(HEADERS)
 	@mkdir -p $(@D)
 	$(WINDOWS_CC) $(WINDOWS_FLAGS) $(CFLAGS) -c $< -o $@
 

@@ -16,6 +16,8 @@
 #include "../src/insert.h"
 #include "../src/layout_view.h"
 #include "../src/word_count.h"
+#include "../src/spelling_command.h"
+#include "../src/printer.h"
 #include "../src/port.h"
 #include "../src/edit_parts.h"
 #include "../src/properties.h"
@@ -44,6 +46,8 @@ static int only_preview; /* 1 while the text preview is checked: the only key is
 static const uint32_t *go_keys; /* A deterministic dialog script, or NULL for random editing. */
 static size_t go_key_count, go_key_next; /* Bounds of the current script. */
 static int cancel_count; /* Let Esc arrive during pagination rather than before OK. */
+static size_t spelling_step; /* The next thing the mouse does in the Spelling box. */
+static int spelling_script; /* Checks Spelling screens while ordinary window keys drive the command. */
 static int shortcut_script; /* Verify each shortcut actually opens the Go To box. */
 
 /* Shared with the scripted shortcut checks below. */
@@ -375,12 +379,53 @@ static uint32_t hidden_script_key(void) {
 }
 
 /* A random key, then two changes of height, over and over. */
+/* The mouse in the Spelling box: click behind the first letter of the field, two presses on the list's lower arrow, the
+   wheel, and a double click on the last row in sight. The field is found by its label. */
+static uint32_t spelling_mouse(void) {
+    static const struct { int row, column, kind, twice; } steps[] = {
+        {0, 1, MOUSE_PRESS, 0}, {0, 1, MOUSE_RELEASE, 0}, {5, 47, MOUSE_PRESS, 0}, {5, 47, MOUSE_RELEASE, 0},
+        {3, 2, MOUSE_WHEEL_UP, 0}, {3, 2, MOUSE_WHEEL_DOWN, 0}, {3, 2, MOUSE_WHEEL_DOWN, 0}, {5, 2, MOUSE_PRESS, 1}
+    };
+    int row = 0, column = 0, found = 0;
+    for (row = 0; row < height && !found; ++row)
+        for (column = 0; column + 9 < WIDTH && !found; ++column) {
+            int letter = 0;
+            while (letter < 9 && cells[row][column + letter].letter == (uint8_t)"Change to"[letter]) ++letter;
+            found = letter == 9;
+        }
+    assert(found && spelling_step < sizeof steps / sizeof *steps);
+    row -= 1; column += 16; /* Both loops have gone one too far; the field is 17 columns behind its label. */
+    memset(&mouse, 0, sizeof mouse);
+    mouse.row = row + steps[spelling_step].row;
+    mouse.column = column + steps[spelling_step].column;
+    mouse.kind = steps[spelling_step].kind;
+    mouse.button = mouse.kind == MOUSE_WHEEL_UP || mouse.kind == MOUSE_WHEEL_DOWN ? 0 : 1;
+    mouse.double_click = steps[spelling_step++].twice;
+    return KEY_MOUSE;
+}
+
 uint32_t screen_key(void) {
     if (go_keys) {
+        if (spelling_script == 1 && (go_key_next == 1 || go_key_next == 6 || go_key_next == 7)) {
+            static const char *const title[] = {"Spelling", NULL};
+            static const char *const words[][3] = {{"Not in the list:", "teh", NULL}, {"Not in the list:", "qzxv", NULL},
+                                                  {"Not in the list:", "blarg", NULL}};
+            assert(has_words(title));
+            assert(has_words(words[go_key_next == 1 ? 0 : go_key_next == 6 ? 1 : 2]));
+        }
+        if (spelling_script == 2 && go_key_next == 2) {
+            static const char *const reason[] = {"words/american.lex is missing", NULL};
+            assert(has_words(reason));
+        }
+        if (spelling_script == 2 && go_key_next == 4) {
+            static const char *const missing[] = {"word list", NULL};
+            assert(has_words(missing));
+        }
         if (shortcut_script && (go_key_next == 1 || go_key_next == 3 || go_key_next == 6)) {
             static const char *const title[] = {"Go To", NULL};
             if (!has_words(title)) ++wrong;
         }
+        if (spelling_script == 3 && go_key_next < go_key_count && go_keys[go_key_next] == KEY_MOUSE) { ++go_key_next; return spelling_mouse(); }
         if (go_key_next < go_key_count) return go_keys[go_key_next++];
         ++wrong;
         return 27;
@@ -808,6 +853,59 @@ static void check_printing(Editor *editor) {
     free(right);
 }
 
+/* Change, Ignore, Cancel and Undo through the real window; then remove only this fixture's list and inspect the grey menu. */
+static void check_spelling_box(const char *folder) {
+    static const uint32_t keys[] = {KEY_F7, 1, 't', 'h', 'e', 13, KEY_ALT + 'i', 27, 26, 17};
+    static const uint32_t missing[] = {KEY_ALT + 'u', 's', 27, KEY_F7, 17};
+    static const uint32_t clicks[] = {KEY_F7, 'a', 'l', 'o', 't', KEY_MOUSE, KEY_MOUSE, ' ', 13,
+                                      KEY_MOUSE, KEY_MOUSE, KEY_MOUSE, KEY_MOUSE, KEY_MOUSE, KEY_MOUSE, 17, 'd'};
+    Document document;
+    Editor editor;
+    TextReader reader;
+    uint32_t cursor = 0;
+    size_t number;
+    char program[PATH_ROOM], list[PATH_ROOM], away[PATH_ROOM];
+    strcpy(program, folder); strcat(program, "/ep");
+    assert(settings_begin(program));
+    assert(!printer_begin(program));
+    assert(spelling_available());
+    assert(document_begin(&document)); editor_begin(&editor, &document);
+    for (number = 0; number < strlen("teh qzxv blarg"); ++number)
+        assert(edit_letter(&editor, &cursor, (uint8_t)"teh qzxv blarg"[number]) == EDIT_DONE);
+    edit_saved(&editor);
+    checked_document = &editor.document;
+    spelling_script = 1;
+    go_keys = keys; go_key_next = 0; go_key_count = sizeof keys / sizeof *keys;
+    window_run(&editor, "", NULL);
+    assert(go_key_next == go_key_count && !edit_unsaved(&editor));
+    reader_begin(&reader, &editor.document, 0);
+    for (number = 0; number < strlen("teh qzxv blarg"); ++number)
+        assert(text_byte(&reader, (uint32_t)number) == (uint8_t)"teh qzxv blarg"[number]);
+    editor_free(&editor); /* Now "alot" twice: typed with a click in between, and chosen from the end of the list. */
+    assert(document_begin(&document)); editor_begin(&editor, &document);
+    for (cursor = 0, number = 0; number < 9; ++number)
+        assert(edit_letter(&editor, &cursor, (uint8_t)"alot alot"[number]) == EDIT_DONE);
+    checked_document = &editor.document;
+    spelling_script = 3; spelling_step = 0;
+    go_keys = clicks; go_key_next = 0; go_key_count = sizeof clicks / sizeof *clicks;
+    window_run(&editor, "", NULL);
+    assert(go_key_next == go_key_count);
+    reader_begin(&reader, &editor.document, 0);
+    for (number = 0; number < 10; ++number) assert(text_byte(&reader, (uint32_t)number) == (uint8_t)"a lot aloe"[number]);
+    edit_saved(&editor); /* Else the next part is asked about it at the end. */
+    printer_beside("words/american.lex", list, sizeof list);
+    strcpy(away, list); strcat(away, ".away");
+    assert(!rename(list, away));
+    assert(!spelling_available());
+    spelling_script = 2;
+    go_keys = missing; go_key_next = 0; go_key_count = sizeof missing / sizeof *missing;
+    window_run(&editor, "", NULL);
+    assert(go_key_next == go_key_count);
+    assert(!rename(away, list));
+    spelling_script = 0; go_keys = NULL;
+    editor_free(&editor); printer_end(); settings_end();
+}
+
 /* Open storage and a sample, then run scripted navigation or random editing checks. */
 /* Opens a sample and checks redraws, or runs the deterministic preview and Word Count cases. */
 int main(int argument_count, char **arguments) {
@@ -832,6 +930,9 @@ int main(int argument_count, char **arguments) {
         keys_wanted = 0;
     } else if (argument_count > 2 && !strcmp(arguments[2], "print")) {
         check_printing(&editor);
+        keys_wanted = 0;
+    } else if (argument_count > 3 && !strcmp(arguments[2], "spelling")) {
+        check_spelling_box(arguments[3]);
         keys_wanted = 0;
     } else if (argument_count > 2 && !strcmp(arguments[2], "word-count")) {
         check_word_count();

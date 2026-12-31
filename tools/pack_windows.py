@@ -16,7 +16,7 @@ whole zip file into a folder of your own, such as Documents, and start
 EP.EXE there. Windows may warn that it doesn't know the publisher, as the
 program isn't signed. Then choose "More info" and "Run anyway".
 
-Keep ep.hlp and the folders printers and fonts beside EP.EXE. Your settings are in
+Keep ep.hlp and the folders printers, fonts and words beside EP.EXE. Your settings are in
 ep.ini, also beside it. To remove the program, delete its folder.
 
 It can save the pages as PDF, but doesn't print to Windows printers yet.
@@ -51,6 +51,8 @@ def main():
         files[name] = windows_text(without_links(text) if name == 'manual.txt' else text)
     files['EP.EXE'] = (program / 'EP.EXE').read_bytes()
     files['ep.hlp'] = Path('build/bin/windows/ep.hlp').read_bytes()
+    files['words/american.lex'] = Path('build/bin/windows/words/american.lex').read_bytes()
+    files['words/LICENSE.txt'] = Path('words/LICENSE.txt').read_bytes()
     # From the sources, not from the program's folder: whoever tried the program there may have left files.
     for pattern in ('printers/*.epf', 'fonts/*', 'demos/*'):
         for path in Path().glob(pattern):

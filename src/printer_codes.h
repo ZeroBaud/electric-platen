@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 enum { LOOK_BOLD_CODE, LOOK_ITALIC_CODE, LOOK_UNDERLINE_CODE, LOOK_RAISED_CODE, LOOK_LOWERED_CODE, LOOK_CODES };
-enum { MOST_CODE_BYTES = 12, CODE_LOW = 256, CODE_HIGH = 257 }; /* The last two stand for the bytes of a number. */
+enum { MOST_CODE_BYTES = 16, CODE_LOW = 256, CODE_HIGH = 257 }; /* The last two stand for the bytes of a number. */
 
 /* Some bytes to send. Without any the printer hasn't got that code. */
 typedef struct {
