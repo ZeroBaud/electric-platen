@@ -52,7 +52,7 @@ reads quickly. Copy both. After you change an `.epf`, the program notices that t
 
 ## Codes
 
-A printer with these rows prints with its own fonts. Bytes are decimal numbers from 0 to 255, at most 12 in a row. Every code must cite its manual and page in a
+A printer with these rows prints with its own fonts. Bytes are decimal numbers from 0 to 255, at most 16 in a row. Every code must cite its manual and page in a
 comment, and say whether it was tested on paper. Never write one from memory.
 
 ```

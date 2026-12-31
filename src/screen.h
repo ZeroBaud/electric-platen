@@ -10,7 +10,7 @@
 enum { KEY_NONE = 0, KEY_UP = 0x110000, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_HOME, KEY_END, KEY_PAGE_UP, KEY_PAGE_DOWN,
        KEY_CONTROL_HOME, KEY_CONTROL_END,
        KEY_CONTROL_LEFT, KEY_CONTROL_RIGHT, KEY_DELETE, KEY_RESIZED, KEY_F10, KEY_F2, KEY_F3, KEY_F4,
-       KEY_F1, KEY_F5,
+       KEY_F1, KEY_F5, KEY_F7,
        KEY_CONTROL_BACKSPACE, /* Ctrl+H, where that isn't Backspace: on DOS. */
        KEY_MOUSE,             /* Not a key: `mouse` in mouse.h says what happened. */
        KEY_ALT = 0x200000,    /* Added to a small letter or digit: Alt+F is KEY_ALT + 'f'. */

@@ -1,6 +1,6 @@
 # Electric Platen user's manual
 
-Electric Platen is a word processor for DOS, Windows and Linux in the style of Word 5.5 for DOS. This manual describes version 0.8.0.
+Electric Platen is a word processor for DOS, Windows and Linux in the style of Word 5.5 for DOS. This manual describes version 0.9.0.
 
 You can read it in the program too: choose Help > Manual. There it has a search as well.
 
@@ -26,6 +26,7 @@ You can read it in the program too: choose Help > Manual. There it has a search 
   - [Find text](#find-text)
   - [Replace text](#replace-text)
   - [Go to a page or a note](#go-to-a-page-or-a-note)
+  - [Check spelling](#check-spelling)
   - [Count words](#count-words)
   - [Choose Draft or Layout view](#choose-draft-or-layout-view)
 - [3. Files](#3-files)
@@ -351,6 +352,40 @@ A number beyond the end goes to the last one. Pages are numbered as in the statu
 In a long document the pages may have to be counted first. Esc stops that and leaves you where you were.
 
 See also: [Name a place with a bookmark](#name-a-place-with-a-bookmark)
+
+### Check spelling
+
+1. Put the cursor in the first word to check, or select the text to check.
+2. Press F7, or choose Utilities > Spelling.
+3. For each word, choose a suggestion or type in Change to, then press Enter to change it. Choose Ignore to leave it alone.
+4. At the end, choose whether to go on from the beginning. Esc or Cancel stops at the word in sight.
+
+The list is **American English**. It is `words/american.lex` beside the program; without it the command is grey.
+The check goes through the main text and then the notes. From inside a note it checks the rest of that note and those after it.
+A selection is checked by itself. When the check ends, the cursor goes back to its starting place, moved along with any edits.
+
+The Spelling box says "Not in the list", "Capitals" or "Twice in a row". Its suggestions appear after "Looking...";
+a key pressed while it looks stops that search and still does what the key asks. Up and Down choose in the list.
+Enter or a double-click in the list changes the word at once.
+
+| In the Spelling box | Does |
+|---|---|
+| Change to | The replacement; an empty field leaves the box open |
+| Change | Replaces this word, keeping its first letter's look |
+| Change All | Also replaces later occurrences during this check; each replacement has its own Undo step |
+| Ignore | Leaves this occurrence alone |
+| Ignore All | Leaves this word alone for the rest of this check |
+| Add | Keeps the word in your own list for future checks |
+| Cancel | Stops and leaves the word selected |
+
+For a word twice in a row, Delete removes the second word and the blanks before it. Change All and Add are grey then.
+Alt and a marked letter chooses a control; Tab moves between them. Ctrl+Z undoes a change after leaving the box.
+
+Your own words are in **ep-words.txt**, beside [ep.ini](#the-settings-file), one UTF-8 word per line.
+Add appends to that file. Ignore All, Change All and the words remembered during a check are forgotten when it ends.
+There are no spelling marks under the text while you write.
+
+See also: [Undo a mistake](#undo-a-mistake), [Find text](#find-text)
 
 ### Count words
 
@@ -879,7 +914,7 @@ A file gets the ending `.PRN`. An empty From means the first page, and an empty 
 ### Print on a Tandy DMP-133
 
 1. Set the switches of the printer: 2, 3 and 7 on, all others off. Switch it off before you change them.
-2. With the printer off, turn the paper until a fold is at the print head. Then switch it on.
+2. Turn the paper until a fold is at the print head. Do so again after a print that stopped partway.
 3. Choose File > Printer Setup and Tandy DMP133.
 4. Choose File > Print.
 
@@ -1020,7 +1055,6 @@ If it was saving just then, there may be a file such as `EPSAV001.TMP` beside yo
 
 ### What isn't there yet
 
-- Checking spelling. Its command is grey.
 - The fonts of printers other than the Tandy DMP-133, and printing directly to printers of Windows and Linux.
 - Pictures in Draft and Layout view.
 - More than one document at a time.
@@ -1082,7 +1116,7 @@ Choose a command to read about it.
 | [Apply Style](#apply-a-style) | Gives text a style |
 | [Attach Style Sheet](#attach-another-style-sheet) | Chooses the style sheet |
 | **Utilities** | |
-| [Spelling](#what-isnt-there-yet) | Not there yet |
+| [Spelling](#check-spelling) | Checks spelling; opens the Spelling box |
 | [Word Count](#count-words) | Counts pages and words |
 | **Help** | |
 | [Manual, Keys, About](#get-help) | Help and the version |
@@ -1107,6 +1141,7 @@ In a Linux terminal, a key works only if the terminal passes it on.
 | Ctrl+F, F3 | Find, find next |
 | Ctrl+H | Replace, on DOS and Windows |
 | Ctrl+G or F5 | Go to |
+| F7 | [Check spelling](#check-spelling) |
 | **Letters** | |
 | Ctrl+B, Ctrl+T | Bold, italic |
 | Ctrl+I | Italic, on DOS |
@@ -1154,6 +1189,9 @@ Print Preview, the manual, the ruler and boxes have keys of their own. The botto
 
 **A**
 
+- American English: [Check spelling](#check-spelling)
+- Adding your own words: [Check spelling](#check-spelling)
+
 - About Electric Platen: [Get help](#get-help)
 - Adding a remark: [Annotations](#annotations)
 - Aligning text: [Align text](#align-text); [Set tab stops](#set-tab-stops)
@@ -1177,7 +1215,8 @@ Print Preview, the manual, the ruler and boxes have keys of their own. The botto
 
 **C**
 
-- Capitals: [Other looks for letters](#other-looks-for-letters); [Find text](#find-text)
+- Capitals: [Check spelling](#check-spelling); [Other looks for letters](#other-looks-for-letters); [Find text](#find-text)
+- Change All: [Check spelling](#check-spelling)
 - Case, matching: [Find text](#find-text)
 - Centering: [Align text](#align-text)
 - Centimeters: [Type measurements](#type-measurements)
@@ -1214,6 +1253,7 @@ Print Preview, the manual, the ruler and boxes have keys of their own. The botto
 **E**
 
 - Entry in the index: [Make an index](#make-an-index)
+- ep-words.txt: [Check spelling](#check-spelling)
 - ep.ini: [The settings file](#the-settings-file)
 - Error messages: [What a message means](#what-a-message-means)
 - Exit: [Leave the program](#leave-the-program)
@@ -1245,6 +1285,8 @@ Print Preview, the manual, the ruler and boxes have keys of their own. The botto
 - Hidden text: [Hide text](#hide-text); [Choose what the screen shows](#choose-what-the-screen-shows)
 
 **I**
+
+- Ignore All: [Check spelling](#check-spelling)
 
 - IBM PC letters: [Print on paper](#print-on-paper)
 - Inches: [Type measurements](#type-measurements)
@@ -1342,6 +1384,8 @@ Print Preview, the manual, the ruler and boxes have keys of their own. The botto
 - Ruler: [Set tabs on the ruler](#set-tabs-on-the-ruler)
 
 **S**
+
+- Spelling, Spelling box: [Check spelling](#check-spelling)
 
 - Saving: [Save a document](#save-a-document); [Save as plain text](#save-as-plain-text); [Save as PDF](#save-as-pdf)
 - Screen, parts of the: [What is on the screen](#what-is-on-the-screen); [Choose what the screen shows](#choose-what-the-screen-shows)

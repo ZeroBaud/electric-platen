@@ -199,8 +199,7 @@ static char *changed_text(const char *text, size_t *length, const char *name, co
     return fresh;
 }
 
-/* Makes the folders above the file that don't exist yet. */
-static void make_folders(void) {
+void settings_make_folder(void) {
 #ifndef __WATCOMC__
     char *place;
     for (place = settings_file + 1; *place; ++place) {
@@ -219,7 +218,7 @@ static int write_whole(const char *text, size_t length) {
     char *fresh = memory_resize(NULL, name_length + 1);
     const char *reason = "Can't write ";
     int file, fine = 0;
-    make_folders();
+    settings_make_folder();
     if (fresh) {
         strcpy(fresh, settings_file);
         strcpy(fresh + name_length - 3, "new");

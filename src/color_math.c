@@ -12,7 +12,7 @@ typedef struct {
     uint8_t foregrounds[COLOR_PARTS], backgrounds[PART_AUTO_BREAK]; /* Later parts have the text's background. */
     uint8_t shadows[2], screen[16];
 } Scheme;
-#include "color_schemes.inc"
+#include "color_schemes.h"
 /* What the furniture's colors are made from. */
 enum { BASE_INK, BASE_ACCENT, BASE_WARM };
 static const uint32_t scheme_bases[COLOR_SCHEMES][3] = {

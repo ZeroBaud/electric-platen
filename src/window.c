@@ -17,6 +17,7 @@
 #include "window_parts.h"
 #include "word_file.h"
 #include "word_count.h"
+#include "spelling_command.h"
 #include "preferences.h"
 #include "hidden_view.h"
 #include "view_settings.h"
@@ -1207,6 +1208,7 @@ static uint32_t use_command(Window *window, int command) {
     if (command == COMMAND_PDF) pdf_command(window);
     if (command == COMMAND_PRINT) print_command(window);
     if (command == COMMAND_WORD_COUNT) word_count_command(window);
+    if (command == COMMAND_SPELLING) spelling_command(window);
     if (command == COMMAND_PREVIEW) {
         preview_command(window);
         if (!resize_window(window)) forget_rows(window);
@@ -1240,6 +1242,7 @@ static uint32_t use_menu(Window *window, uint32_t key) {
     usable[COMMAND_PASTE] = edit_can_paste();
 #endif
     usable[COMMAND_FIND_NEXT] = search_is_ready(window);
+    usable[COMMAND_SPELLING] = spelling_available();
     usable[COMMAND_SELECT_ALL] = window->editor->document.length > 0;
     usable[COMMAND_PRINTED_BREAKS] += view_settings.printed_breaks;
     usable[COMMAND_LAYOUT] += window->layout != NULL;
@@ -1283,6 +1286,7 @@ static int use_key(Window *window, uint32_t key) {
     else if (key == LAYOUT_KEY) use_command(window, COMMAND_LAYOUT);
     else if (key == SEARCH_KEY) use_command(window, COMMAND_SEARCH);
     else if (key == 7 || key == KEY_F5) use_command(window, COMMAND_GO_TO);
+    else if (key == KEY_F7) use_command(window, COMMAND_SPELLING);
     else if (key == KEY_F3) use_command(window, COMMAND_FIND_NEXT);
     else if (key == KEY_F1) use_command(window, COMMAND_KEYS);
     else if (key == KEY_CONTROL_BACKSPACE) use_command(window, COMMAND_REPLACE);

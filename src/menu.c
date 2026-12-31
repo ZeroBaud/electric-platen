@@ -88,7 +88,7 @@ static const Item items_4[] = {
     {"&Attach Style Sheet...", COMMAND_ATTACH_STYLES, "Attach or detach paragraph and letter styles", ""},
 };
 static const Item items_5[] = {
-    {"&Spelling...", COMMAND_NONE, "Checks spelling", ""},
+    {"&Spelling...", COMMAND_SPELLING, "Checks spelling against the American English list", "F7"},
     {"&Word Count", COMMAND_WORD_COUNT, "Counts pages, words, letters and paragraphs", ""},
 };
 static const Item items_6[] = {
@@ -187,6 +187,7 @@ static int available(const Item *item, const int *usable) {
 /* Explain commands that currently have nothing to do. */
 static const char *disabled_reason(const Item *item) {
     switch (item->command) {
+    case COMMAND_SPELLING: return "words/american.lex is missing";
     case COMMAND_UNDO: return "nothing to undo";
     case COMMAND_REDO: return "nothing to redo";
     case COMMAND_CUT: case COMMAND_COPY: return "select text first";

@@ -16,7 +16,7 @@ import tempfile
 import time
 
 CORE = 'scan utf8 memory store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files settings view_settings view_file colors color_math color_file folder_linux edit hidden_text search insert picture_file entries'.split()
-WINDOW = 'mouse dialog drop_list file_commands lines sheets layout_view pages lists menu box form_fields printer font_lists format_box paragraph_boxes section_boxes ruler_tabs insert_boxes list_boxes insert_commands style_commands style_boxes style_forms color_box preferences start_screen key_help manual_view bars page_paint window window_mouse search_commands go_to go_to_pages preview text_preview graphic_preview graphic_linux preview_options pdf_command print_command serial_box hidden_view word_count progress'.split()
+WINDOW = 'mouse dialog drop_list file_commands lines sheets layout_view pages lists menu box form_fields printer font_lists format_box paragraph_boxes section_boxes ruler_tabs insert_boxes list_boxes insert_commands style_commands style_boxes style_forms color_box preferences start_screen key_help manual_view bars page_paint window window_mouse search_commands go_to go_to_pages preview text_preview graphic_preview graphic_linux preview_options pdf_command print_command serial_box hidden_view word_count progress words suggest spelling spelling_command'.split()
 PRINT = 'paper_lines screen_lines print_pages page_list print_strokes picture_image letter_shapes page_image pdf_file output_file text_pages code_pages'.split()
 WINDOWS_FLAGS = '-std=c99 -D_XOPEN_SOURCE=700 -Wall -Wextra -Wno-stringop-truncation -Werror -O1 -g'.split()  # Its compiler has no sanitizers.
 WINDOWS_LIBRARIES = '-static -lshell32 -luser32 -lgdi32'.split()
@@ -25,7 +25,7 @@ wine_holder = None  # The program that keeps Wine running.
 FLAGS = '-std=c99 -D_XOPEN_SOURCE=700 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-pie -no-pie'.split()
 
 
-def run(command, *, allowed=(0,), full=None, env=None):
+def run(command, *, allowed=(0,), full=None, env=None, success_stderr=None):
     """Run a child, rejecting unexpected status codes and sanitizer diagnostics."""
     in_wine = on_windows and Path(str(command[0]) + '.exe').exists()
     if in_wine:
@@ -34,7 +34,7 @@ def run(command, *, allowed=(0,), full=None, env=None):
         # Set limits in the child shell; preexec_fn is unsafe in a threaded runner.
         command = ['bash', '-c', 'trap "" XFSZ; ulimit -f "$1"; shift; exec "$@"', 'full', str(full), *command]
     result = subprocess.run(list(map(str, command)), capture_output=True, timeout=90, env=env)
-    if result.returncode not in allowed or result.stderr:
+    if result.returncode not in allowed or (result.stderr and result.stderr.replace(b'\r\n', b'\n') != success_stderr):
         raise RuntimeError('%s (exit %d)\n%s%s' % (' '.join(map(str, command)), result.returncode,
                            result.stdout.decode(errors='replace'), result.stderr.decode(errors='replace')))
     if in_wine:
@@ -97,6 +97,14 @@ def expect_same(program, arguments, full=None):
     result = run([program, *arguments], full=full)
     if result.stdout.strip() != b'same':
         raise RuntimeError('%s: %s' % (arguments, result.stdout.decode(errors='replace')))
+
+
+def check_spelling(work, name, arguments):
+    """Run the standalone spelling checks, retaining their own success assertions and diagnostic convention."""
+    expected = (name + ': all checks passed\n').encode()
+    result = run([work / name, *arguments], success_stderr=expected if name == 'spelling_check' else None)
+    if name != 'spelling_check' and expected not in result.stdout.replace(b'\r\n', b'\n'):
+        raise RuntimeError(name + ' did not report success')
 
 
 def backup(work, number, path):
@@ -398,12 +406,27 @@ def main():
                 output = work / (part + '.o')
                 objects[folder, part] = output
                 tasks.append((build_object, (compiler, '%s/%s.c' % (folder, part), output, [], [])))
+            # Rename only the definitions: suggest_check wraps calls, including calls inside words.c, to count their cost.
+            counted = work / 'counted_words.c'
+            counted.write_text(Path('src/words.c').read_text().replace('void words_begin(', 'void counted_begin(')
+                               .replace('int words_next(', 'int counted_next('))
+            tasks.append((build_object, (compiler, counted, work / 'counted_words.o', ['-Isrc'], [])))
             _, failed = pool_run(pool, tasks)
             if failed:
                 return 1
             core = [objects['src', part] for part in CORE]
-            names = ['resave', 'backup_check', 'measure', 'style_key_check']
+            tasks = []
+            for name, extra in (('words_check', ['words']), ('suggest_check', ['suggest']),
+                                ('spelling_check', ['words', 'suggest', 'spelling'])):
+                linked = core + [objects['src', part] for part in extra]
+                if name == 'suggest_check':
+                    linked.append(work / 'counted_words.o')
+                tasks.append((link_program, (compiler, 'tests/' + name + '.c', work / name, linked)))
+            tasks.append((link_program, (compiler, 'tools/make_words.c', work / 'make_words', [])))
+            spelling_tasks = tasks
+            names = ['resave' , 'backup_check', 'measure', 'style_key_check']
             tasks = [(link_program, (compiler, 'tests/%s.c' % name, work / name, core)) for name in names]
+            tasks += spelling_tasks
             tasks.append((link_program, (compiler, 'tests/hidden_check.c', work / 'hidden_check',
                           core + [objects['src', part] for part in ('lines', 'paper_lines', 'screen_lines', 'sheets', 'printer')])))
             tasks.append((link_program, (compiler, 'tests/breaks_check.c', work / 'breaks_check',
@@ -441,10 +464,20 @@ def main():
             _, failed = pool_run(pool, tasks)
             if failed:
                 return 1
+            run([work / 'make_words', 'words/american.txt', 'American English', work / 'american.lex', 'words/american-common.txt'])
+            run([work / 'make_words', 'words/american.txt', 'American English', work / 'plain.lex'])  # words_check expects no common words.
+            (work / 'spelling').mkdir()
+            (work / 'printers').mkdir()
+            (work / 'words').mkdir()
+            shutil.copy(work / 'american.lex', work / 'words/american.lex')
             check_manual(work)
             (work / 'codes').mkdir()
             tasks = [(expect_same, (work / 'shapes_check', [])), (expect_same, (work / 'progress_check', [])), (expect_same, (work / 'breaks_check', [])), (expect_same, (work / 'hidden_check', [work])), (expect_same, (work / 'manual_check', [work / 'ep.hlp', work / 'damaged.hlp'])), (expect_same, (work / 'clipboard_check', ['tests/samples/old-demos/NEWSLET.DOC']))]
-            tasks.append((expect_same, (work / 'codes_check', [work / 'codes'])))
+            tasks += [(check_spelling, (work, 'words_check', ['words/american.txt', work / 'plain.lex', work / 'damaged.lex'])),
+                      (check_spelling, (work, 'suggest_check', [work / 'american.lex'])),
+                      (check_spelling, (work, 'spelling_check', [work / 'spelling', work / 'american.lex']))]
+            tasks.append((window_check, (work, 'tests/samples/old-demos/LETTER.DOC', 'spelling', str(work))))
+            tasks.append((expect_same, (work / 'codes_check' , [work / 'codes'])))
             for path in ('demos/TERMPAPR.DOC', 'demos/HANDBOOK.DOC', 'tests/samples/old-demos/REPORT.DOC',
                          'tests/samples/old-demos/SHOPBOOK.DOC', '--rules'):
                 tasks.append((expect_same, (work / 'notes_check', [path])))

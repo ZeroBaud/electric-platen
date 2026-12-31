@@ -2,7 +2,17 @@
 
 Newest first. Each version has a tag, such as `v0.6.0`, except 0.4.2.
 
+## 0.9.0 (2026-12-31)
+
+- **Spelling** (Utilities > Spelling, F7), in American English: finds unknown words, wrong capitals and words that stand twice, from the cursor on or in
+  the selection. It offers corrections, can change or ignore a word everywhere, and keeps your own words in `ep-words.txt` (#19).
+- The word list is in the new folder `words`, which must stay beside the program. It comes from the English Speller Database by Kevin Atkinson.
+- **Tandy DMP-133:** each print job now tells the printer that the sheet starts here. After a print that was cut off, it should be enough to set the
+  fold at the print head, without switching the printer off. This is not tried on paper yet.
+
 ## 0.8.0 (2026-12-31)
+
+This version has a tag but no download of its own. The downloads of 0.9.0 include it.
 
 - **Prints with the printer's own fonts** (#31), first on the Tandy DMP-133: Pica, Elite, condensed, near letter quality and wide letters, with
   bold, italic, underline, raised and lowered letters, columns, frames and page numbers. Tested on a real one. Choose it in File > Printer Setup.

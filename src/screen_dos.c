@@ -502,6 +502,7 @@ uint32_t screen_key(void)
             if (scan == 0x3d) return KEY_F3;
             if (scan == 0x3e) return KEY_F4;
             if (scan == 0x3f) return KEY_F5;
+            if (scan == 0x41) return KEY_F7;
         }
     }
     if (registers.h.al == 8 && registers.h.ah == 0x23) return KEY_CONTROL_BACKSPACE; /* The H key, not Backspace. */

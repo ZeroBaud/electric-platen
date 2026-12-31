@@ -264,7 +264,7 @@ static int begin_page(unsigned number) {
 static void escape_code(int byte) {
     switch (byte) {
     case 21: break;                         /* CR alone. */
-    case 72: case 66: case 83: case 64: case 16: command = byte; parameter = 1; return;
+    case 72: case 52: case 66: case 83: case 64: case 16: command = byte; parameter = 1; return;
     case 15: require(!looks, "looks left on before wide off"); wide = 0; break;
     case 14: require(!looks, "looks left on before wide on"); wide = 1; break;
     case 19: case 23: case 20: case 18: case 29:
@@ -284,6 +284,7 @@ static void escape_code(int byte) {
 static void command_parameter(int byte) {
     switch (command) {
     case 72: require(byte == 0, "unknown skip-at-fold parameter"); break;
+    case 52: require(byte == 66 && !down && !across, "the top of the sheet set elsewhere, or another length"); break;
     case 66: require(byte <= 1, "unknown italic parameter"); looks = (looks & ~ITALIC_INK) | (byte ? ITALIC_INK : 0); break;
     case 83:
         require(byte <= 1, "unknown raised/lowered parameter");

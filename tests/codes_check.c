@@ -38,14 +38,14 @@ static uint32_t random_number(uint32_t *state) {
 int main(int count, char **arguments) {
     static const uint16_t bold[] = {27, 31}, unbold[] = {27, 32}, condensed[] = {27, 15, 27, 20};
     static const uint16_t place[] = {27, 16, CODE_HIGH, CODE_LOW}, nlq[] = {27, 15, 27, 18};
-    static const uint16_t begin[] = {27, 21, 13, 27, 72, 0, 27, 19, 27, 54}, finish[] = {27, 19, 27, 54};
+    static const uint16_t begin[] = {27, 21, 13, 27, 72, 0, 27, 19, 27, 54, 27, 52, 66}, finish[] = {27, 19, 27, 54};
     static const uint16_t line[] = {27, 64, CODE_LOW};
     static const char base[] = "ep-printer-fonts 1\nname \"Check\"\nfont 0 \"Pica\" 10 24\nbegin 27 21 # start\nselect 0 27 19 # choose\n";
     static const char *const wrong[] = {
         "letters 438 128 255\n", "letters 437 127 255\n", "letters 850 200 199\n", "begin 1\n", "select 0 2\n",
         "select 1 27\n", "twice 1\n", "twice 0\ntwice 0\n", "look bold 1 end 2\nlook bold 3 end 4\n",
-        "look bold 1 2 3 4 5 6 7 end 1 2 3 4 5 6\n", "look unknown 1 end 2\n", "look bold 1 2\n", "look bold end 2\n", "look bold 1 end\n",
-        "finish 256\n", "finish high\n", "finish low\n", "finish 1 2 3 4 5 6 7 8 9 10 11 12 13\n",
+        "look bold 1 2 3 4 5 6 7 8 9 end 1 2 3 4 5 6 7 8\n", "look unknown 1 end 2\n", "look bold 1 2\n", "look bold end 2\n", "look bold 1 end\n",
+        "finish 256\n", "finish high\n", "finish low\n", "finish 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17\n",
         "line-height 144 high\n", "line-height 0 low\n", "place 1 60 low\n", "place 0 65536 low\n",
         "paper-start -1 0\n", "paper-start 2147483648 0\n", "paper-start 0 0 extra\n",
         "finish 99999999999999999999999999999999999999999999999999999999999999999999999999\n",
@@ -134,7 +134,7 @@ int main(int count, char **arguments) {
     write_copy(path, "select 0 1\n", 11, base);
     wrong_codes();
     write_copy(path, base, sizeof base - 1,
-        "letters 850 128 255 # comment\nfinish 0 # comment\nlook bold 1 2 3 4 5 6 end 1 2 3 4 5 6 # comment\n"
+        "letters 850 128 255 # comment\nfinish 0 # comment\nlook bold 1 2 3 4 5 6 7 8 end 1 2 3 4 5 6 7 8 # comment\n"
         "twice 0 # comment\nplace 0 65535 high low # comment\nline-height 65535 low # comment\npaper-start 2147483647 0 # comment\n"
         "line-width 2147483647 # comment\n");
     assert(!printer_codes_read(&codes) && codes.code_page == 850 && codes.left == 2147483647L);
