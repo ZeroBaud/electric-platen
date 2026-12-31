@@ -1,6 +1,6 @@
 # Electric Platen user's manual
 
-Electric Platen is a word processor for DOS, Windows and Linux in the style of Word 5.5 for DOS. This manual describes version 0.6.5.
+Electric Platen is a word processor for DOS, Windows and Linux in the style of Word 5.5 for DOS. This manual describes version 0.7.0.
 
 You can read it in the program too: choose Help > Manual. There it has a search as well.
 

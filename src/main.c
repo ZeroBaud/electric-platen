@@ -134,7 +134,7 @@ int main(int argument_count, char **arguments) {
 #ifdef __WATCOMC__
     /* On an older PC nothing else may run: all other files are compiled for a 386. */
     if (!dos_has_386() || !dos_has_vga()) {
-        fputs("This version needs a 386 with VGA. The last one for older PCs is 0.6.4.\n", stderr);
+        fputs("Electric Platen needs a 386 with VGA. For older PCs there is\nElectric-Platen-XT: https://github.com/ZeroBaud/electric-platen-xt\n", stderr);
         return 1;
     }
     dos_begin();

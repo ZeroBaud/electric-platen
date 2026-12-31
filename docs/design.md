@@ -1,6 +1,6 @@
 # Electric Platen design
 
-How Electric Platen works inside, the choices behind it, and what is planned. It describes version 0.6.5.
+How Electric Platen works inside, the choices behind it, and what is planned. It describes version 0.7.0.
 To build it, see the [README](../README.md); to use it, the [manual](manual.md).
 
 - [Aims](#aims)
@@ -95,7 +95,7 @@ version of their own, [Electric-Platen-XT](https://github.com/ZeroBaud/electric-
   always stays in memory. It used to share its place with what draws them in Print Preview, and the two were loaded from the disk again for every page. In
   DOSBox-X at 25,000 cycles that took the processor 0.84 seconds a page, and 0.51 without; a real disk adds more. It costs 30 KB, and since then the
   program doesn't start with 384 KB.
-- Without a 386 or a VGA card the program stops at once and says what it needs, and that 0.6.4 is the last version for older PCs. The checks themselves
+- Without a 386 or a VGA card the program stops at once and says what it needs, and where to find Electric-Platen-XT for older PCs. The checks themselves
   (`dos_has_386()` and `dos_has_vga()` in `dos16.c`) run on any PC.
 - Windows always has everything.
 - **In a terminal** (Linux, also over SSH) what causes a substantial delay is left out, decided once at the start. Not built yet. The likely one
