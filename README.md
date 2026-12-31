@@ -45,7 +45,7 @@ A PC with an 8088, 8086 or 286, or with a CGA, EGA, MDA or Hercules card, is too
 **[Electric-Platen-XT](https://github.com/ZeroBaud/electric-platen-xt)**, a version of its own.
 
 On DOS it is tested in the DOSBox-X emulator, and it runs on one real PC so far, a 486DX2/66.
-If you try it on another, please [tell us how it went](https://github.com/ZeroBaud/electric-platen/issues).
+If you try it on another, please [tell us how it went](https://github.com/ZeroBaud/electric-platen/discussions).
 
 **Keep a copy of documents that matter to you.** Saving also keeps the previous version, with the ending `.BAK`.
 
@@ -105,6 +105,11 @@ Press **Alt** and a letter to open a menu, or **F10**. **Esc** goes back. The bo
 | Ctrl+O, Ctrl+S, Ctrl+Q | Open, save, exit |
 
 **Help > Manual**, or the [manual](docs/manual.md) here, has the rest, from a first letter to an index.
+
+## Questions and bugs
+
+Questions, ideas, or just to say how it runs on your PC: [Discussions](https://github.com/ZeroBaud/electric-platen/discussions).
+Bugs: [Issues](https://github.com/ZeroBaud/electric-platen/issues).
 
 ## Credits
 
