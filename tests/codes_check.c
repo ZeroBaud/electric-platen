@@ -38,7 +38,7 @@ static uint32_t random_number(uint32_t *state) {
 int main(int count, char **arguments) {
     static const uint16_t bold[] = {27, 31}, unbold[] = {27, 32}, condensed[] = {27, 15, 27, 20};
     static const uint16_t place[] = {27, 16, CODE_HIGH, CODE_LOW}, nlq[] = {27, 15, 27, 18};
-    static const uint16_t begin[] = {27, 21, 27, 72, 0, 27, 19, 27, 54}, finish[] = {27, 19, 27, 54};
+    static const uint16_t begin[] = {27, 21, 13, 27, 72, 0, 27, 19, 27, 54}, finish[] = {27, 19, 27, 54};
     static const uint16_t line[] = {27, 64, CODE_LOW};
     static const char base[] = "ep-printer-fonts 1\nname \"Check\"\nfont 0 \"Pica\" 10 24\nbegin 27 21 # start\nselect 0 27 19 # choose\n";
     static const char *const wrong[] = {
