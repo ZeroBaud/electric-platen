@@ -42,7 +42,7 @@ Still to come: printing with the printer's own fonts, and to today's printers. C
 ![The File menu on a VGA card, in color](docs/pictures/vga.png)
 
 A PC with an 8088, 8086 or 286, or with a CGA, EGA, MDA or Hercules card, is too small for this version. For those there is
-**[Electric-Platen-XT](https://github.com/ZeroBaud/electric-platen-xt)**, a version of its own. It is still a test version: slow on an 8088, much better on a 286.
+**[Electric-Platen-XT](https://github.com/ZeroBaud/electric-platen-xt)**, a version of its own.
 
 On DOS it is tested in the DOSBox-X emulator, and it runs on one real PC so far, a 486DX2/66.
 If you try it on another, please [tell us how it went](https://github.com/ZeroBaud/electric-platen/issues).
