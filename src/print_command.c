@@ -1,7 +1,8 @@
-/* File > Print: the box that asks what to print, and the printing: to a printer port or a file, as plain text for any printer. On DOS this
-   always stays in memory, because its functions are asked for every byte. */
+/* File > Print: the box that asks what to print, and the printing: to a printer port or a file, with the chosen printer's own codes if its
+   description has any, or else as plain text for any printer. On DOS this always stays in memory, because its functions are asked for every byte. */
 #include "print_command.h"
 #include "box.h"
+#include "code_pages.h"
 #include "file_box.h"
 #include "files.h"
 #include "folder.h"
@@ -32,6 +33,9 @@ static struct {
     int is_stopped;
     uint32_t count; /* Bytes that the printer took. */
     unsigned pages_before; /* Of the copies that are done. */
+    int is_code;           /* 1 while the bytes are parts of a printer's code. */
+    int rest_count;        /* If the user stopped in the middle of one: what is still to be sent of it. */
+    uint8_t rest[MOST_CODE_BYTES];
 } sending;
 
 typedef struct {
@@ -39,6 +43,9 @@ typedef struct {
     BoxExtras extras;
     const Backdrop *backdrop; /* While the box is open. */
     TextWishes wishes;
+    PrinterCodes codes;
+    int has_codes;          /* 1 if the chosen printer has some: then nothing needs to be asked about letters and looks. */
+    char title[PRINTER_NAME_ROOM + 32]; /* Says at the bottom of the box how it will print. */
     const char *places[MOST_PORTS + 2]; /* The ports that this PC has, a file, and NULL. */
     int first;              /* The first field that is shown: without ports, where to and how many needn't be asked. */
     int port;               /* -1 for a file. */
@@ -167,8 +174,10 @@ static int ask_what(Window *window, PrintDraft *draft) {
         draft->extras.count = 1;
         draft->extras.button = print_box_button;
     }
-    done = box_form(&backdrop, count ? "Print" : "Print to a File", draft->fields + draft->first, FIELDS - draft->first,
-                    "Plain text, without fonts, shading or pictures", &draft->extras);
+    strcpy(draft->title, "Plain text, without fonts, shading or pictures");
+    if (draft->has_codes) { strcpy(draft->title, "With the fonts of "); strcat(draft->title, printer_name()); }
+    done = box_form(&backdrop, count ? "Print" : "Print to a File", draft->fields + draft->first, (draft->has_codes ? LETTERS : FIELDS) - draft->first,
+                    draft->title, &draft->extras);
     if (done) remember_choices(draft);
     redraw_all(window);
     return done;
@@ -243,8 +252,9 @@ static int prepare_port(Window *window, const PrintDraft *draft) {
         if (!done) return 0;
         serial_read(draft->port, &settings);
     }
-    if (draft->port >= FIRST_SERIAL && settings.data_bits < 8 && draft->wishes.has_pc_letters) {
-        show_problem(window, "Print", "IBM PC letters need 8 data bits. Please choose Plain ASCII, or 8 at Serial Port.");
+    if (draft->port >= FIRST_SERIAL && settings.data_bits < 8 && (draft->has_codes || draft->wishes.has_pc_letters)) {
+        show_problem(window, "Print", draft->has_codes ? "This printer's codes need 8 data bits. Please choose 8 at Serial Port." :
+                     "IBM PC letters need 8 data bits. Please choose Plain ASCII, or 8 at Serial Port.");
         return 0;
     }
     result = port_begin(draft->port, &settings, 0);
@@ -255,6 +265,9 @@ static int prepare_port(Window *window, const PrintDraft *draft) {
     if (result != PORT_READY) show_problem(window, "Print", "This serial port doesn't work.");
     return result == PORT_READY;
 }
+
+/* Keeps in mind which bytes belong together. Codes that begin after a stop don't matter: nothing of them was sent. */
+static void send_code(int begins) { sending.is_code = begins && !sending.is_stopped; }
 
 /* Sends a byte, and waits as long as the printer or the user wants. After the user gave up, nothing is sent any more. */
 static void send_byte(int byte) {
@@ -267,19 +280,24 @@ static void send_byte(int byte) {
         }
         if (progress_wait(describe_state(sending.port, state))) sending.is_stopped = 1;
     }
+    if (sending.is_code && sending.rest_count < MOST_CODE_BYTES) sending.rest[sending.rest_count++] = (uint8_t)byte;
 }
 
 /* Says which page begins, counted through all copies. */
 static int begin_page(unsigned page) { return progress_page(sending.pages_before + page); }
 
 /* After a job was broken off: offers to push out the sheet that is in the printer. */
-static void offer_form_feed(Window *window) {
+static void offer_form_feed(Window *window, const PrintDraft *draft) {
     static const char *const buttons[] = {"&Yes", "&No", NULL};
-    if (show_box(window, "Print", "The printer still prints what it has already, so the last page may be incomplete.\nPush out the paper?", buttons, 0) != 0) return;
-    sending.is_stopped = 0;
+    int number;
+    const int is_wanted = show_box(window, "Print", "The printer still prints what it has already, so the last page may be incomplete.\nPush out the paper?",
+                                   buttons, 0) == 0;
+    if (!is_wanted && !draft->has_codes) return;
+    sending.is_stopped = sending.is_code = 0;
     progress_begin("Print", 0);
-    send_byte('\r');
-    send_byte('\f');
+    for (number = 0; number < sending.rest_count; ++number) send_byte(sending.rest[number]); /* Or the printer would take what follows as its end. */
+    if (draft->has_codes) code_pages_quiet(&draft->codes, send_byte); /* The next job mustn't begin in bold. */
+    if (is_wanted) { send_byte('\r'); send_byte('\f'); }
     redraw_all(window);
 }
 
@@ -292,7 +310,13 @@ static unsigned count_pages(const PrintPages *pages, const TextWishes *wishes) {
     return last >= first ? last - first + 1 : 0;
 }
 
-/* Lays the pages out for a printer whose letters are all as wide, and writes or sends them. Returns a TEXT_ result. */
+/* Writes or sends the wanted pages once, in the way that the printer takes them. */
+static int write_copy(PrintPages *pages, PrintDraft *draft, uint32_t *replaced) {
+    return draft->has_codes ? code_pages_write(pages, draft->path, &draft->wishes, &draft->codes, replaced) :
+                              text_pages_write(pages, draft->path, &draft->wishes, replaced);
+}
+
+/* Lays the pages out for the printer, and writes or sends them. Returns a TEXT_ result. */
 static int write_pages(Window *window, PrintDraft *draft, uint32_t *replaced) {
     PrintPages *pages = print_begin_kept(&window->editor->document, &window->kept_pages); /* It sees by itself whether those are of use. */
     uint32_t replaced_again;
@@ -303,15 +327,15 @@ static int write_pages(Window *window, PrintDraft *draft, uint32_t *replaced) {
     draft->wishes.place = window->cursor;
     draft->wishes.begin_page = begin_page;
     draft->wishes.must_stop = progress_step;
-    if (draft->port >= 0) draft->wishes.put = send_byte;
+    if (draft->port >= 0) { draft->wishes.put = send_byte; draft->wishes.code = send_code; }
     memset(&sending, 0, sizeof sending);
     sending.port = draft->port;
     progress_begin("Print", count > 65535u / draft->copies ? 0 : count * draft->copies);
-    result = text_pages_write(pages, draft->path, &draft->wishes, replaced);
+    result = write_copy(pages, draft, replaced);
     for (copy = 1; copy < draft->copies && result == TEXT_WRITTEN && !sending.is_stopped; ++copy) {
         if (!count) count = count_pages(pages, &draft->wishes); /* Now all are known. */
         sending.pages_before = count * copy;
-        result = text_pages_write(pages, draft->path, &draft->wishes, &replaced_again);
+        result = write_copy(pages, draft, &replaced_again);
     }
     if (sending.is_stopped) result = TEXT_STOPPED;
     print_end(pages);
@@ -335,25 +359,35 @@ static void show_result(Window *window, const PrintDraft *draft, int result, uin
     window->message = window->notice;
 }
 
-/* Prints with the built-in printer for plain text; the chosen one comes back afterwards, as with Save as PDF. */
+/* Prints with the chosen printer's codes, or with the built-in printer for plain text; then the chosen one comes back, as with Save as PDF. */
 static void print_draft(Window *window, PrintDraft *draft) {
     const int has_layout = window->layout != NULL;
     char before[PRINTER_NAME_ROOM];
+    const char *problem = NULL;
     uint32_t replaced = 0;
-    int result;
+    int result = TEXT_NOT_WRITTEN;
     if (has_layout) layout_end(window); /* Its sheets need the memory. */
     store_make_room();
     strcpy(before, printer_file());
-    printer_breaks(0);
-    if (printer_is_measured()) printer_use_plain();
-    result = write_pages(window, draft, &replaced);
+    memset(&sending, 0, sizeof sending);
+    if (draft->has_codes) {
+        problem = printer_codes_read(&draft->codes);
+        if (!problem) problem = printer_breaks(1);
+    } else {
+        printer_breaks(0);
+        if (printer_is_measured()) printer_use_plain();
+    }
+    if (!problem) result = write_pages(window, draft, &replaced);
     if (*before && strcmp(before, printer_file())) printer_choose(before);
     printer_breaks(view_settings.printed_breaks);
+    if (result == TEXT_WRITTEN || !sending.count) printer_codes_free(&draft->codes); /* Layout view may need the memory. */
     store_take_back();
     if (has_layout && !layout_begin(window)) window->message = "There isn't enough memory for Layout view.";
     redraw_all(window);
-    if (result != TEXT_WRITTEN && sending.count) offer_form_feed(window);
-    if (result == TEXT_NO_SUCH_PAGE) show_problem(window, "Print", "The document has no such page. Nothing was printed.");
+    if (result != TEXT_WRITTEN && sending.count) offer_form_feed(window, draft);
+    printer_codes_free(&draft->codes);
+    if (problem) show_problem(window, "Print", problem);
+    else if (result == TEXT_NO_SUCH_PAGE) show_problem(window, "Print", "The document has no such page. Nothing was printed.");
     else if (result == TEXT_NOT_WRITTEN) show_problem(window, "Print", "The file couldn't be written. The disk may be full or protected.");
     else if (result == TEXT_NO_MEMORY) show_problem(window, "Print", "There isn't enough memory for that.");
     else show_result(window, draft, result, replaced);
@@ -363,7 +397,9 @@ void print_command(Window *window) {
     PrintDraft *draft = memory_resize(NULL, sizeof *draft);
     if (!draft) { window->message = "There isn't enough memory for that."; return; }
     memset(draft, 0, sizeof *draft);
-    if (ask_what(window, draft)) {
+    draft->has_codes = printer_has_codes();
+    if (draft->has_codes < 0) show_problem(window, "Print", "The printer's description can't be read now. There may be too little memory.");
+    else if (ask_what(window, draft)) {
         if (draft->port < 0) { if (choose_file(window, draft->path)) print_draft(window, draft); }
         else if (prepare_port(window, draft)) {
             if (printer_answers(window, draft->port)) print_draft(window, draft);

@@ -1,6 +1,7 @@
 /* Reading printer descriptions. A file is read once from beginning to end, and its names are kept; letter widths are loaded only while
    printed breaks need them. A ready-made description saves a slow 386 about a second at startup on DOS: see read_ready(). */
 #include "printer.h"
+#include "printer_codes.h"
 #include "folder.h"
 #include "memory.h"
 #include "settings.h"
@@ -36,10 +37,18 @@ typedef struct {
     int has_loaded;              /* 1 while its widths are in memory. */
 } Printer;
 
+/* Duplicate rows remembered only while codes are read. */
+typedef struct {
+    PrinterCodes *codes;
+    unsigned rows, looks;
+} CodeReading;
+
 /* A description while it is read. */
 typedef struct {
     int loads_widths, is_stopped; /* The second is 1 if a key ended the reading. */
     int file, used, place;
+    CodeReading *code_reading; /* NULL while only fonts and widths are wanted. */
+    int bad_word; /* A word was too long, contained a null byte, or had unfinished quotes. */
     int next;                /* The letter to come, or END_OF_FILE. */
     char word[WORD_ROOM];
     char bytes[512];
@@ -49,6 +58,7 @@ typedef struct {
 
 enum { WIDTHS_ROOM = 352 };  /* Letters with a width: see width_index(). */
 
+static int chosen_codes = -1; /* Unknown until the chosen text has been inspected. */
 static int keep_widths;
 static int (*stop_reading)(void); /* While widths are loaded ahead: 1 if a key waits. */
 static char chosen_file[PRINTER_NAME_ROOM];
@@ -150,27 +160,44 @@ static int next_word(Description *description) {
     int is_quoted;
     while (at_blank(description)) step(description);
     if (description->next == '\n' || description->next == END_OF_FILE) return 0;
+    if (description->next == '#') {
+        strcpy(description->word, "#");
+        skip_line(description);
+        return 1;
+    }
     is_quoted = description->next == '"';
     if (is_quoted) step(description);
-    while (description->next != END_OF_FILE && (is_quoted ? description->next != '"' : description->next != '\n' && !at_blank(description))) {
+    while (description->next != END_OF_FILE && description->next != '\n' &&
+           (is_quoted ? description->next != '"' : !at_blank(description))) {
         if (is_quoted && description->next == '\\') step(description);
+        if (!description->next) description->bad_word = 1;
+        if (length == WORD_ROOM - 1) description->bad_word = 1;
         if (length < WORD_ROOM - 1) description->word[length++] = (char)description->next;
         step(description);
     }
-    if (is_quoted) step(description);
+    if (is_quoted) {
+        if (description->next != '"') description->bad_word = 1;
+        else step(description);
+    }
     description->word[length] = 0;
     return 1;
 }
 
-/* Reads a whole number of this line that must lie within bounds. */
-static int next_number(Description *description, long low, long high, long *number) {
+/* Checks a decimal word without overflowing a long, including on DOS. */
+static int word_number(Description *description, long low, long high, long *number) {
     const char *text = description->word;
-    if (!next_word(description) || !*text) return 0;
+    if (description->bad_word || !*text) return 0;
     for (*number = 0; *text; ++text) {
-        if (*text < '0' || *text > '9' || *number > 9999999L) return 0;
-        *number = *number * 10 + *text - '0';
+        int digit = *text - '0';
+        if (digit < 0 || digit > 9 || *number > 214748364L || (*number == 214748364L && digit > 7)) return 0;
+        *number = *number * 10 + digit;
     }
     return *number >= low && *number <= high;
+}
+
+/* Reads a whole number of this line that must lie within bounds. */
+static int next_number(Description *description, long low, long high, long *number) {
+    return next_word(description) && word_number(description, low, high, number);
 }
 
 /* Reads the number of a font that a line before has described. */
@@ -261,18 +288,19 @@ static const char *read_widths(Description *description) {
     font = font_number(&description->printer, (int)number);
     if (description->loads_widths && !add_widths(font, style)) return no_memory;
     if (!next_number(description, 32, 0x10FFFFL, &letter)) return problem;
-    if (!description->loads_widths) {
+    if (!description->loads_widths && !description->code_reading) {
         skip_line(description);
         count = 1;
     } else
     for (;; ++count) {
         if (stop_reading && stop_reading()) { description->is_stopped = 1; return problem; } /* Finding a letter's place can take long. */
         while (at_blank(description)) step(description);
+        if (description->next == '#') { skip_line(description); break; }
         if (description->next == '\n' || description->next == END_OF_FILE) break;
         if (!next_number(description, 1, 5000, &width)) return problem;
         {
-            const int index = width_index((uint32_t)letter + count);
-            if (index >= 0 && index < WIDTHS_ROOM) font->widths[style][index] = (uint16_t)width;
+            const int index = description->loads_widths ? width_index((uint32_t)letter + count) : -1;
+            if (description->loads_widths && index >= 0 && index < WIDTHS_ROOM) font->widths[style][index] = (uint16_t)width;
         }
     }
     if (!count) return problem;
@@ -280,23 +308,144 @@ static const char *read_widths(Description *description) {
     return NULL;
 }
 
+/* Code row numbers also give each singleton row a bit for duplicate checks. */
+enum { ROW_LETTERS, ROW_BEGIN, ROW_FINISH, ROW_SELECT, ROW_LOOK, ROW_TWICE, ROW_PLACE, ROW_LINE_HEIGHT, ROW_PAPER_START,
+       ROW_LINE_WIDTH, ROW_PLACE_STEP, CODE_ROWS };
+
+/* Recognises code rows without reading or allocating their contents. */
+static int code_row(const char *word) {
+    static const char *const names[] = {"letters", "begin", "finish", "select", "look", "twice", "place", "line-height", "paper-start", "line-width",
+                                        "place-step"};
+    int row;
+    for (row = 0; row < CODE_ROWS; ++row) if (!strcmp(word, names[row])) return row;
+    return -1;
+}
+
+/* Finds a declared font's codes; no stand-in is allowed in a description row. */
+static struct PrinterFontCode *declared_code(const PrinterCodes *codes, int number) {
+    int font;
+    for (font = 0; font < codes->fonts; ++font) if (codes->font_codes[font].number == number) return &codes->font_codes[font];
+    return NULL;
+}
+
+/* Reads a nonempty byte sequence, stopping at a comment, the line end, or the required look separator. */
+static int read_code_bytes(Description *description, PrinterCode *code, int row, int needs_end) {
+    int found_end = 0;
+    while (next_word(description)) {
+        long byte;
+        if (description->bad_word) return 0;
+        if (*description->word == '#') { skip_line(description); break; }
+        if (needs_end && !strcmp(description->word, "end")) { found_end = 1; break; }
+        if (code->count == MOST_CODE_BYTES) return 0;
+        if (row == ROW_PLACE && !strcmp(description->word, "high")) byte = CODE_HIGH;
+        else if ((row == ROW_PLACE || row == ROW_LINE_HEIGHT) && !strcmp(description->word, "low")) byte = CODE_LOW;
+        else if (!word_number(description, 0, 255, &byte)) return 0;
+        code->bytes[code->count++] = (uint16_t)byte;
+    }
+    return code->count && (!needs_end || found_end);
+}
+
+/* Reads and checks one code row, with its fonts already declared. */
+static const char *read_code_row(Description *description, int row) {
+    static const char problem[] = "Invalid or duplicate printer code row";
+    static const char *const looks[] = {"bold", "italic", "underline", "raised", "lowered"};
+    CodeReading *reading = description->code_reading;
+    PrinterCodes *codes = reading->codes;
+    struct PrinterFontCode *font;
+    long first, last, number;
+    int look;
+    if (row != ROW_SELECT && row != ROW_LOOK && row != ROW_TWICE && row != ROW_PLACE_STEP) {
+        if (reading->rows & (1u << row)) return problem;
+        reading->rows |= 1u << row;
+    }
+    switch (row) {
+    case ROW_LETTERS:
+        if (!next_number(description, 437, 850, &number) || (number != 437 && number != 850) ||
+            !next_number(description, 128, 255, &first) || !next_number(description, first, 255, &last)) return problem;
+        codes->code_page = (uint16_t)number;
+        codes->first_letter = (uint8_t)first; codes->last_letter = (uint8_t)last;
+        break;
+    case ROW_BEGIN:
+    case ROW_FINISH:
+        if (!read_code_bytes(description, row == ROW_BEGIN ? &codes->begin : &codes->finish, row, 0)) return problem;
+        break;
+    case ROW_SELECT:
+    case ROW_TWICE:
+        if (!next_font(description, &number)) return problem;
+        font = declared_code(codes, (int)number);
+        if (row == ROW_TWICE) {
+            if (font->prints_twice) return problem;
+            font->prints_twice = 1;
+        } else if (font->select.count || !read_code_bytes(description, &font->select, row, 0)) return problem;
+        break;
+    case ROW_LOOK:
+        if (!next_word(description) || description->bad_word) return problem;
+        for (look = 0; look < LOOK_CODES; ++look) if (!strcmp(description->word, looks[look])) break;
+        if (look == LOOK_CODES || (reading->looks & (1u << look))) return problem;
+        reading->looks |= 1u << look;
+        if (!read_code_bytes(description, &codes->look_begins[look], row, 1) ||
+            !read_code_bytes(description, &codes->look_ends[look], row, 0) ||
+            codes->look_begins[look].count + codes->look_ends[look].count > MOST_CODE_BYTES) return problem;
+        break;
+    case ROW_PLACE:
+        if (!next_font(description, &number)) return problem;
+        codes->place_font = (uint8_t)number;
+        if (!next_number(description, 1, 65535L, &number)) return problem;
+        codes->place_unit = (uint16_t)number;
+        if (!read_code_bytes(description, &codes->place, row, 0)) return problem;
+        declared_code(codes, codes->place_font)->place_unit = codes->place_unit;
+        break;
+    case ROW_PLACE_STEP:
+        if (!codes->place.count || !next_font(description, &number)) return problem;
+        font = declared_code(codes, (int)number);
+        if (font->place_unit || !next_number(description, 1, 65535L, &number)) return problem;
+        font->place_unit = (uint16_t)number;
+        break;
+    case ROW_LINE_HEIGHT:
+        if (!next_number(description, 1, 65535L, &number)) return problem;
+        codes->line_unit = (uint16_t)number;
+        if (!read_code_bytes(description, &codes->line_height, row, 0)) return problem;
+        break;
+    case ROW_PAPER_START:
+        if (!next_number(description, 0, 2147483647L, &first) || !next_number(description, 0, 2147483647L, &last)) return problem;
+        codes->left = (int32_t)first; codes->top = (int32_t)last;
+        break;
+    case ROW_LINE_WIDTH:
+        if (!next_number(description, 1, 2147483647L, &number)) return problem;
+        codes->line_width = (int32_t)number;
+        break;
+    }
+    return NULL;
+}
+
 /* Reads one line after its first word. */
 static const char *read_line(Description *description, int *has_version) {
     const char *word = description->word, *problem = NULL;
     long number;
+    int row;
+    if (description->code_reading && description->bad_word) return "Invalid printer description word";
     if (!strcmp(word, "ep-printer-fonts")) {
         if (*has_version || !next_number(description, 1, 1, &number)) problem = "Unsupported font description version";
         *has_version = 1;
     } else if (!strcmp(word, "name")) {
         if (*description->printer.name || !next_word(description) || !keep_name(description->printer.name, word)) problem = "Invalid printer name";
-    } else if (!strcmp(word, "font")) problem = read_font(description);
-    else if (!strcmp(word, "use")) problem = read_stand_in(description);
+    } else if (!strcmp(word, "font")) {
+        problem = read_font(description);
+        if (!problem && description->code_reading) {
+            PrinterCodes *codes = description->code_reading->codes;
+            codes->font_codes[codes->fonts++].number = description->printer.fonts[description->printer.count - 1].number;
+        }
+    } else if (!strcmp(word, "use")) problem = read_stand_in(description);
     else if (!strcmp(word, "every-letter")) problem = read_every_letter(description);
     else if (!strcmp(word, "shape")) problem = read_shape(description);
     else if (!strcmp(word, "widths")) problem = read_widths(description);
-    else problem = "Unknown font description field";
+    else if ((row = code_row(word)) >= 0) {
+        if (description->code_reading) problem = read_code_row(description, row);
+        else skip_line(description);
+    } else problem = "Unknown font description field";
     /* Only a comment may follow. */
     if (!problem && next_word(description) && *word != '#') problem = "Unexpected font description data";
+    if (!problem && description->code_reading && description->bad_word) problem = "Invalid printer description word";
     return problem;
 }
 
@@ -305,6 +454,7 @@ static const char *read_lines(Description *description) {
     const char *problem = NULL;
     int has_version = 0, font;
     for (step(description); !problem && description->next != END_OF_FILE;) {
+        description->bad_word = 0;
         if (next_word(description) && *description->word != '#') problem = read_line(description, &has_version);
         skip_line(description);
         if (description->next == '\n') step(description);
@@ -317,7 +467,7 @@ static const char *read_lines(Description *description) {
 }
 
 /* Reads a description of the folder as text. The printer's fonts are to be freed if this returns NULL. */
-static const char *read_text(const char *file, Printer *printer, int loads_widths) {
+static const char *read_text_codes(const char *file, Printer *printer, int loads_widths, CodeReading *reading) {
     Description *description = memory_resize(NULL, sizeof *description);
     char *path = memory_resize(NULL, FOLDER_ROOM + PRINTER_NAME_ROOM);
     const char *problem = no_memory;
@@ -325,6 +475,7 @@ static const char *read_text(const char *file, Printer *printer, int loads_width
     if (description && path) {
         memset(description, 0, sizeof *description);
         description->loads_widths = loads_widths;
+        description->code_reading = reading;
         { int code; for (code = 0; code < 64; ++code) description->printer.stand_ins[code] = (uint8_t)code; }
         strcpy(path, printer_folder);
         strcat(path, file);
@@ -342,6 +493,11 @@ static const char *read_text(const char *file, Printer *printer, int loads_width
     memory_free(path);
     memory_free(description);
     return problem;
+}
+
+/* Reads only fonts and widths; code rows are skipped without keeping anything from them. */
+static const char *read_text(const char *file, Printer *printer, int loads_widths) {
+    return read_text_codes(file, printer, loads_widths, NULL);
 }
 
 /* ---- Ready-made descriptions ---- */
@@ -502,6 +658,7 @@ void printer_use_plain(void) {
     free_printer(&chosen);
     memset(&chosen, 0, sizeof chosen);
     chosen_file[0] = 0;
+    chosen_codes = 0;
 }
 
 const char *printer_choose(const char *file) {
@@ -510,6 +667,7 @@ const char *printer_choose(const char *file) {
     if (problem) return problem;
     free_printer(&chosen);
     chosen = printer;
+    chosen_codes = -1;
     strcpy(chosen_file, file);
     return NULL;
 }
@@ -544,7 +702,7 @@ static int choose_by_name(const char *name) {
         Printer printer;
         if (read_printer(list.files[number], &printer, 0)) continue;
         found = !strcmp(printer.name, name);
-        if (found) { free_printer(&chosen); chosen = printer; strcpy(chosen_file, list.files[number]); } else free_printer(&printer);
+        if (found) { free_printer(&chosen); chosen = printer; chosen_codes = -1; strcpy(chosen_file, list.files[number]); } else free_printer(&printer);
     }
     printer_list_free(&list);
     return found;
@@ -594,6 +752,8 @@ void printer_end(void) {
     memory_free(printer_folder);
     memset(&chosen, 0, sizeof chosen);
     printer_folder = NULL;
+    chosen_file[0] = 0;
+    chosen_codes = -1;
 }
 
 /* ---- What it has ---- */
@@ -694,6 +854,15 @@ int printer_fixed_width(int number, int half_points) {
     return width > 0 ? width : 1;
 }
 
+int printer_letter_size(int number, int half_points) {
+    const PrinterFont *font;
+    if (!chosen.count) return 24;
+    font = font_number(&chosen, number >= 0 && number < 64 ? chosen.stand_ins[number] : 0);
+    if (!font) font = chosen.fonts;
+    if (font->every || !font->pitch || (font->widths[0] && font->widths[0][32])) return half_points;
+    return font->pitch > 10 ? 240 / font->pitch : 24; /* Courier's letters are six tenths of their size wide. Wide ones aren't higher. */
+}
+
 /* Measures one Unicode letter with the same style and fallback rules. */
 int printer_letter_width(int number, int bold, int italic, int half_points, uint32_t letter) {
     PrinterFont *font;
@@ -746,4 +915,62 @@ const uint16_t *printer_ready_widths(int font, int size, int bold, int italic, i
     }
     ready->valid = 1;
     return ready->widths;
+}
+
+/* Inspects the chosen text once, leaving ready-made descriptions unchanged. */
+int printer_has_codes(void) {
+    Description *description;
+    if (!chosen.count || !*chosen_file) return 0;
+    if (chosen_codes >= 0) return chosen_codes;
+    description = memory_resize(NULL, sizeof *description);
+    if (!description) return -1;
+    memset(description, 0, sizeof *description);
+    description->file = open_description(chosen_file, 0);
+    if (description->file < 0) { memory_free(description); return -1; }
+    chosen_codes = 0;
+    for (step(description); description->next != END_OF_FILE;) {
+        if (next_word(description) && code_row(description->word) >= 0) { chosen_codes = 1; break; }
+        skip_line(description);
+        if (description->next == '\n') step(description);
+    }
+    close(description->file);
+    memory_free(description);
+    return chosen_codes;
+}
+
+/* Gives back all codes, including a partially read description after an error. */
+void printer_codes_free(PrinterCodes *codes) {
+    memory_free(codes->font_codes);
+    memset(codes, 0, sizeof *codes);
+}
+
+/* Always checks the text again, even when a ready-made description or cached answer exists. */
+const char *printer_codes_read(PrinterCodes *codes) {
+    CodeReading reading;
+    Printer printer;
+    const char *problem;
+    int font;
+    memset(codes, 0, sizeof *codes);
+    if (!chosen.count || !*chosen_file) return "This printer has no codes";
+    codes->font_codes = memory_resize(NULL, MOST_PRINTER_FONTS * sizeof *codes->font_codes);
+    if (!codes->font_codes) return no_memory;
+    memset(codes->font_codes, 0, MOST_PRINTER_FONTS * sizeof *codes->font_codes);
+    memset(&reading, 0, sizeof reading);
+    reading.codes = codes;
+    problem = read_text_codes(chosen_file, &printer, 0, &reading);
+    if (!problem) {
+        if (!codes->begin.count) problem = "The printer needs a begin code";
+        for (font = 0; !problem && font < codes->fonts; ++font)
+            if (!codes->font_codes[font].select.count) problem = "A printer font needs a select code";
+        free_printer(&printer);
+    }
+    if (problem) printer_codes_free(codes);
+    return problem;
+}
+
+/* Applies the same stand-ins and first-font fallback as printer_fixed_width(). */
+const struct PrinterFontCode *printer_font_code(const PrinterCodes *codes, int number) {
+    const struct PrinterFontCode *font = declared_code(codes,
+        number >= 0 && number < MOST_PRINTER_FONTS ? chosen.stand_ins[number] : 0);
+    return font ? font : codes->font_codes;
 }

@@ -57,6 +57,8 @@ static int width_of(void *context, const PrintLook *look, uint16_t letter) {
     (void)context;
     return printer_letter_width(look->font, look->bold, look->italic, look->half_points, letter);
 }
+/* How high the printer makes its letters. */
+static int size_of(void *context, const PrintLook *look) { (void)context; return printer_letter_size(look->font, look->half_points); }
 /* The full path of a picture that the document names, or NULL if there is no such file. */
 static const char *path_of(void *context, const char *name) {
     GraphicView *view = context;
@@ -396,6 +398,7 @@ static int open_image_beside(GraphicView *view, unsigned bytes_left) {
     char fonts[PATH_ROOM];
     sources.context = view;
     sources.shape = shape_of;
+    sources.letter_size = size_of;
     sources.letter_width = width_of;
     sources.picture_path = path_of;
     printer_font_folder(fonts, sizeof fonts);

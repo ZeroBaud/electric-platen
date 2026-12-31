@@ -211,7 +211,8 @@ static void paint_lines(PageImage *image, const PrintRun *run, int32_t size, int
 static void run_part(void *context, const PrintRun *run) {
     enum { BASELINE = 185 }; /* Twips below the top of a line. */
     PageImage *image = context;
-    const int half_points = run->advance ? 24 : run->look.half_points; /* Where all letters are equally wide, they are equally high too. */
+    const int half_points = run->advance ? 24 : /* Where all letters are equally wide, they are equally high too. */
+        image->sources.letter_size ? image->sources.letter_size(image->sources.context, &run->look) : run->look.half_points;
     const int32_t size = half_points * 10L, reach = size + (run->look.baseline < 0 ? -run->look.baseline : run->look.baseline) * 10L + PRINT_ROW;
     int32_t baseline, across = run->left, dots_size;
     int number, font;

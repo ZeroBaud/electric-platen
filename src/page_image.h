@@ -10,6 +10,7 @@ typedef struct {
     void *context;
     int (*shape)(void *context, int font);  /* SHAPE_MONO and the others of printer.h. */
     int (*letter_width)(void *context, const PrintLook *look, uint16_t letter); /* In twips. */
+    int (*letter_size)(void *context, const PrintLook *look); /* In half points; NULL for that of the document. */
     const char *(*picture_path)(void *context, const char *name); /* The file of a linked picture, or NULL. */
 } PageImageSources;
 

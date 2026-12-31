@@ -47,12 +47,12 @@ static int plain_letter(uint32_t letter, int *is_replaced) {
 }
 
 /* The byte for a letter on this page. */
-static int byte_for(TextPage *page, uint32_t letter) {
+int text_pages_byte(uint32_t letter, int code_page, int first, int last, uint32_t *replaced) {
     int byte = -1, is_replaced = 0;
     if (letter >= ' ' && letter < 127) return (int)letter;
-    if (page->has_pc_letters) byte = byte_from_letter(letter, 437);
-    if (byte < 128) byte = plain_letter(letter, &is_replaced);
-    page->replaced += (uint32_t)is_replaced;
+    if (code_page) byte = byte_from_letter(letter, code_page);
+    if (byte < 128 || byte < first || byte > last) byte = plain_letter(letter, &is_replaced);
+    *replaced += (uint32_t)is_replaced;
     return byte;
 }
 
@@ -66,7 +66,7 @@ static void take_letters(void *context, const PrintRun *run) {
         if (column >= 0 && column < page->columns) {
             const unsigned place = (unsigned)row * (unsigned)page->columns + (unsigned)column;
             const int is_space = run->letters[number] == ' ' || run->letters[number] == 0xA0;
-            if (!is_space) page->cells[place] = (uint8_t)byte_for(page, run->letters[number]);
+            if (!is_space) page->cells[place] = (uint8_t)text_pages_byte(run->letters[number], page->has_pc_letters ? 437 : 0, 128, 255, &page->replaced);
             if (!page->looks || (is_space && (page->cells[place] != ' ' || !run->look.underlines))) continue;
             page->looks[place] = (uint8_t)((run->look.bold && !is_space ? IS_BOLD : 0) | (run->look.underlines || run->look.italic ? IS_UNDERLINED : 0));
         }
@@ -139,16 +139,25 @@ static unsigned find_page(PrintPages *pages, const TextWishes *wishes) {
     return print_stopped(pages) ? 0 : print_page_with(pages, wishes->place) + 1;
 }
 
+/* Resolves the common choice of pages, including the page that holds the cursor. */
+int text_pages_range(PrintPages *pages, const TextWishes *wishes, unsigned *first, unsigned *last) {
+    *first = wishes->first ? wishes->first : 1;
+    *last = wishes->last;
+    if (wishes->must_stop) print_watch(pages, wishes->must_stop);
+    if (wishes->is_one_place && !(*first = *last = find_page(pages, wishes))) return 0;
+    return 1;
+}
+
+/* Writes the chosen plain-text pages, keeping a file only when the job finishes. */
 int text_pages_write(PrintPages *pages, const char *path, const TextWishes *wishes, uint32_t *replaced) {
-    unsigned first = wishes->first ? wishes->first : 1, last = wishes->last, number;
+    unsigned first, last, number;
     int result = TEXT_WRITTEN;
     TextPage page;
     memset(&page, 0, sizeof page);
     page.has_pc_letters = wishes->has_pc_letters;
     page.put = wishes->put;
     *replaced = 0;
-    if (wishes->must_stop) print_watch(pages, wishes->must_stop);
-    if (wishes->is_one_place && !(first = last = find_page(pages, wishes))) return TEXT_STOPPED;
+    if (!text_pages_range(pages, wishes, &first, &last)) return TEXT_STOPPED;
     if (!page.put && !(page.output = output_open(path))) return TEXT_NOT_WRITTEN;
     for (number = first; result == TEXT_WRITTEN && (!last || number <= last); ++number) {
         if (wishes->begin_page && wishes->begin_page(number - first + 1)) result = TEXT_STOPPED;
