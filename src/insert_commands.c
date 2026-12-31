@@ -3,6 +3,7 @@
 #include "insert_boxes.h"
 #include "list_boxes.h"
 #include "window_parts.h"
+#include "files.h"
 #include <string.h>
 #include <time.h>
 #include <unistd.h>

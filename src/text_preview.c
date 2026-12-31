@@ -223,7 +223,7 @@ static void place_view(Preview *preview, View *view) {
 
 /* Draws the papers in view. Returns 0 if there is too little memory. */
 static int draw_view(Preview *preview, const View *view) {
-    const Colors desk = color_has_desk() ? (Colors)DESK_COLORS : color_solid(COLOR_PAGE);
+    const Colors desk = color_has_desk() ? (Colors)DESK_COLORS : color_for(COLOR_PAGE);
     unsigned page = preview_page_at(preview, view->first_row, GAP);
     int row, fine = 1;
     for (row = 1; row <= view->height; ++row) screen_fill(row, 0, view->width, ' ', desk);

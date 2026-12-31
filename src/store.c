@@ -4,6 +4,7 @@
  * of the memory, without a file). So a full disk refuses new pages, but never a change to one given out before. */
 #include "store.h"
 #include "memory.h"
+#include "files.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -100,6 +101,9 @@ static void fill_slot(int number, int file, uint32_t page, unsigned length) {
 
 /* Names a file in the folder for temporary files, or in the present one. */
 static void scratch_name(char *name, unsigned number) {
+#ifdef _WIN32
+    windows_scratch_name(name, LONGEST_PATH, number);
+#else
     const char *folder = getenv("TEMP");
     size_t length;
     char digits[4];
@@ -115,6 +119,7 @@ static void scratch_name(char *name, unsigned number) {
     strcpy(name + length, "EPTMP");
     strcat(name, digits);
     strcat(name, ".TMP");
+#endif
 }
 
 /* A copy of a text in memory of its own, or NULL without memory. */
@@ -343,12 +348,18 @@ int store_failed(void) {
 
 /* ---- Files ---- */
 
+#ifdef _WIN32
+#define SAME_NAME(first, second) same_path(first, second)
+#else
+#define SAME_NAME(first, second) (stricmp(first, second) == 0)
+#endif
+
 /* 1 if two paths lead to the same file. */
 static int same_file(const char *first, const char *second) {
-#if defined(__WATCOMC__) || defined(__DJGPP__)
+#if defined(__WATCOMC__) || defined(__DJGPP__) || defined(_WIN32)
     char full_first[LONGEST_PATH], full_second[LONGEST_PATH];
     return _fullpath(full_first, first, LONGEST_PATH) && _fullpath(full_second, second, LONGEST_PATH) &&
-        stricmp(full_first, full_second) == 0;
+        SAME_NAME(full_first, full_second);
 #else
     char *full_first = realpath(first, NULL), *full_second = realpath(second, NULL);
     const int same = full_first && full_second && strcmp(full_first, full_second) == 0;
@@ -369,8 +380,9 @@ static int open_with_path(const char *path) {
 int store_open_file(const char *path, uint32_t *size) {
     int file;
     long length;
-#ifdef __WATCOMC__
-    /* DOS would let a file be deleted through one opening while another still reads it, so there is only one. */
+#if defined(__WATCOMC__) || defined(_WIN32)
+    /* DOS would let a file be deleted through one opening while another still reads it, and Windows wouldn't let it be renamed,
+       so there is only one. */
     file = open_with_path(path);
     if (file) {
         ++files[file].users;
@@ -503,7 +515,7 @@ int store_has_plenty(void) {
 }
 
 void store_make_room(void) {
-    enum { PAGES_LENT = 24 }; /* All but the fewest: real pages just fit on a PC with 384 KB. */
+    enum { PAGES_LENT = 24 }; /* All but the fewest: real pages should fit even with little free memory. */
     if (!store_has_plenty()) store_lend(PAGES_LENT);
 }
 

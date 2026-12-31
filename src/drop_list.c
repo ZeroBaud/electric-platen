@@ -51,13 +51,13 @@ static void drop_edge(DropPlace place) {
 static void draw_drop(DropPlace place, int row, int column, int width, const char *const *entries,
                       int count, int selected, int first, const char *typed) {
     int number;
-    screen_fill(row, column, width, ' ', color_entry(COLOR_FIELD));
+    screen_fill(row, column, width, ' ', color_for(COLOR_FIELD));
     {   /* A long entry just ends there, without "...". */
         const char *text = *typed ? typed : entries[selected];
         const size_t length = strlen(text);
         size_t place = 0, size;
         int cell = 0;
-        for (; place < length && cell < width - 3; place += size) screen_letter(row, column + 1 + cell++, letter_at(text, length, place, &size), color_entry(COLOR_FIELD));
+        for (; place < length && cell < width - 3; place += size) screen_letter(row, column + 1 + cell++, letter_at(text, length, place, &size), color_for(COLOR_FIELD));
     }
     screen_letter(row, column + width - 1, 0x25bc, color_for(COLOR_FIELD));
     for (number = 0; number < place.visible; ++number) {
@@ -66,10 +66,6 @@ static void draw_drop(DropPlace place, int row, int column, int width, const cha
         clipped_draw(place.top + number, place.left + 2, entries[first + number], place.width - 5, 0, colors);
         if ((!number && first) || (number == place.visible - 1 && first + place.visible < count))
             screen_letter(place.top + number, place.left + place.width - 2, number ? 0x2193 : 0x2191, colors);
-        if (color_is_single() && colors == color_for(COLOR_MENU)) { /* As in a menu. */
-            screen_letter(place.top + number, place.left, 0x258F, colors);
-            screen_letter(place.top + number, place.left + place.width - 1, 0x2595, colors);
-        }
     }
     screen_cursor(*typed ? row : -1, column + 1 + (int)strlen(typed));
     screen_show();

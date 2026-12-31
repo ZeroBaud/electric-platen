@@ -8,6 +8,7 @@
 #include "sections.h"
 #include "settings.h"
 #include "utf8.h"
+#include "files.h"
 
 #include <string.h>
 #include <unistd.h>
@@ -28,8 +29,12 @@ static int folded(int letter) { return letter >= 'A' && letter <= 'Z' ? letter -
 
 /* 1 if two names are the same but for capitals. */
 static int same_name(const char *first, const char *second) {
+#ifdef _WIN32
+    return same_path(first, second);
+#else
     while (*first && folded((unsigned char)*first) == folded((unsigned char)*second)) { ++first; ++second; }
     return *first == *second;
+#endif
 }
 
 /* Where the last part of a path begins. */
@@ -182,7 +187,7 @@ static const char *attach(Editor *editor, const uint32_t *cursor, const char *na
 /* Looks for the sheet a document names, in the same places and order as the C++ version. */
 static int find_sheet(const char *name, const char *folder, char *path) {
     const char *without_drive = name[0] && name[1] == ':' ? name + 2 : name, *last = name + folder_length(name);
-#ifdef __WATCOMC__
+#if defined(__WATCOMC__) || defined(_WIN32)
     if (is_full(name)) { if (access(name, F_OK) == 0) { strcpy(path, name); return 1; } }
 #else
     if (is_divider(*name)) { if (find_file("/", name, path)) return 1; }

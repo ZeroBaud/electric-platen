@@ -6,6 +6,7 @@
 #include "text_file.h"
 #include "window_parts.h"
 #include "word_file.h"
+#include "files.h"
 
 #include <string.h>
 #include <unistd.h>
@@ -86,7 +87,7 @@ int may_replace(Window *window, const char *path, const char *title) {
     static const char *const buttons[] = {"&Yes", "&No", NULL};
     char text[PATH_ROOM + 32], present[PATH_ROOM];
     if (access(path, F_OK) != 0) return 1;
-    if (*window->path && folder_join("", window->path, present, sizeof present) && !strcmp(path, present)) return 1;
+    if (*window->path && folder_join("", window->path, present, sizeof present) && same_path(path, present)) return 1;
     text[0] = 0;
     append_text(text, sizeof text, file_name(path));
     append_text(text, sizeof text, " already exists.\nReplace it?");

@@ -122,6 +122,7 @@ void edit_visit_attachments(Editor *editor, void (*change)(void *context, Attach
 int edit_paragraph_style(const Editor *editor, uint32_t place); /* The number of the style the paragraph came from. */
 /* What the same letters or paragraphs have now: a value for each property, or MIXED. */
 void edit_letter_values(const Editor *editor, uint32_t from, uint32_t to, int *values);
+int edit_letters_have(const Editor *editor, uint32_t from, uint32_t to, int property); /* 1 if a property is on for all letters there. Mostly quicker. */
 void edit_paragraph_values(const Editor *editor, uint32_t from, uint32_t to, int *values);
 
 /* Where the document may differ since the last call: from `*from` on, except its last `*behind` bytes. 0 if nowhere. */

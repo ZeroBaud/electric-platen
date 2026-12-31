@@ -2,6 +2,22 @@
 
 Newest first. Each version has a tag, such as `v0.6.0`, except 0.4.2.
 
+## 0.6.5 (2026-12-30)
+
+- **A Windows version,** for 64-bit Windows 10 and 11: a window of its own that can have any size, real pages in Print Preview, and text shared
+  with other programs through the clipboard (#18).
+- **On DOS it now needs a 386 with VGA and 640 KB.** The last version for older PCs is 0.6.4. Use of the 386's own instructions makes it faster.
+- File > Print prints plain text: to a parallel or serial port on DOS, or to a file on every system (#31).
+- Footnotes stand at the foot of their page in Layout view, in Print Preview and in PDF files (#29).
+- Save as PDF shows how far it is, says first if it may take long, and can be stopped with Esc.
+- PDF is the printer it starts with, and Printed Line Breaks are on until you switch them off.
+- Formatting a long document and undoing that take a fraction of the time, and the page numbers follow sooner.
+- Print Preview on DOS turns pages faster.
+- In Layout view each page is centered by itself, also when pages of different widths follow each other.
+- New example documents.
+- About and the start screen show a build number.
+- Fixed: on real MS-DOS it didn't find its printer descriptions and started with TTY (#77).
+
 ## 0.6.4 (2026-12-28)
 
 - Edit > Go To (Ctrl+G or F5) goes to a page, section, footnote, annotation or bookmark (#27).

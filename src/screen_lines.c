@@ -2,7 +2,6 @@
  * layout_view.c is, and for every row one would push the other out. So the screen has its own copy, loaded together with layout_view.c. */
 #define SCREEN_COPY 1
 #define paper_leaves_out screen_paper_leaves_out
-#define paper_look screen_look
 #define paper_width screen_width
 #define paper_letter_width screen_letter_width
 #define small_capital_size screen_small_capital_size

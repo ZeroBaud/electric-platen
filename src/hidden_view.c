@@ -15,7 +15,7 @@ static int invisible_at(Window *window, uint32_t place, uint32_t *from, uint32_t
     TextReader *reader = &window->breaker.text;
     PictureLink picture;
     int letter;
-    if (place >= window->editor->document.length || !screen_look(&window->breaker, place)->is_hidden) return 0;
+    if (place >= window->editor->document.length || !paper_look(&window->breaker, place)->is_hidden) return 0;
     if (!hidden_range(reader, place, from, until)) return 0;
     letter = text_byte(reader, place);
     if (letter >= 4 && letter <= 5 && field_value(&window->breaker, place, letter)) return 0;

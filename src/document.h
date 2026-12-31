@@ -110,15 +110,20 @@ uint32_t paragraph_end(TextReader *reader, uint32_t place);
 /* Behind the mark or break: where the next one starts, or the end of the text. */
 uint32_t paragraph_next(TextReader *reader, uint32_t place);
 unsigned format_of_paragraph(TextReader *reader, uint32_t place); /* The number of the format of the paragraph around a place. */
+/* The same, and where a paragraph starts up to which all have it. Seldom reads the text: that would take a disk access for each page. */
+unsigned format_of_paragraphs(TextReader *reader, uint32_t place, uint32_t *until);
 
 /* ---- Changing ---- */
 typedef struct { uint32_t place, count; } StoredList; /* Pieces or links in the scratch file. */
 
+typedef struct BlockWriter BlockWriter; /* New pages of pieces being filled: see document.c. */
 /* Pieces to put into a document: some from memory, then a stored list, then one more. */
 typedef struct {
     const Piece *first;
     size_t first_count;
     StoredList list;
+    int (*fill)(void *context, BlockWriter *writer); /* If set, gives the pieces with pieces_add() instead of the list. 0 to give up. */
+    void *context;
     Piece last;          /* Left out if its length is 0. */
 } PieceSource;
 
@@ -126,6 +131,7 @@ typedef struct {
    document lives. The list only; links and `main_end` stay as they are. Readers must begin again.
    Returns 0, with nothing changed, if there is no room. */
 int pieces_put(Document *document, uint32_t from, uint32_t to, const PieceSource *source);
+int pieces_add(BlockWriter *writer, const Piece *piece); /* Only for PieceSource.fill. Returns 0 without room. */
 int pieces_replace(Document *document, uint32_t from, uint32_t to, const Piece *pieces, size_t count); /* The same from memory. */
 /* Calls `take` with each piece between two places, cut to them. Stops when it returns 0, and returns that. */
 int pieces_between(const Document *document, uint32_t from, uint32_t to, int (*take)(void *context, const Piece *piece), void *context);
@@ -143,5 +149,17 @@ const FormatPlaces *format_places(int file);
 /* The number of the format a Word file stores for a place in it, and the stretch it holds for, as places in the
    file. Damage gives default formatting for that stretch, and sets the mark that format_damage() takes away. */
 unsigned stored_format(int file, int table, uint32_t place, uint32_t *from, uint32_t *until);
+
+/* Goes through a table in the order of the text, from one stretch with the same format to the next. Far quicker than asking for each place. */
+typedef struct {
+    int file, table;
+    uint32_t from, until;    /* The present stretch, as places in the file. */
+    uint32_t limit;          /* A run that goes on behind this is a stretch of its own. */
+    uint32_t page;           /* The one in `bytes`. */
+    unsigned format, run, count; /* The last two: the next run on that page, and how many it has. */
+    uint8_t bytes[128];
+} StoredRuns;
+void runs_begin(StoredRuns *runs, int file, int table, uint32_t place, uint32_t limit); /* There is no stretch before runs_next(). */
+void runs_next(StoredRuns *runs);
 int format_damage(void);
 #endif

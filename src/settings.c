@@ -2,6 +2,7 @@
 #include "settings.h"
 #include "memory.h"
 #include "view_settings.h"
+#include "files.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -16,6 +17,12 @@
 
 #ifndef O_BINARY
 #define O_BINARY 0
+#endif
+
+#ifdef _WIN32
+#define HAS_BACKSLASHES 1
+#else
+#define HAS_BACKSLASHES 0
 #endif
 
 enum { LARGEST_FILE = 32000 };
@@ -197,10 +204,11 @@ static void make_folders(void) {
 #ifndef __WATCOMC__
     char *place;
     for (place = settings_file + 1; *place; ++place) {
-        if (*place != '/') continue;
+        const char divider = *place;
+        if (divider != '/' && !(HAS_BACKSLASHES && divider == '\\')) continue;
         *place = 0;
         mkdir(settings_file, 0777);
-        *place = '/';
+        *place = divider;
     }
 #endif
 }
@@ -281,19 +289,35 @@ static int set_place(const char *folder, size_t length, const char *rest) {
     return 1;
 }
 
-int settings_begin(const char *program) {
-#ifdef __WATCOMC__
+#if defined(__WATCOMC__) || defined(_WIN32)
+/* How much of the program's path is its folder. */
+static size_t program_folder(const char *program) {
     size_t length = strlen(program);
     while (length && program[length - 1] != '\\' && program[length - 1] != '/' && program[length - 1] != ':') --length;
-    return set_place(program, length, "ep.ini");
-#else
-    const char *folder = getenv("XDG_CONFIG_HOME");
-    (void)program;
-    if (folder && *folder) return set_place(folder, strlen(folder), "/electric-platen/ep.ini");
-    folder = getenv("HOME");
-    return folder && *folder && set_place(folder, strlen(folder), "/.config/electric-platen/ep.ini");
-#endif
+    return length;
 }
+#endif
+
+#ifdef __WATCOMC__
+int settings_begin(const char *program) { return set_place(program, program_folder(program), "ep.ini"); }
+#else
+int settings_begin(const char *program) {
+#ifdef _WIN32
+    static const char home_name[] = "USERPROFILE", rest[] = "\\Electric Platen\\ep.ini";
+#else
+    static const char home_name[] = "HOME", rest[] = "/.config/electric-platen/ep.ini";
+#endif
+    const char *folder = getenv("XDG_CONFIG_HOME");
+    if (folder && *folder) return set_place(folder, strlen(folder), "/electric-platen/ep.ini");
+#ifdef _WIN32
+    if (windows_can_write_in(program, program_folder(program))) return set_place(program, program_folder(program), "ep.ini");
+#else
+    (void)program;
+#endif
+    folder = getenv(home_name);
+    return folder && *folder && set_place(folder, strlen(folder), rest);
+}
+#endif
 
 void settings_end(void) {
     memory_free(held);

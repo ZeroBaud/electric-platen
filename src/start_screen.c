@@ -5,11 +5,12 @@
 
 #include <string.h>
 
-enum { BOX_WIDTH = 62, PAPER_LINES = 2, PAPER_WIDTH = 20 };
+enum { BOX_WIDTH = 62, PAPER_LINES = 3, PAPER_WIDTH = 20 };
 
 static const char *const lines[] = {
     "",
     "┌────────────────────┐",
+    "│                    │",
     "│                    │",
     "│                    │",
     "▐█▌══╧════════════════════╧══▐█▌",
@@ -28,7 +29,7 @@ static const char *const lines[] = {
     "and Sybase, Inc."
 };
 enum { LINES = sizeof lines / sizeof *lines, BOX_HEIGHT = LINES + 2, PAPER_ROW = 3 };
-static const char *const paper[PAPER_LINES] = {"Electric Platen", PROGRAM_VERSION};
+static const char *const paper[PAPER_LINES] = {"Electric Platen", PROGRAM_VERSION, PROGRAM_BUILD};
 
 /* The columns that a UTF-8 text takes. */
 static int text_width(const char *text) {
@@ -65,8 +66,8 @@ static void draw_box(int clears_screen) {
     draw_frame_row(top + BOX_HEIGHT - 1, left, 0x255A, 0x2550, 0x255D);
     for (number = 0; number < PAPER_LINES; ++number) {
         const int column = left + (BOX_WIDTH - PAPER_WIDTH) / 2;
-        screen_fill(top + PAPER_ROW + number, column, PAPER_WIDTH, ' ', color_solid(COLOR_FIELD));
-        write_centered(top + PAPER_ROW + number, column, PAPER_WIDTH, paper[number], color_solid(COLOR_FIELD));
+        screen_fill(top + PAPER_ROW + number, column, PAPER_WIDTH, ' ', color_for(COLOR_FIELD));
+        write_centered(top + PAPER_ROW + number, column, PAPER_WIDTH, paper[number], color_for(COLOR_FIELD));
     }
     screen_cursor(-1, 0);
     screen_show();

@@ -17,63 +17,6 @@ enum { LONGEST_RUN = 100 }; /* Hardly a line has more letters, so looking furthe
 
 int small_capital_size(int half_points) { return half_points * 4 / 5 > 0 ? half_points * 4 / 5 : 1; }
 
-/* Reuses paragraph stretches and decoded formats; lines_begin forgets all after edits. */
-const PaperLook *paper_look(LineBreaker *breaker, uint32_t place) {
-    PaperLook *look = &breaker->look;
-    uint32_t until;
-    size_t length;
-    const uint8_t *bytes;
-    if (place >= look->from && place < look->until) return look;
-    unsigned format, shown, number;
-    uint32_t paragraph_until;
-    unsigned paragraph = 0;
-    if (look->until) {
-        for (number = 0; number < 7; ++number) {
-            PaperLook *recent = &breaker->recent_looks[number];
-            if (place >= recent->from && place < recent->until) {
-                PaperLook previous = *look;
-                *look = *recent;
-                *recent = previous;
-                return look;
-            }
-        }
-        breaker->recent_looks[breaker->next_look] = *look;
-        breaker->next_look = (breaker->next_look + 1) % 7;
-    }
-    format = letter_format_at(&breaker->text, place, &until);
-    if (!format && breaker->text.document->shown_sheet) {
-        const TextReader *text = &breaker->text;
-        paragraph = format_of_paragraph(&breaker->text, place);
-        /* Mostly that has just found how far the format holds. */
-        if (place >= text->format_from && place < text->format_until) paragraph_until = text->format_until;
-        else paragraph_format_at(&breaker->text, place, &paragraph_until);
-        if (paragraph_until < until) until = paragraph_until;
-    }
-    shown = shown_letters(breaker->text.document->shown_sheet, format, paragraph);
-    for (number = 0; number < 7; ++number) {
-        const PaperLook *recent = &breaker->recent_looks[number];
-        if (recent->has_properties && recent->shown == shown) {
-            *look = *recent;
-            look->from = place;
-            look->until = until > place ? until : place + 1;
-            return look;
-        }
-    }
-    bytes = format_bytes(LETTER_FORMATS, shown, &length);
-    look->shown = shown;
-    look->has_properties = 1;
-    look->from = place;
-    look->until = until > place ? until : place + 1;
-    look->font = letter_property(bytes, length, FONT_NUMBER);
-    look->half_points = letter_property(bytes, length, SIZE_HALF_POINTS);
-    look->bold = letter_property(bytes, length, BOLD) != 0;
-    look->italic = letter_property(bytes, length, ITALIC) != 0;
-    look->capitals = letter_property(bytes, length, CAPITALS) != 0;
-    look->small_capitals = letter_property(bytes, length, SMALL_CAPITALS) != 0;
-    look->is_hidden = letter_property(bytes, length, HIDDEN) != 0;
-    return look;
-}
-
 /* The end of a section stays, since it decides the page before it, and so does a note's number, or its note would belong to nothing. */
 int paper_leaves_out(LineBreaker *breaker, uint32_t place, int letter) {
     if (breaker->shows_hidden || letter < 0) return 0;
@@ -134,9 +77,14 @@ uint32_t screen_line_start(LineBreaker *breaker, uint32_t start) {
 #define screen_leaves_out paper_leaves_out
 #endif
 
+/* Uses ready ASCII widths, measuring other letters or missing tables individually. */
 int paper_letter_width(LineBreaker *breaker, uint32_t place, int letter) {
     const PaperLook *look = paper_look(breaker, place);
     int half_points = look->half_points;
+    if (letter >= ' ' && letter <= '~') {
+        const uint16_t *widths = printer_ready_widths(look->font, half_points, look->bold, look->italic, look->capitals, look->small_capitals);
+        if (widths) return widths[letter - ' '];
+    }
     if ((look->capitals || look->small_capitals) && letter >= 'a' && letter <= 'z') {
         letter -= 'a' - 'A';
         if (look->small_capitals) half_points = small_capital_size(half_points);

@@ -4,6 +4,7 @@
 #include "menu.h"
 #include "properties.h"
 #include "screen.h"
+#include "sheets.h"
 #include "styles.h"
 #include "view_settings.h"
 #include <string.h>
@@ -22,10 +23,23 @@ static void write_text(int row, int column, const char *text, int room, Colors c
 
 /* ---- The window ---- */
 
+#ifdef _WIN32
+void fit_letters_to_paper(const Window *window) {
+    enum { BESIDE_PAPER = 3 }; /* The border, the scroll bar, and the cursor behind a full line. */
+    SheetSection section;
+    sheet_section(&window->editor->document, window->cursor, &section);
+    screen_paper_columns(section.paper_width + BESIDE_PAPER);
+}
+#endif
+
 void place_bars(Window *window) {
     const int edge = view_settings.window_borders != 0;
     const int room = window->width - edge - (edge || view_settings.vertical_scroll);
     int inset, spare, row = view_settings.menu != 0, bottom = window->height - 1 - (view_settings.message_bar != 0);
+#ifdef _WIN32
+    fit_letters_to_paper(window);
+#endif
+    window->section_whole = section_whole(&window->editor->document, window->cursor);
     window->has_ribbon = view_settings.ribbon;
     window->has_ruler = view_settings.ruler;
     window->has_status_bar = view_settings.status_bar;
@@ -37,10 +51,10 @@ void place_bars(Window *window) {
     window->row_count = bottom - row + 1 - (edge || view_settings.horizontal_scroll);
     if (window->layout) { layout_place(window); return; }
     window->page_width = widest_section(&window->editor->document);
-    /* The page stands in the middle, with a column more for the cursor behind a full line. */
-    inset = window->page_width + 1 < room ? (room - window->page_width - 1) / 2 : 0;
+    /* The cursor's page stands in the middle, with a column more for the cursor behind a full line. */
+    inset = window->section_whole + 1 < room ? (room - window->section_whole - 1) / 2 : 0;
     /* Longer lines run into the margin. The page moves aside only if they need its room. */
-    spare = room - window->page_width - 1 - window->overflow;
+    spare = room - window->section_whole - 1 - window->overflow;
     if (inset > spare) inset = spare > 0 ? spare : 0;
     window->page_width += window->overflow;
     window->text_width = window->page_width + 1 < room - inset ? window->page_width + 1 : room - inset;
@@ -97,7 +111,7 @@ void paint_thumb(Window *window, int offset, int length) {
     screen_letter(window->text_top, column, 0x2191, color_for(COLOR_FRAME));
     for (cell = 0; cell < track; ++cell)
         screen_letter(window->text_top + 1 + cell, column, ' ', cell >= offset && cell < offset + length ?
-                      color_is_single() ? color_solid(COLOR_FRAME) : color_reversed(color_for(COLOR_FRAME)) : color_for(COLOR_BUTTON));
+                      color_reversed(color_for(COLOR_FRAME)) : color_for(COLOR_BUTTON));
     screen_letter(window->text_top + window->row_count - 1, column, 0x2193, color_for(COLOR_FRAME));
 }
 

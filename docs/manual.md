@@ -3,26 +3,24 @@
 ## 1. What you need
 
 Electric Platen edits one document at a time. It reads and writes Word for DOS documents and plain text.
-This manual describes version 0.6.4.
+This manual describes version 0.6.5.
 
-On DOS, use EP.EXE on any PC from the 8088 on, with at least 384 KB of memory. A mouse driver is optional.
-It works with VGA, EGA, CGA, MDA and Hercules cards. On MDA and Hercules, which have no colors, shortcut
-letters are bright and underlined, and what is chosen stands on a light bar. Italic letters are only bright there.
-Print Preview shows real pages on a 386 with VGA, and text on other PCs.
+On DOS, use EP.EXE on a 386 or newer with a VGA card and 640 KB of memory. A mouse driver is optional.
 On Linux, use ep in a terminal with at least 80 columns and 25 rows. The terminal must support the
 program's screen controls. Keys passed through a terminal may differ from keys on a DOS keyboard.
 You need a writable disk for your work and temporary files, even when the document fits on the screen.
 
 Keep the supplied `printers` folder beside the program, or in the folder from which you start it.
-Its descriptions supply the font names offered by Printer Setup. Without a description the program
-uses TTY. A printer choice here selects fonts; it does not send a job to a printer.
+Its descriptions supply the font names offered by Printer Setup. The program starts with PDF, which has Courier,
+Helvetica and Times. Without that description it uses TTY. A printer choice here selects fonts; where to print is asked by File > Print.
 Print Preview takes the shapes of its letters from the `fonts` folder. Keep it there too.
 
 ## 2. Start and leave
 
-On DOS, type `EP` and press Enter. On Linux, type `build/ep` from the project folder.
+On DOS, type `EP` and press Enter. On Linux, type `build/bin/linux/ep` from the project folder.
+On Windows, unpack the whole zip file into a folder of your own and double-click `EP.EXE` there.
 If ep is installed elsewhere, use its path instead.
-To open a document immediately, add its name: `EP LETTER.DOC` or `build/ep LETTER.DOC`.
+To open a document immediately, add its name: `EP LETTER.DOC` or `build/bin/linux/ep LETTER.DOC`.
 A name that does not exist on the command line starts a new document with that name.
 Give at most one name. An option such as `--version` is not a special command.
 
@@ -65,7 +63,7 @@ This is an 80-column capture of LETTER.DOC, with colors omitted. The document is
 ▏      list  describes  what each one needs. Please telephone before you
 ▏      begin if any repair costs more than the machine is worth.               ↓
 ▏
- Page 1 of 1   │ Line 1   Col 21            Style  Normal        ▼         TTY
+ Page 1 of 1   │ Line 1   Col 21            Style  Normal        ▼         PDF
  Esc  Menus    Ctrl+S  Save    Ctrl+F  Search
 ```
 
@@ -76,7 +74,6 @@ An asterisk beside it means there are unsaved document changes.
 The main area starts in Draft view, one column of text with rules between the pages. Press Ctrl+L, or choose
 View > Layout, to see the sheets as they will print: columns side by side, frames, headers, footers and page numbers
 in their places. You can type and edit there too. Ctrl+L goes back, and Electric Platen remembers which view you like.
-On a PC with an 8088 or 8086, Layout view is slow, so Electric Platen always starts in Draft there.
 In both views letters are all as wide as a screen cell, whatever their font and size. Page counts can take a moment to settle in a long document.
 The right scroll bar moves through the document. A horizontal bar appears when the text is too wide.
 
@@ -241,7 +238,7 @@ In a long document the pages are counted while you look at them: the top row say
 counted. End has to wait for that. A box then shows the count and goes away by itself when the last page appears; Esc stops waiting and leaves
 you on the page you were on.
 
-It needs a VGA card on DOS, or a terminal that can show Sixel pictures, and the `fonts` folder beside the program. Without them
+On Linux it needs a terminal that can show Sixel pictures, and everywhere the `fonts` folder beside the program. Without them
 you see the pages as text, and the bottom line says why.
 
 View > Preferences > Preview Screen sets how it looks. Quality is Quick, with grainy pictures and less even letters, or Fine, which
@@ -274,8 +271,43 @@ and look at them in a PDF reader.
 ### Saving as PDF
 
 File > Save as PDF writes the pages to a PDF file. It proposes the document's name with `.PDF` and asks before replacing a file.
+If it takes longer than a second, a box shows the page, how much is done and about how long is left. Esc or Cancel stops it, and no file is written.
 The document itself isn't saved by this. PDF files use Courier, Helvetica and Times. To see those fonts and their line breaks while
 you write, choose PDF in File > Printer Setup. Esc stops a long document; no unfinished file is left.
+
+### Printing plain text
+
+File > Print prints the pages as plain text, in the form that almost any older printer takes. On DOS it sends them to a parallel or
+serial port. On every system it can write them to a file.
+
+- **Where to:** LPT1 to LPT3 and COM1 to COM4, as far as the PC has them, or File. EP remembers the choice. On Linux and Windows it is always a file, so the box
+  doesn't ask. A file gets the document's name with `.PRN`, and EP asks before replacing one.
+- **Number of copies:** 1 to 99, for a printer only.
+- **Pages:** All, This page (the one with the cursor), or From ... to. Typing a number in From or To chooses the last one. An empty From is
+  the first page, an empty To the last.
+- **Letters:** Plain ASCII works on every printer; letters it doesn't have are replaced, such as `é` by `e`. IBM PC keeps accented letters and lines, for printers
+  that have the IBM PC's letters. The bottom line says how many letters have a stand-in.
+- **Bold and underline:** Left out, or By backspace: the printer goes back and strikes bold letters twice, and `_` under underlined and italic ones. Daisywheels
+  and most dot-matrix printers can do that.
+
+All letters are as wide as on a typewriter, ten to an inch, so lines and pages can end elsewhere than on the screen. To see them as they will be,
+choose TTY in File > Printer Setup. Fonts, shading and pictures are left out. Esc stops a long document; no unfinished file is left.
+
+EP looks at the printer first. If it is off, off line or out of paper, a box says so, and Try Again goes on once that is mended. If the printer stops
+in the middle, EP waits and goes on where it was. A printer with its own memory still prints what it holds after Esc, so EP then offers to
+push out the paper. `Sent to LPT1` means that the printer took everything, not that it is on paper already.
+
+**Serial printers.** Before the first print to a COM port, a box asks how the printer talks. Later the button Serial Port changes it. Everything
+must be the same as on the printer; its switches or manual tell. If it isn't, wrong letters or nothing at all come out.
+
+- **Speed:** 300 to 19200 bits a second. **Data bits:** 8 or 7. **Parity:** None, Even or Odd. **Stop bits:** 1 or 2. EP proposes 9600, 8, None, 1.
+  IBM PC letters need 8 data bits.
+- **Printer says wait:** a printer is slower than the port, so it must be able to stop EP. By cable, EP sends only while the printer signals at both
+  DSR (it is on) and CTS (it takes letters). XON/XOFF needs no such wires: the printer sends a sign for "wait" and one for "go on".
+
+EP remembers this for each port in `ep.ini`, such as `com1 = 9600,8,None,1,By cable`. A serial port can't tell about paper. With XON/XOFF EP can't even
+tell whether the printer is on: what is sent to a printer that is off is lost. If a printer that asked to wait was switched off since, choose
+Send Anyway. If another program listens to the port, such as the driver of a serial mouse, EP asks before it uses it, and gives it back afterwards.
 
 ## 8. Formatting
 
@@ -356,7 +388,7 @@ Format > Section has these groups:
 
 Increasing columns from one can fill in a half-inch gap automatically.
 Draft displays text in one long column; Layout view (Ctrl+L) shows the columns side by side.
-Numbering and footnote placement settings are saved; the screen does not demonstrate all their effects.
+Draft does not show all effects of numbering and footnote placement; Layout, Print Preview and PDF files place the notes.
 
 Format > Margins has Paper (Letter, Legal, A4 or Custom), Width and Height.
 Changing Width or Height selects Custom. Margins are Top, Bottom, Left and Right, plus Gutter for binding
@@ -439,7 +471,9 @@ Insert > Annotation works similarly, with Your mark (for example initials), Incl
 Include the time. Initially the mark is empty and both checks are off. Accepted choices are remembered
 for later annotations in this session. Annotations share numbering with footnotes.
 Inside an annotation, choose Leave Annotation. Double-clicking a note reference or its number at the
-note goes to the other end. Draft shows notes in its text flow.
+note goes to the other end. Draft shows the notes at the end of the text. In Layout, Print Preview and PDF files a note stands at the
+foot of the page or column that has its number, or behind its section if Format > Section says so. A long one goes on in the next
+column or page.
 
 ### Files and bookmarks
 
@@ -509,11 +543,14 @@ A generated list does not update itself as you type.
 
 ## 11. Settings
 
-View > Printed Line Breaks breaks lines, in Draft and Layout view, where the chosen printer will break them.
+### Choices
+
+View > Printed Line Breaks breaks lines, in Draft and Layout view, where the chosen printer will break them. It is on until you switch it off.
 Letters still occupy one screen cell, so such lines can run into the margin. The choice is remembered as `printed_breaks`.
 TTY leaves the breaks unchanged. If memory is short, screen breaks stay in use.
 
-On DOS, `ep.ini` is beside EP.EXE. On Linux it is
+On DOS and Windows, `ep.ini` is beside EP.EXE. Where Windows allows no writing there, as in Program Files, it is in the folder
+`Electric Platen` of your user folder, such as `C:\Users\NAME\Electric Platen`. On Linux it is
 `$XDG_CONFIG_HOME/electric-platen/ep.ini`, or `~/.config/electric-platen/ep.ini` when XDG_CONFIG_HOME is unset.
 Edit it while Electric Platen is closed. For example:
 
@@ -521,7 +558,7 @@ Edit it while Electric Platen is closed. For example:
 # Skip the start-up screen and leave mouse handling to the terminal.
 splash_screen = off
 mouse = off
-printer = TTY
+printer = PDF
 ```
 
 View > Preferences edits screen choices without editing your document. Tab, Shift+Tab or Up/Down choose
@@ -597,11 +634,11 @@ Saving also uses `EPSAVnnn.TMP` beside the destination. Preserve your document a
 
 ## 13. Not built yet
 
-The permanently grey commands are File > Print, and
-Utilities > Spelling.
-Their displayed shortcuts do not enable them.
-In both views pictures are boxes with their names; Print Preview and PDF files show them. Footnotes stand at the end of the text in both views, not at the foot
-of each page, including when Hidden Text is off. There is one document window.
+The permanently grey command is Utilities > Spelling.
+Its displayed shortcut does not enable it.
+File > Print prints plain text only, and reaches a printer only on DOS, through a parallel or serial port.
+In both views pictures are boxes with their names; Print Preview and PDF files show them. Footnotes stand at the end of the text in Draft, so its page
+numbers can differ from those in Layout. There is one document window.
 
 ## 14. Keys and mouse actions
 

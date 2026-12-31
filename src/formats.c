@@ -19,6 +19,16 @@ typedef struct { StoredChange *list; size_t count, room; } ChangeTable;
 static FormatTable tables[FORMAT_TABLES];
 static ChangeTable changes[2]; /* Of letters and of paragraphs. */
 
+/* What changes made of formats lately. Formats, changes and style sheets never become others under the same number, so these stay true
+   until all are closed. After a change of a long text each of its formats is asked for hundreds of times. */
+enum { KNOWN_RESULTS = 32, OF_PARAGRAPHS = 0x8000 };
+typedef struct { uint16_t format, change, result; } KnownResult; /* The format's number also says which table. Change 0 means unused. */
+static KnownResult known_results[KNOWN_RESULTS];
+
+/* The formats found last, by a few of their bytes: a Word file has each of its few formats again on every page. Only guesses to try first. */
+enum { GUESSES = 32 };
+static uint16_t guesses[GUESSES];
+
 int formats_open(void) {
     static const uint8_t no_bytes[1] = {0};
     int table;
@@ -37,6 +47,7 @@ void formats_close(void) {
     memory_free(changes[1].list);
     memset(tables, 0, sizeof tables);
     memset(changes, 0, sizeof changes);
+    memset(known_results, 0, sizeof known_results);
 }
 
 const uint8_t *format_bytes(int table, unsigned number, size_t *length) {
@@ -52,17 +63,27 @@ const uint8_t *format_bytes(int table, unsigned number, size_t *length) {
     return stored + 1;
 }
 
+/* 1 if a format of a table has these bytes. */
+static int is_format(const FormatTable *formats, size_t number, const uint8_t *bytes, size_t length) {
+    const uint8_t *stored = formats->bytes + formats->places[number];
+    return stored[0] == length && memcmp(stored + 1, bytes, length) == 0;
+}
+
 int format_number(int table, const uint8_t *bytes, size_t length) {
     FormatTable *formats = &tables[table];
     size_t number;
+    unsigned sum = (unsigned)(table * 11 + length);
+    uint16_t *guess;
     if (length > 255) return -1;
-    for (number = 0; number < formats->count; ++number) {
-        const uint8_t *stored = formats->bytes + formats->places[number];
-        if (stored[0] == length && memcmp(stored + 1, bytes, length) == 0) return (int)number;
-    }
+    for (number = 0; number < length; number += length / 16 + 1) sum = sum * 5 + bytes[number]; /* Up to 16 bytes are enough. */
+    guess = &guesses[(sum ^ sum >> 6) % GUESSES];
+    if (*guess < formats->count && is_format(formats, *guess, bytes, length)) return (int)*guess;
+    for (number = 0; number < formats->count; ++number)
+        if (is_format(formats, number, bytes, length)) { *guess = (uint16_t)number; return (int)number; }
     if (formats->count >= 32000 || formats->bytes_used + length + 1 > 60000u) return -1;
     if (!memory_grow((void **)&formats->places, &formats->places_room, formats->count + 1, sizeof *formats->places) ||
         !memory_grow((void **)&formats->bytes, &formats->bytes_room, formats->bytes_used + length + 1, 1)) return -1;
+    *guess = (uint16_t)formats->count;
     formats->places[formats->count] = (uint16_t)formats->bytes_used;
     formats->bytes[formats->bytes_used] = (uint8_t)length;
     memcpy(formats->bytes + formats->bytes_used + 1, bytes, length);
@@ -140,19 +161,34 @@ static int apply_change(int table, const StoredChange *stored, uint8_t *bytes, s
 
 int format_changed(int table, unsigned format, unsigned change, int *problem) {
     const StoredChange *list = changes[table].list;
+    const uint16_t asked = (uint16_t)(format | (table == LETTER_FORMATS ? 0 : OF_PARAGRAPHS));
+    KnownResult *known = &known_results[(format + change * 5) % KNOWN_RESULTS];
     uint8_t bytes[256];
     size_t length, depth = 0, level;
-    const uint8_t *stored = format_bytes(table, format, &length);
+    const uint8_t *stored;
     unsigned number;
+    int new_format, has_problem = 0;
     if (problem) *problem = 0;
     if (!change) return (int)format;
+    if (known->change == change && known->format == asked) return (int)known->result;
+    stored = format_bytes(table, format, &length);
     memcpy(bytes, stored, length);
     for (number = change; number; number = list[number - 1].before) ++depth;
     while (depth--) { /* The oldest first. */
         int result;
         for (number = change, level = 0; level < depth; ++level) number = list[number - 1].before;
         result = apply_change(table, &list[number - 1], bytes, length);
-        if (result >= 0) length = (size_t)result; else if (problem && !*problem) *problem = result;
+        if (result >= 0) length = (size_t)result;
+        else {
+            has_problem = 1;
+            if (problem && !*problem) *problem = result;
+        }
     }
-    return format_number(table, bytes, length);
+    new_format = format_number(table, bytes, length);
+    if (new_format >= 0 && !has_problem) { /* Problems must be told each time. */
+        known->format = asked;
+        known->change = (uint16_t)change;
+        known->result = (uint16_t)new_format;
+    }
+    return new_format;
 }

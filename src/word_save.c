@@ -7,6 +7,7 @@
 #include "utf8.h"
 #include "store.h"
 #include "memory.h"
+#include "files.h"
 
 #include <errno.h>
 #include <fcntl.h>

@@ -44,8 +44,33 @@ static int is_last(const Sheet *sheet) { return sheet->after.first.start == 0xFF
 static int window_left(void) { return view_settings.window_borders != 0; }
 static int window_end(const Window *window) { return window->width - (view_settings.vertical_scroll != 0); }
 
-/* The screen's column of a sheet's cell 0. */
-static int origin_of(const Window *window) { return window->text_left - window->first_column; }
+/* The columns between the window's edges. */
+static int window_room(const Window *window) {
+    return window->width - window_left() - (view_settings.window_borders || view_settings.vertical_scroll);
+}
+/* The columns that the text of a section's sheets needs, with its edges. */
+static int columns_of(const Window *window, const SheetSection *section) { return section->whole + window->overflow + 2 * SHEET_EDGE; }
+
+/* How far cell 0 of a section's sheets stands from the window's left edge, so that the paper is in the middle. */
+static int inset_of(const Window *window, const SheetSection *section) {
+    const int columns = columns_of(window, section), widest = window_room(window) - columns - 1;
+    int left, right, inset;
+    sheet_span(section, window->overflow, &left, &right);
+    right = right > columns ? right - columns : 0;
+    inset = (window_room(window) - columns + left - right) / 2 - left; /* Where the paper doesn't fit, each margin loses about the same. */
+    if (inset > widest) inset = widest;
+    return inset < 0 ? 0 : inset;
+}
+
+/* How far a section's sheets stand to the right of those that begin farthest to the left. */
+static int shift_of(const Window *window, const SheetSection *section) {
+    return window_left() + inset_of(window, section) - window->text_left;
+}
+
+/* The screen's column of cell 0 of a section's sheets. */
+static int origin_of(const Window *window, const SheetSection *section) {
+    return window->text_left - window->first_column + shift_of(window, section);
+}
 
 /* ---- Beginning and ending ---- */
 
@@ -80,19 +105,23 @@ void layout_restart(Window *window) {
 }
 
 void layout_place(Window *window) {
-    const int room = window->width - window_left() - (view_settings.window_borders || view_settings.vertical_scroll);
-    const int columns = widest_sheet(&window->editor->document) + window->overflow + 2 * SHEET_EDGE;
-    int left, right, inset, widest;
-    /* The first sheet decides where all of them stand. */
-    sheet_span(sheets_section(window->layout->sheets, 0), window->overflow, &left, &right);
-    right = right > columns ? right - columns : 0;
-    inset = (room - columns + left - right) / 2 - left; /* Where the paper doesn't fit, each margin loses about the same. */
-    widest = room - columns - 1;
-    if (inset > widest) inset = widest;
-    if (inset < 0) inset = 0;
-    window->page_width = columns;
-    window->text_left = window_left() + inset;
-    window->text_width = columns + 1 < room ? columns + 1 : room;
+    const Document *document = &window->editor->document;
+    const int room = window_room(window);
+    SheetSection section;
+    uint32_t place = 0;
+    int first = room, end = 0; /* The columns that the text of any sheet reaches. */
+    do {
+        int inset;
+        sheet_section(document, place, &section);
+        inset = inset_of(window, &section);
+        if (inset < first) first = inset;
+        if (inset + columns_of(window, &section) > end) end = inset + columns_of(window, &section);
+        if (section.until <= place) break;
+        place = section.until;
+    } while (place < document->length);
+    window->page_width = end - first;
+    window->text_left = window_left() + first;
+    window->text_width = end - first + 1 < room ? end - first + 1 : room;
 }
 
 void layout_forget_screen(Window *window) {
@@ -155,7 +184,7 @@ void layout_find_cursor(Window *window) {
     layout->cursor_top = sheet->top;
     layout->cursor_sheet = sheet->index;
     layout->page = row->page = sheet->number;
-    window->line_left = piece->left;
+    window->line_left = piece->left + shift_of(window, &sheet->section);
     top = top_row(sheet, piece);
     row->line = piece_line(layout->sheets, sheet, &layout->cursor);
     window->breaker.page = layout->page;
@@ -203,7 +232,7 @@ static const Sheet *next_sheet(Window *window, const Sheet *sheet) {
 /* Draws the page number on the paper's edge. */
 static void paint_number(const Window *window, const Sheet *sheet, int screen_row, int left, int right) {
     const SheetSection *section = &sheet->section;
-    const int whole = window->page_width - 2 * SHEET_EDGE;
+    const int whole = section->whole + window->overflow;
     char text[20] = " ";
     int length, column, cell;
     write_page_number(text + 1, sheet->number, section->number_style);
@@ -215,7 +244,7 @@ static void paint_number(const Window *window, const Sheet *sheet, int screen_ro
     else column = (int)(section->number_left * whole / section->text_twips);
     if (column > whole - length) column = whole - length;
     if (column < 0) column = 0;
-    column += origin_of(window) + SHEET_EDGE - 1;
+    column += origin_of(window, section) + SHEET_EDGE - 1;
     for (cell = 0; text[cell]; ++cell)
         if (column + cell >= left && column + cell < right)
             screen_letter(screen_row, column + cell, (unsigned char)text[cell], color_for(COLOR_PAGE));
@@ -234,12 +263,12 @@ static void paint_paper_row(const Window *window, const Sheet *sheet, int row, i
     const int bottom = sheet->height + 1, end = window_end(window);
     int left, right, first, last;
     sheet_span(&sheet->section, window->overflow, &left, &right);
-    left += origin_of(window);
-    right += origin_of(window);
+    left += origin_of(window, &sheet->section);
+    right += origin_of(window, &sheet->section);
     first = left < 0 ? 0 : left;
     last = right < end ? right : end;
     if (row > bottom) {
-        screen_fill(screen_row, 0, end, ' ', color_has_desk() || is_last(sheet) ? desk_colors() : color_solid(COLOR_BUTTON));
+        screen_fill(screen_row, 0, end, ' ', color_has_desk() || is_last(sheet) ? desk_colors() : color_for(COLOR_BUTTON));
         return;
     }
     screen_fill(screen_row, 0, first, ' ', desk_colors());
@@ -267,10 +296,11 @@ static void paint_paper(Window *window) {
 static uint32_t paper_sum(Window *window) {
     const Sheet *sheet = first_sheet(window);
     uint32_t sum = add_to_sum(2166136261ul, window->first_row);
-    sum = add_to_sum(add_to_sum(sum, (uint32_t)(origin_of(window) + 1000)), (uint32_t)window->overflow);
+    sum = add_to_sum(sum, (uint32_t)window->overflow);
     for (; sheet; sheet = next_sheet(window, sheet)) {
         const SheetSection *section = &sheet->section;
         sum = add_to_sum(add_to_sum(add_to_sum(sum, sheet->top), (uint32_t)sheet->height), (uint32_t)is_last(sheet));
+        sum = add_to_sum(sum, (uint32_t)(origin_of(window, section) + 1000));
         sum = add_to_sum(add_to_sum(sum, (uint32_t)section->paper_width), (uint32_t)(section->left_margin + 1000));
         sum = add_to_sum(add_to_sum(sum, (uint32_t)section->whole), (uint32_t)section->number_place);
         if (section->number_place)
@@ -294,11 +324,12 @@ static int is_apart(const Sheet *sheet, size_t number) {
 /* Notes the visible rows of a sheet. */
 static void add_tiles(Window *window, const Sheet *sheet, uint32_t from, uint32_t to) {
     struct LayoutView *layout = window->layout;
+    const int origin = origin_of(window, &sheet->section);
     size_t number;
     for (number = 0; number < sheet->count; ++number) {
         const SheetPiece *piece = &sheet->pieces[number];
         const uint32_t row = sheet->top + (uint32_t)piece->row;
-        const int left = origin_of(window) + piece->left;
+        const int left = origin + piece->left;
         Tile *tile;
         if (row < window->first_row || row >= window->first_row + (uint32_t)window->row_count) continue;
         if (left + piece->width < window_left() || left >= window_end(window) || !is_shown(window, piece)) continue;
@@ -459,13 +490,14 @@ static int compare_tiles(struct LayoutView *layout, const Window *window) {
 /* Draws the rows of a sheet that need it. `number` is that of its first row in the list. Returns that of the next sheet's. */
 static size_t paint_tiles(Window *window, const Sheet *sheet, size_t number, uint32_t from, uint32_t to) {
     struct LayoutView *layout = window->layout;
+    const int origin = origin_of(window, &sheet->section);
     size_t scan = 0;
     for (; number < layout->count && layout->tiles[number].top == sheet->top; ++number) {
         const Tile *tile = &layout->tiles[number];
         Row row;
         if (!tile->must_draw) continue;
         while (scan < sheet->count && (sheet->pieces[scan].start != tile->start || sheet->pieces[scan].part != tile->part ||
-               sheet->pieces[scan].flags != tile->flags || sheet->pieces[scan].left + origin_of(window) != tile->left)) ++scan;
+               sheet->pieces[scan].flags != tile->flags || sheet->pieces[scan].left + origin != tile->left)) ++scan;
         if (scan == sheet->count) return number;
         memset(&row, 0, sizeof row);
         row.line = piece_line(layout->sheets, sheet, &sheet->pieces[scan]);
@@ -694,8 +726,7 @@ void layout_scroll_to_thumb(Window *window, int thumb) {
 
 /* The column of text under the mouse counts first, and then the nearest row in it. */
 uint32_t layout_place_under_mouse(Window *window) {
-    const int column = mouse.column - origin_of(window);
-    int number = mouse.row - window->text_top;
+    int column, number = mouse.row - window->text_top;
     const SheetPiece *best = NULL;
     const Sheet *sheet;
     uint32_t row, best_distance = 0, kept = window->cursor, place;
@@ -705,6 +736,7 @@ uint32_t layout_place_under_mouse(Window *window) {
     row = window->first_row + (uint32_t)number;
     sheet = sheet_at_row(window->layout->sheets, row);
     if (!sheet) return window->cursor;
+    column = mouse.column - origin_of(window, &sheet->section);
     for (scan = 0; scan < sheet->count; ++scan) {
         const SheetPiece *piece = &sheet->pieces[scan];
         const uint32_t at = sheet->top + (uint32_t)piece->row;

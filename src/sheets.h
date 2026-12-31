@@ -15,6 +15,7 @@ typedef struct {
     uint32_t from, until;  /* The section's text. */
     int count, width, gap, height, whole; /* Its text columns; `whole` is as wide as all of them. */
     unsigned start;        /* SECTION_START */
+    int end_notes;         /* Its notes flow after the section instead of standing at the foot. */
     uint16_t first_number; /* SECTION_CONTINUES if it goes on. */
     int top_margin, left_margin, paper_width, paper_height, header_row, footer_row;
     int32_t text_twips, left_twips, paper_twips; /* The width of the text, the left margin and the paper. */
@@ -44,11 +45,21 @@ typedef struct {
     int16_t part, width;   /* `width` is what the line was broken in, or 0 for its own. */
 } FlowPlace;
 
+/* A note can go on after the sheet containing its number, without keeping a list of notes. */
+typedef struct {
+    FlowPlace at;          /* The next row of its words; start 0 means it has not been broken yet. */
+    unsigned next, until;  /* Its order in NOTE_TEXT links, and the last number admitted with the body. */
+    unsigned is_endnotes : 1; /* Section notes use the same row walker, without joining the footnotes. */
+    unsigned needs_rule : 1;  /* End notes have one separator before their first row. */
+} SheetNotes;
+
 /* Where a sheet starts, and all that depends on the sheets before it. */
 typedef struct {
     FlowPlace first;
+    SheetNotes notes;      /* Words still owed to numbers on earlier sheets. */
+    SheetNotes endnotes;   /* Section notes in progress while the body waits at its section break. */
     uint32_t top;          /* Its upper edge, in rows from the start of the document. */
-    uint32_t seen;         /* All of this depends on the text before this place, and on nothing behind it. */
+    uint32_t seen;         /* Body text read before this point; note edits are mapped back to their references separately. */
     uint16_t number;       /* The number printed on the sheet before. */
     unsigned starts_section : 1;
     unsigned is_empty : 1;  /* An empty sheet comes before a section that must start on an odd or even page. */
@@ -69,7 +80,7 @@ typedef struct {
     int height, body_top, body_height;
     SheetSection section;  /* At its top. */
     SheetPoint after;      /* The next sheet; its place is behind the text if there is none. */
-    SheetPiece *pieces;    /* In the order of the text, and then the headers and footers. */
+    SheetPiece *pieces;    /* Body rows and the notes below each column, then headers and footers. */
     size_t count, room;
     unsigned used;         /* When it was last asked for. */
     uint32_t narrow_from, narrow_until; /* The text of the lines that were tried in other widths than their own; the first is larger if there are none. */
@@ -86,6 +97,7 @@ typedef struct {
     uint32_t from, behind;
     /* What it was worked out from: the text's length, a sum of its links and settings, the printer, and the day if a date is printed. */
     uint32_t length, sum;
+    uint32_t note_sum;     /* Moved reference and text links also change where kept notes belong. */
     char printer[PRINTER_NAME_ROOM];
     int unit, clock_fields, day;
     /* As in Sheets: */
@@ -116,6 +128,9 @@ const Sheet *sheet_get(Sheets *sheets, unsigned index);
 unsigned sheets_skip_to(const Sheets *sheets, unsigned index, unsigned number, unsigned *largest);
 /* The same as sheet_get() for a foreground command: long page layout can be stopped, including replay of known pages. */
 const Sheet *sheet_get_stoppable(Sheets *sheets, unsigned index, int (*must_stop)(void));
+/* From now on asks `must_stop` at every line that is laid out. Once it returned 1 there are no sheets any more. */
+void sheets_watch(Sheets *sheets, int (*must_stop)(void));
+int sheets_stopped(const Sheets *sheets);
 const Sheet *sheet_at_row(Sheets *sheets, uint32_t row); /* Or the last sheet. */
 /* The sheet that shows a place in the text, and there the row with it. */
 const Sheet *sheet_with(Sheets *sheets, uint32_t place, const SheetPiece **piece);
@@ -149,5 +164,4 @@ void sheet_section(const Document *document, uint32_t place, SheetSection *secti
 const SheetSection *sheets_section(Sheets *sheets, uint32_t place); /* The same, but remembers the last one. */
 /* Writes a page number as its section wants it: 0 for digits, or large or small Roman numerals or letters. Up to 16 letters. */
 void write_page_number(char *text, unsigned number, int style);
-int widest_sheet(const Document *document);   /* The columns of the widest section, all side by side. */
 #endif

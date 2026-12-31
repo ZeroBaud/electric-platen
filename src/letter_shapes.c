@@ -2,6 +2,7 @@
 #include "letter_shapes.h"
 #include "memory.h"
 #include "small_math.h"
+#include "files.h"
 #include <fcntl.h>
 #include <string.h>
 #ifdef __WATCOMC__

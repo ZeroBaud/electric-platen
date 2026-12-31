@@ -100,6 +100,8 @@ void lines_remember(LineBreaker *breaker); /* Clears and enables the Draft windo
 void lines_begin(LineBreaker *breaker, const Document *document); /* For the screen. */
 void lines_begin_paper(LineBreaker *breaker, const Document *document, int unit); /* The same for print_pages.c. */
 int widest_section(const Document *document); /* In columns. */
+/* The columns of text of the section around a place, all side by side, but no more than widest_section(). */
+int section_whole(const Document *document, uint32_t place);
 /* The number of the section that starts behind a break and its columns of text. */
 void section_behind(const Document *document, uint32_t place, unsigned *number, unsigned *columns);
 /* How the section around a place starts, as Word stores it: 0 on the same page, else on a new one. */

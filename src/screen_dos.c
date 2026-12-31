@@ -12,10 +12,10 @@
 
 static unsigned short *saved_picture;
 static unsigned long video_address;
-static int screen_rows, screen_columns, active_page, monochrome;
-static int enhanced_video, vga_video, enhanced_keyboard;
+static int screen_rows, screen_columns, active_page;
+static int enhanced_keyboard;
 static int cursor_visible, cursor_row, cursor_column;
-static unsigned char saved_mode_control, saved_attribute_index, saved_attribute_mode;
+static unsigned char saved_attribute_index, saved_attribute_mode;
 static unsigned short saved_cursor_shape, saved_cursor_place;
 
 /* The mouse driver's pointer. It is hidden once when something is drawn, because drawing under it would leave a wrong letter
@@ -107,73 +107,9 @@ static int mouse_waiting(void) {
     return event_ready = 1;
 }
 
-/* IBM's Color/Graphics Adapter can't give its memory to the program and to the picture at the same time: whatever the program reads
-   or writes while the picture is drawn shows as "snow". So with that card everything is drawn in a copy of the screen in ordinary
-   memory. What has changed goes to the card in the pause between two pictures, which bit 3 of port 3DA announces: IBM Personal
-   Computer Technical Reference, April 1983, Color/Graphics Monitor Adapter, "Status Register". */
-enum { SNOW_ROWS = 25, SNOW_COLUMNS = 80, CELLS_IN_PAUSE = 240 };
-static uint16_t *screen_copy;        /* NULL with other cards. */
-static uint8_t changed_from[SNOW_ROWS], changed_to[SNOW_ROWS]; /* In each row of it, what isn't on the card yet. */
-static int has_changes;
-
-/* Waits until such a pause begins, but not forever, as another card may never say so. */
-static void wait_for_pause(void);
-#pragma aux wait_for_pause = \
-    "mov dx,3DAh" \
-    "xor cx,cx" \
-    "ending: in al,dx" \
-    "test al,8" \
-    "loopnz ending" \
-    "xor cx,cx" \
-    "waiting: in al,dx" \
-    "test al,8" \
-    "loopz waiting" \
-    modify [ax cx dx];
-
-/* Copies letters with their colors to the card. */
-static void copy_cells(uint16_t __far *to, const uint16_t __far *from, unsigned count);
-#pragma aux copy_cells = "push ds" "mov ds,dx" "cld" "rep movsw" "pop ds" parm [es di] [dx si] [cx] modify [cx si di];
-
-/* The place of a letter where the program draws: on the card, or in the copy. */
+/* The place of a letter in the card's memory. */
 static uint16_t __far *cell_place(int row, int column) {
-    const unsigned number = (unsigned)row * (unsigned)screen_columns + (unsigned)column;
-    if (screen_copy) return (uint16_t __far *)screen_copy + number;
-    return (uint16_t __far *)FAR_PLACE(video_address) + number;
-}
-
-/* Notes that a part of a row was drawn. */
-static void note_changed(int row, int from, int to) {
-    if (!screen_copy) return;
-    if (from < changed_from[row]) changed_from[row] = (uint8_t)from;
-    if (to > changed_to[row]) changed_to[row] = (uint8_t)to;
-    has_changes = 1;
-}
-
-/* Forgets what has changed. */
-static void forget_changes(void) {
-    memset(changed_from, SNOW_COLUMNS, sizeof changed_from);
-    memset(changed_to, 0, sizeof changed_to);
-    has_changes = 0;
-}
-
-/* Brings the card up to date with the copy. */
-static void show_changes(void) {
-    int row, room = 0;
-    if (!has_changes) return;
-    for (row = 0; row < SNOW_ROWS; ++row) {
-        const int from = changed_from[row], count = changed_to[row] - from;
-        if (count <= 0) continue;
-        if (count > room) {
-            _enable();
-            wait_for_pause();
-            _disable(); /* Whatever came between would make the copying last into the picture. */
-            room = CELLS_IN_PAUSE;
-        }
-        copy_cells((uint16_t __far *)FAR_PLACE(video_address) + row * SNOW_COLUMNS + from, cell_place(row, from), (unsigned)count);
-        room -= count;
-    }
-    _enable();
-    forget_changes();
+    return (uint16_t __far *)FAR_PLACE(video_address) + (unsigned)row * (unsigned)screen_columns + (unsigned)column;
 }
 
 /* Issue a BIOS video call with all unspecified registers zero. */
@@ -190,27 +126,14 @@ static void video_call(unsigned short function, unsigned short first,
 }
 
 /* Change VGA blinking, preserving other attribute-controller bits.
-   Reading 3BA/3DA resets the attribute index/data flip-flop. */
+   Reading 3DA resets the attribute index/data flip-flop. */
 static void vga_attribute(unsigned char mode)
 {
-    inp(monochrome ? 0x3ba : 0x3da);
+    inp(0x3da);
     outp(0x3c0, 0x10);
     outp(0x3c0, mode);
-    inp(monochrome ? 0x3ba : 0x3da);
+    inp(0x3da);
     outp(0x3c0, saved_attribute_index);
-}
-
-/* Disable or restore blinking on VGA, EGA and older adapters. */
-static void blinking(int restore)
-{
-    if (vga_video) {
-        vga_attribute(restore ? saved_attribute_mode : saved_attribute_mode & ~8);
-    } else if (enhanced_video) {
-        video_call(0x1003, restore && (saved_mode_control & 0x20) ? 1 : 0, 0, 0);
-    } else {
-        outp(monochrome ? 0x3b8 : 0x3d8,
-                 restore ? saved_mode_control : saved_mode_control & ~0x20);
-    }
 }
 
 /* Which of the VGA's 256 colors shows for each of the sixteen: the BIOS says so for one at a time. */
@@ -253,7 +176,7 @@ static void (__interrupt __far *old_timer)(void);
 static volatile unsigned first_kept, last_kept; /* The keys that collect_keys() took from the BIOS; equal if there are none. */
 static void __interrupt __far collect_keys(void);
 
-/* Discover the BIOS text page and save it before altering the display. */
+/* Discover the BIOS text page and save it before altering the display. main.c has seen to it that there is a VGA. */
 int screen_open(void)
 {
     union REGPACK registers;
@@ -264,44 +187,29 @@ int screen_open(void)
     registers.h.ah = 0x0f;
     intr(0x10, &registers);
     mode = registers.h.al & 0x7f;
-    if (mode > 3 && mode != 7) return 0;
-    monochrome = mode == 7;
+    if (mode > 3) return 0;
     active_page = registers.h.bh;
     screen_columns = PEEK_WORD(0x44a);
-    registers.x.ax = 0x1a00;
-    intr(0x10, &registers);
-    vga_video = registers.h.al == 0x1a;
-    registers.x.ax = 0x1200;
-    registers.x.bx = 0xff10;
-    intr(0x10, &registers);
-    enhanced_video = vga_video || registers.h.bh != 0xff;
-    screen_rows = enhanced_video ? PEEK_BYTE(0x484) + 1 : 25;
+    screen_rows = PEEK_BYTE(0x484) + 1;
     if (screen_rows < 2 || screen_rows > 100 || screen_columns < 10 || screen_columns > 256)
         return 0;
     bytes = (size_t)screen_rows * screen_columns * 2;
-    video_address = (monochrome ? 0xb0000UL : 0xb8000UL) + PEEK_WORD(0x44e);
-    if (video_address + bytes > (monochrome ? 0xb8000UL : 0xc0000UL)) return 0;
+    video_address = 0xb8000UL + PEEK_WORD(0x44e);
+    if (video_address + bytes > 0xc0000UL) return 0;
     saved_picture = memory_resize(NULL, bytes);
     if (!saved_picture) return 0;
     _fmemcpy(saved_picture, FAR_PLACE(video_address), bytes);
-    forget_changes();
-    /* Without memory for it there is snow, but the program runs. */
-    if (!enhanced_video && !monochrome && screen_rows == SNOW_ROWS && screen_columns == SNOW_COLUMNS) screen_copy = memory_resize(NULL, bytes);
-    if (screen_copy) memcpy(screen_copy, saved_picture, bytes);
     registers.x.ax = 0x0300;
     registers.h.bh = (unsigned char)active_page;
     intr(0x10, &registers);
     saved_cursor_shape = registers.x.cx;
     saved_cursor_place = registers.x.dx;
-    saved_mode_control = PEEK_BYTE(0x465);
-    if (vga_video) {
-        saved_attribute_index = inp(0x3c0);
-        inp(monochrome ? 0x3ba : 0x3da);
-        outp(0x3c0, 0x10);
-        saved_attribute_mode = inp(0x3c1);
-        inp(monochrome ? 0x3ba : 0x3da); /* Otherwise the next number would be taken as the mode. */
-        outp(0x3c0, saved_attribute_index);
-    }
+    saved_attribute_index = inp(0x3c0);
+    inp(0x3da);
+    outp(0x3c0, 0x10);
+    saved_attribute_mode = inp(0x3c1);
+    inp(0x3da); /* Otherwise the next number would be taken as the mode. */
+    outp(0x3c0, saved_attribute_index);
     /* Otherwise Ctrl+C and Ctrl+Break would end the program, and the document with it. */
     signal(SIGINT, SIG_IGN);
     signal(SIGBREAK, SIG_IGN);
@@ -309,12 +217,10 @@ int screen_open(void)
     first_kept = last_kept = 0;
     old_timer = _dos_getvect(0x1C);
     _dos_setvect(0x1C, collect_keys);
-    blinking(0);
-    colors_choose(monochrome ? ONE_COLOR : vga_video ? WANTED_COLORS : USUAL_COLORS);
-    if (vga_video && !monochrome) {
-        save_colors();
-        load_colors(wanted_colors, 2);
-    }
+    vga_attribute(saved_attribute_mode & ~8); /* No blinking. */
+    colors_choose(WANTED_COLORS);
+    save_colors();
+    load_colors(wanted_colors, 2);
     cursor_visible = cursor_row = cursor_column = -1;
     screen_cursor(-1, 0);
     return 1;
@@ -322,7 +228,7 @@ int screen_open(void)
 
 /* VGA permits each scheme to replace its own sixteen RGB colours. */
 void screen_refresh_colors(void) {
-    if (saved_picture && vga_video && !monochrome) load_colors(wanted_colors,2);
+    if (saved_picture) load_colors(wanted_colors,2);
 }
 
 /* Restore image, blinking and cursor; video mode and page never change. */
@@ -332,13 +238,12 @@ void screen_close(void)
     screen_use_mouse(0);
     _dos_setvect(0x1C, old_timer);
     _fmemcpy(FAR_PLACE(video_address), saved_picture, (size_t)screen_rows * screen_columns * 2);
-    if (vga_video && !monochrome) load_colors(saved_colors, 0);
-    blinking(1);
+    load_colors(saved_colors, 0);
+    vga_attribute(saved_attribute_mode);
     video_call(0x0100, 0, saved_cursor_shape, 0);
     video_call(0x0200, (unsigned short)(active_page << 8), 0, saved_cursor_place);
     memory_free(saved_picture);
-    memory_free(screen_copy);
-    saved_picture = screen_copy = NULL;
+    saved_picture = NULL;
 }
 
 /* Return the geometry found in the BIOS data area. */
@@ -346,19 +251,6 @@ void screen_size(int *rows, int *columns)
 {
     *rows = saved_picture ? screen_rows : 0;
     *columns = saved_picture ? screen_columns : 0;
-}
-
-/* A one-color card takes few of the 256 color bytes: IBM Personal Computer Technical Reference, "Monochrome Display and Printer
-   Adapter". Bold and underlined letters can really look so, but not dark on light. */
-static uint8_t video_colors(Colors colors) {
-    if (monochrome) {
-        const unsigned looks = colors >> LOOK_SHIFT;
-        if (colors & 0x70) return 0x70;
-        colors &= 0x0F;
-        if (looks & LOOK_BOLD) colors |= 8;
-        if ((looks & LOOK_UNDERLINE) && (colors & 7)) colors = (Colors)((colors & 8) | 1);
-    }
-    return (uint8_t)colors;
 }
 
 /* ASCII letters need no code-page search; other letters use the shared table. */
@@ -385,9 +277,8 @@ void screen_letter(int row, int column, uint32_t letter, Colors colors) {
     if (!saved_picture || row < 0 || row >= screen_rows || column < 0 || column >= screen_columns)
         return;
     POINTER_AWAY();
-    cell = (unsigned short)(video_byte(letter) | (unsigned)video_colors(colors) << 8);
+    cell = (unsigned short)(video_byte(letter) | (unsigned)(uint8_t)colors << 8);
     *cell_place(row, column) = cell;
-    note_changed(row, column, column + 1);
 }
 
 /* Writes a UTF-8 text in one color. */
@@ -398,7 +289,7 @@ void screen_write(int row, int column, const char *text, size_t length, Colors c
     uint16_t __far *place_there;
     if (!saved_picture || row < 0 || row >= screen_rows || column >= screen_columns) return;
     POINTER_AWAY();
-    attribute = (unsigned)video_colors(colors) << 8;
+    attribute = (unsigned)(uint8_t)colors << 8;
     place_there = cell_place(row, column < 0 ? 0 : column);
     first = column < 0 ? 0 : column;
     while (place < length && column < screen_columns) {
@@ -411,7 +302,6 @@ void screen_write(int row, int column, const char *text, size_t length, Colors c
         ++column;
         place += size;
     }
-    if (column > first) note_changed(row, first, column);
 }
 
 /* The PC's own letters are code page 437, so most bytes go to the screen as they are. */
@@ -421,9 +311,8 @@ void screen_bytes(int row, int column, const uint8_t *bytes, unsigned count, int
     if (!saved_picture || row < 0 || row >= screen_rows || column < 0 || column >= screen_columns) return;
     if (count > (unsigned)(screen_columns - column)) count = (unsigned)(screen_columns - column);
     POINTER_AWAY();
-    attribute = (unsigned)video_colors(colors) << 8;
+    attribute = (unsigned)(uint8_t)colors << 8;
     cell = cell_place(row, column);
-    if (count) note_changed(row, column, column + (int)count);
     for (; count; --count, ++bytes, ++cell)
         *cell = (uint16_t)(attribute | (code_page == 437 || *bytes < 128 ? *bytes : video_byte(letter_from_byte(*bytes, code_page))));
 }
@@ -440,9 +329,8 @@ void screen_fill(int row, int column, int count, uint32_t letter, Colors colors)
     if (column >= screen_columns) return;
     if (count > screen_columns - column) count = screen_columns - column;
     POINTER_AWAY();
-    cell = (unsigned short)(video_byte(letter) | (unsigned)video_colors(colors) << 8);
+    cell = (unsigned short)(video_byte(letter) | (unsigned)(uint8_t)colors << 8);
     place = cell_place(row, column);
-    note_changed(row, column, column + count);
     while (count-- > 0) *place++ = cell;
 }
 
@@ -456,7 +344,6 @@ void screen_shade(int row, int column, int count, int percent)
     if (count > screen_columns - column) count = screen_columns - column;
     if (count <= 0) return;
     place = (unsigned char __far *)cell_place(row, column);
-    note_changed(row, column, column + count);
     for (; count > 0; --count, place += 2) if (*place == ' ') *place = pattern;
 }
 
@@ -464,13 +351,12 @@ void screen_shade(int row, int column, int count, int percent)
 void screen_recolor(int row, int column, int count, Colors colors)
 {
     unsigned char __far *place;
-    const unsigned char attribute = video_colors(colors);
+    const unsigned char attribute = (unsigned char)colors;
     if (!saved_picture || row < 0 || row >= screen_rows || column < 0) return;
     POINTER_AWAY();
     if (count > screen_columns - column) count = screen_columns - column;
     if (count <= 0) return;
     place = (unsigned char __far *)cell_place(row, column) + 1;
-    note_changed(row, column, column + count);
     for (; count > 0; --count, place += 2) *place = attribute;
 }
 
@@ -495,10 +381,9 @@ void screen_cursor(int row, int column)
     cursor_visible = 1;
 }
 
-/* Only with IBM's first color card is there something to do: with others all is on the screen already. */
+/* Nothing to do: what is drawn is on the screen at once. */
 void screen_show(void)
 {
-    show_changes();
 }
 
 /* The BIOS keeps only 15 keys, and on a slow PC working out a page can take longer than typing those. So the timer moves them here
@@ -550,7 +435,6 @@ static int alt_was_tapped(void)
 }
 
 int screen_key_waiting(void) {
-    show_changes(); /* While the program waits, the screen must be right, also before the mouse pointer comes back. */
     return !saved_picture || key_waiting() || alt_was_tapped() || mouse_waiting();
 }
 
@@ -647,9 +531,14 @@ uint32_t screen_key(void)
 }
 
 /* The BIOS counts its timer's interrupts. */
-int screen_is_slow(void) { return !dos_has_286(); }
 
 unsigned screen_ticks(void) { return PEEK_WORD(0x46c); }
+
+uint32_t screen_time(void) {
+    unsigned high, low;
+    do { high = PEEK_WORD(0x46e); low = PEEK_WORD(0x46c); } while (high != PEEK_WORD(0x46e)); /* It can count on in between. */
+    return (uint32_t)high << 16 | low;
+}
 
 /* Moves the letters behind the cursor aside in video memory. */
 int screen_insert(int behind, uint32_t letter) {
@@ -661,7 +550,6 @@ int screen_insert(int behind, uint32_t letter) {
     POINTER_AWAY();
     _fmemmove(cell + 1, cell, (size_t)count * 2);
     *cell = (uint16_t)(video_byte(letter) | (cursor_column ? cell[-1] : cell[1]) & 0xFF00u);
-    note_changed(cursor_row, cursor_column, behind);
     screen_cursor(cursor_row, cursor_column + 1);
     return 1;
 }
@@ -677,7 +565,6 @@ int screen_move_rows(int top, int left, int height, int width, int distance) {
     step = distance > 0 ? -1 : 1;
     for (; row != end; row += step) {
         _fmemcpy(cell_place(top + row, left), cell_place(top + row - distance, left), (size_t)width * 2);
-        note_changed(top + row, left, left + width);
     }
     return 1;
 }

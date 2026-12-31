@@ -294,7 +294,8 @@ int pages_find(Pages *pages, const TextLine *line, int part, PagePoint *point) {
     if (pages->asked.place > place || pages->asked.place < pages->reached.place)
         while (!pages->is_settled && pages->reached.place < place && lines--) count_line(pages);
     *point = point_before(pages, place);
-    if (!pages->is_settled && lines < 0) return 0;
+    /* What is far ahead of all known points is counted while the user pauses, not before the screen is drawn. */
+    if (!pages->is_settled && (lines < 0 || (point->place < place && place - point->place > NEAR_AHEAD))) return 0;
     while (point->place < place) {
         const PagePoint before = *point;
         if (count_over(pages, point) || point->place > place) { *point = before; break; }

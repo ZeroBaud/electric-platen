@@ -97,7 +97,7 @@ int picture_read(PictureFile *picture, const char *path) {
 
 /* Compare path letters according to the host's filename rules. */
 static unsigned path_letter(unsigned letter) {
-#ifdef __WATCOMC__
+#if defined(__WATCOMC__) || defined(_WIN32)
     if (letter == '\\') return '/';
     if (letter >= 'A' && letter <= 'Z') return letter + 'a' - 'A';
 #endif

@@ -8,8 +8,10 @@ typedef struct {
     void *context;
     /* Finds a linked picture. Returns 0 if there is none: its box with the name stays. May be NULL. */
     int (*find_picture)(void *context, const char *name, char *path, size_t room);
-    /* Called before each page, counted from 1. Returns 1 to give up. May be NULL. */
-    int (*must_stop)(void *context, unsigned page);
+    /* Called before each page, counted from 1, and once more behind the last. Returns 1 to give up. May be NULL. */
+    int (*begin_page)(unsigned page);
+    /* Called at least once a line. Returns 1, from then on always, to give up. May be NULL. On DOS both must always be in memory. */
+    int (*must_stop)(void);
 } PdfWishes;
 /* Returns what went wrong, or NULL; `*was_stopped` is 1 if the user gave up. A file of that name is only replaced once the new
    one is complete. */

@@ -39,8 +39,30 @@ int screen_move_rows(int top, int left, int height, int width, int distance);
 int screen_insert(int behind, uint32_t letter);
 void screen_show(void);  /* Makes everything written since the last time visible. */
 int screen_key_waiting(void); /* 1 if screen_key() won't have to wait. */
-int screen_is_slow(void);     /* 1 on a PC with an 8088 or 8086, for which Layout view is a lot of work. */
 unsigned screen_ticks(void); /* A clock with 18 ticks a second, to notice a slow PC. It stands still on Linux. */
+uint32_t screen_time(void); /* The time in 18ths of a second since some moment, on every system. On DOS that is midnight. */
 int screen_key_within(int tenths); /* Waits for a key for some tenths of a second. 1 if there is one for screen_key(). */
 uint32_t screen_key(void); /* Waits for a key without keeping the processor busy. */
+/* On Windows the user can close the window. Until this is called, every key is then Escape, so that open boxes end. Returns 1 once. */
+int screen_close_wanted(void); /* Only on Windows. */
+/* How many columns show the whole paper. A window that has more makes its letters larger instead. */
+void screen_paper_columns(int count); /* Only on Windows. */
+/* The size of the letters that the user chose with Ctrl+wheel, in percent of what suits the monitor; 0 is automatic. */
+void screen_set_letter_size(int percent); /* Only on Windows, before screen_open(). */
+int screen_letter_size(void);             /* Only on Windows. */
+/* Only on Windows: take cell dimensions together so preview uses the monitor's real dots.
+   Returns 0 with a short reason if there is no window or fewer than four text rows. */
+int screen_picture_size(int *width, int *height, const char **reason);
+/* Only on Windows: copy a complete indexed picture and its 0xRRGGBB palette. 0 without memory. */
+int screen_picture_show(const uint8_t *dots, int width, int height, const uint32_t *colors, int count);
+/* Only on Windows: remove the picture, retaining it once when preview reopens after KEY_RESIZED. */
+void screen_picture_hide(void);
+/* Only on Windows: the preview's 150 dots an inch at 96 dpi follows the monitor's scaling. */
+int screen_picture_dpi(void);
+/* The clipboard that all programs share; clipboard.c uses it. All only on Windows. */
+uint16_t *screen_clipboard_room(size_t units); /* Room for a text in UTF-16, to be filled and given. NULL without memory. */
+int screen_clipboard_give(int is_filled);      /* Hands that room over, or drops it if it couldn't be filled. 0 if that failed. */
+int screen_clipboard_is_ours(void);            /* 1 if no other program has copied anything since the last screen_clipboard_give(). */
+int screen_clipboard_has_text(void);
+uint16_t *screen_clipboard_take(size_t *units); /* A copy of the text, for memory_free(); NULL if it can't be had. */
 #endif

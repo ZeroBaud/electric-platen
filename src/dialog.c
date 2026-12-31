@@ -99,7 +99,6 @@ uint32_t control_key(int *control) {
 
 void shadow_draw(int top, int left, int height, int width) {
     int row;
-    if (color_is_single()) return; /* It would only make holes in the light bars. */
     for (row = top + 1; row <= top + height; ++row) screen_recolor(row, left + width, 2, color_for(COLOR_SHADOW));
     screen_recolor(top + height, left + 2, width, color_for(COLOR_SHADOW));
 }

@@ -472,10 +472,15 @@ void screen_bytes(int row, int column, const uint8_t *bytes, unsigned count, int
 /* Not needed: here the line is drawn at once. */
 int screen_insert(int behind, uint32_t letter) { (void)behind; (void)letter; return 0; }
 
-/* Any PC with Linux draws fast enough. */
-int screen_is_slow(void) { return 0; }
+/* Nothing is left out here. */
 
 unsigned screen_ticks(void) { return 0; }
+
+uint32_t screen_time(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint32_t)now.tv_sec * 18u + (uint32_t)(now.tv_nsec / 55555556);
+}
 
 /* Lets the terminal repaint moved rows through its usual update path. */
 int screen_move_rows(int top, int left, int height, int width, int distance) {

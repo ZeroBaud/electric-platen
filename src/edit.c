@@ -32,8 +32,6 @@ typedef struct {
     const FormatChange *changes; /* If set, the pieces are given new formats on the way. */
     int change_count, table;
     unsigned sheet;      /* Whose styles are written out before those changes, or 0. */
-    TextReader *paragraphs; /* Set if letters may take their paragraph's style, */
-    uint32_t place;      /* and then this is where the next piece stands. */
 } ListWriter;
 
 /* Puts changes on top of an old one, after writing out the styles of a sheet. Returns the number of all together, or -1
@@ -57,42 +55,18 @@ static unsigned letters_around(TextReader *reader, unsigned sheet, uint32_t plac
     return sheet ? letters_of_paragraph(sheet, format_of_paragraph(reader, place)) : 0;
 }
 
-/* Hands on a piece, cut where the letters of the paragraphs' styles change. */
-static int cut_by_style(ListWriter *writer, const Piece *piece, int (*take)(ListWriter *writer, const Piece *piece, unsigned letters)) {
-    Piece rest = *piece;
-    if (!writer->paragraphs) return take(writer, piece, 0);
-    while (rest.length) {
-        const unsigned letters = letters_around(writer->paragraphs, writer->sheet, writer->place);
-        const uint32_t end = writer->place + rest.length;
-        uint32_t until = writer->place;
-        Piece part = rest;
-        do until = paragraph_next(writer->paragraphs, until);
-        while (until < end && letters_around(writer->paragraphs, writer->sheet, until) == letters);
-        if (until < end) part.length = until - writer->place;
-        if (!take(writer, &part, letters)) return 0;
-        writer->place += part.length;
-        rest.place += part.length;
-        rest.length -= part.length;
-    }
-    return 1;
-}
-
 /* Counts a piece for a list, and notes which file it comes from. */
-static int count_part(ListWriter *writer, const Piece *piece, unsigned letters) {
-    (void)letters;
+static int count_piece(void *context, const Piece *piece) {
+    ListWriter *writer = context;
     ++writer->list.count;
     writer->files |= (uint16_t)(1u << piece->source);
     return 1;
 }
 
-/* The same for pieces_between(), which knows nothing of styles. */
-static int count_piece(void *context, const Piece *piece) { return cut_by_style(context, piece, count_part); }
-
-/* Gives a piece a changed format. Returns 0 without memory. */
-static int change_piece(Piece *piece, const ListWriter *writer, unsigned letters) {
-    const int table = writer->table;
+/* Gives a piece a changed format, for which the styles of a sheet are written out first. Returns 0 without memory. */
+static int change_piece(Piece *piece, int table, unsigned sheet, unsigned letters, const FormatChange *changes, int count) {
     uint16_t *format = table == LETTER_FORMATS ? &piece->letters : &piece->paragraphs;
-    int number = add_changes(table, writer->sheet, letters, piece->source == SCRATCH ? 0 : *format, writer->changes, writer->change_count);
+    int number = add_changes(table, sheet, letters, piece->source == SCRATCH ? 0 : *format, changes, count);
     if (piece->source == SCRATCH && number >= 0) number = format_changed(table, *format, (unsigned)number, NULL);
     if (number < 0) return 0;
     *format = (uint16_t)number;
@@ -100,14 +74,12 @@ static int change_piece(Piece *piece, const ListWriter *writer, unsigned letters
 }
 
 /* Writes a piece to its list in the scratch file, with its changed format. Returns 0 without room. */
-static int write_part(ListWriter *writer, const Piece *piece, unsigned letters) {
+static int write_piece(void *context, const Piece *piece) {
+    ListWriter *writer = context;
     Piece copy = *piece;
-    if (writer->changes && !change_piece(&copy, writer, letters)) return 0;
+    if (writer->changes && !change_piece(&copy, writer->table, writer->sheet, 0, writer->changes, writer->change_count)) return 0;
     return store_write(writer->list.place + writer->written++ * (uint32_t)sizeof copy, &copy, sizeof copy);
 }
-
-/* The same for pieces_between(). */
-static int write_piece(void *context, const Piece *piece) { return cut_by_style(context, piece, write_part); }
 
 /* Room for a list. Small ones share pages. */
 static uint32_t list_room(uint32_t bytes) {
@@ -115,26 +87,19 @@ static uint32_t list_room(uint32_t bytes) {
     return bytes <= sizeof zeros ? store_add(zeros, (size_t)bytes) : store_reserve(bytes);
 }
 
-/* Stores the pieces between two places, with changed formats if `changes` is set. A style that is applied replaces the
-   whole format, so then no older style needs to be written out. */
+/* Stores the pieces between two places, with changed formats if `changes` is set: of paragraphs, or a style for letters. Other changes
+   of letters go through change_letters(). A style that is applied replaces the whole format, so then no older style needs to be written out. */
 static int store_changed_pieces(const Document *document, uint32_t from, uint32_t to, int table, const FormatChange *changes,
                                 int change_count, StoredList *list, uint16_t *files) {
     ListWriter writer;
-    TextReader paragraphs;
     memset(&writer, 0, sizeof writer);
     if (changes && changes->kind != CHANGE_REFERENCE) writer.sheet = document->shown_sheet;
-    if (writer.sheet && table == LETTER_FORMATS) {
-        reader_begin(&paragraphs, document, from);
-        writer.paragraphs = &paragraphs;
-        writer.place = from;
-    }
     writer.table = table;
     writer.changes = changes;
     writer.change_count = change_count;
     list->place = list->count = 0;
     if (from >= to) return 1;
     if (!pieces_between(document, from, to, count_piece, &writer)) return 0;
-    writer.place = from;
     writer.list.place = list_room(writer.list.count * (uint32_t)sizeof(Piece));
     if (writer.list.place == NO_ROOM || !pieces_between(document, from, to, write_piece, &writer)) return 0;
     *list = writer.list;
@@ -483,6 +448,7 @@ static int apply(Editor *editor, const Replacement *edit, uint32_t cursor_before
     /* Links don't notice a change of formats, nor a mark that is added at the very end. */
     const size_t first = is_same ? document->link_count : first_link_from(document, edit->from);
     const size_t old_count = is_same ? 0 : first_link_from(document, edit->to + 1) - first;
+    const uint32_t old_from = editor->changed_from, old_behind = editor->unchanged_behind;
     const size_t fresh_count = (size_t)edit->links.count;
     Link *links = memory_resize(NULL, (old_count + 2 * fresh_count + 1) * sizeof *links), *fresh;
     size_t new_count = 0, notes;
@@ -509,6 +475,8 @@ static int apply(Editor *editor, const Replacement *edit, uint32_t cursor_before
     source.first = &edit->before;
     source.first_count = 1;
     source.list = edit->pieces;
+    source.fill = edit->fill;
+    source.context = edit->context;
     source.last = edit->after;
     note_change(editor, edit->from, edit->to);
     /* All that can fail comes before the document changes. */
@@ -526,7 +494,11 @@ static int apply(Editor *editor, const Replacement *edit, uint32_t cursor_before
         record_change(editor, &change);
     }
     memory_free(links);
-    if (!done) return EDIT_NO_ROOM;
+    if (!done) { /* Then nothing needs to be drawn again either. */
+        editor->changed_from = old_from;
+        editor->unchanged_behind = old_behind;
+        return EDIT_NO_ROOM;
+    }
     editor->redo = NO_CHANGE;
     editor->step_open = kind != SINGLE_STEP;
     editor->typing_format = -1;
@@ -1102,44 +1074,179 @@ static int try_change(int table, unsigned format, unsigned change, int kind) {
     return problem ? problem : number < 0 ? EDIT_NO_ROOM : (unsigned)number == format ? EDIT_NOTHING : EDIT_DONE;
 }
 
-/* The same for all formats of a stretch: EDIT_DONE if any changes. Of paragraphs, which it must hold whole, only the
-   marks count: what is stored for their letters means nothing. */
-static int try_changes(const Document *document, int table, uint32_t from, uint32_t to, const FormatChange *changes, int count) {
-    const unsigned sheet = changes->kind == CHANGE_REFERENCE ? 0 : document->shown_sheet;
+/* What was worked out for some formats, each with the letters its paragraph's style gives. A long text has the same few again and
+   again, and one takes a slow PC over a millisecond. */
+enum { MOST_TRIED = 32 };
+typedef struct { unsigned format, letters, result; int is_used; } TriedFormat;
+
+/* The entry for a format. If it isn't filled yet, it has another one's or none, and `*known` is 0. */
+static TriedFormat *find_tried(TriedFormat *tried, unsigned format, unsigned letters, int *known) {
+    TriedFormat *entry = &tried[(format + letters * 5) % MOST_TRIED];
+    *known = entry->is_used && entry->format == format && entry->letters == letters;
+    return entry;
+}
+
+/* Fills an entry. */
+static void note_tried(TriedFormat *entry, unsigned format, unsigned letters, unsigned result) {
+    entry->format = format;
+    entry->letters = letters;
+    entry->result = result;
+    entry->is_used = 1;
+}
+
+/* The same for all paragraphs of a stretch, which it must hold whole: EDIT_DONE if any changes. Only their marks count, as what is
+   stored for their letters means nothing. `change` is the number of all changes together. */
+static int try_paragraphs(const Document *document, uint32_t from, uint32_t to, unsigned change, int kind) {
     TextReader reader;
+    TriedFormat tried[MOST_TRIED], *entry;
     uint32_t place, until;
-    unsigned tried = 0xFFFFu, tried_letters = 0; /* Neighbours are often alike. */
-    int change = -1;
-    int outcome = EDIT_NOTHING;
+    int outcome = EDIT_NOTHING, known;
+    memset(tried, 0, sizeof tried);
     reader_begin(&reader, document, from);
     for (place = from; place < to; place = until) {
-        unsigned format, letters = 0;
+        const unsigned format = format_of_paragraphs(&reader, place, &until);
         int result;
-        if (table == LETTER_FORMATS) {
-            if (sheet) letters = letters_around(&reader, sheet, place);
-            format = letter_format_at(&reader, place, &until);
-            if (sheet && paragraph_next(&reader, place) < until) until = paragraph_next(&reader, place);
-        } else {
-            until = paragraph_next(&reader, place);
-            format = format_of_paragraph(&reader, place);
-        }
-        if (format == tried && letters == tried_letters) continue;
-        if (change < 0 || letters != tried_letters) change = add_changes(table, sheet, letters, 0, changes, count);
-        if (change < 0) return EDIT_NO_ROOM;
-        tried_letters = letters;
-        result = try_change(table, tried = format, (unsigned)change, changes->kind);
+        entry = find_tried(tried, format, 0, &known);
+        if (known) continue;
+        note_tried(entry, format, 0, 0);
+        result = try_change(PARAGRAPH_FORMATS, format, change, kind);
         if (result < 0) return result;
         if (result == EDIT_DONE) outcome = EDIT_DONE;
     }
     return outcome;
 }
 
-/* Gives a stretch of text new formats, and perhaps the last paragraph, for which `edit` is set up already. */
-static int format_stretch(Editor *editor, uint32_t cursor, Replacement *edit, int table, const FormatChange *changes, int count) {
-    edit->behaviour = SAME_TEXT;
-    edit->inserted = edit->to - edit->from + edit->after.length;
-    if (!store_changed_pieces(&editor->document, edit->from, edit->to, table, changes, count, &edit->pieces, NULL)) return EDIT_NO_ROOM;
-    return apply(editor, edit, cursor, cursor, SINGLE_STEP, 0);
+/* A change of letters while it goes through the text. All of it happens on one way: a long text has hundreds of formats and paragraphs,
+   and going through them takes far longer than the change itself. */
+typedef struct {
+    const Document *document;
+    const FormatChange *change;
+    BlockWriter *blocks;    /* Where the changed pieces go. NULL while it only looks for something to change. */
+    uint32_t from, to, place; /* The last is where the next piece stands. */
+    unsigned sheet;         /* Whose styles are written out before the change, or 0. */
+    TextReader paragraphs;
+    StoredRuns letter_runs, paragraph_runs; /* Of a piece that comes from a file. */
+    TriedFormat tried[MOST_TRIED], scratch[MOST_TRIED], stored[MOST_TRIED]; /* The formats; and what the numbers in pieces became, of formats and of changes. */
+    unsigned letters;       /* What the paragraph's style gives where `number` was worked out. */
+    int number;             /* Of the change, styles included. -1 before the first. */
+    int outcome;            /* What it came to so far, as an EDIT_ value. */
+} LetterChange;
+
+/* Changes a piece in which all paragraphs' styles give the same letters. Each of its formats is tried, which also makes sure that
+   there is memory for what it becomes. Returns 0 if that fails, or if it only looked and found something to change. */
+static int change_part(LetterChange *work, const Piece *piece, unsigned letters) {
+    const uint32_t end = work->place + piece->length;
+    Piece changed = *piece;
+    TriedFormat *entry;
+    uint32_t place, until;
+    int known;
+    for (place = work->place; place < end; place = until) {
+        unsigned format = piece->letters;
+        int result;
+        until = end;
+        if (piece->source != SCRATCH) {
+            const uint32_t stored = piece->place + (place - work->place);
+            while (work->letter_runs.until <= stored) runs_next(&work->letter_runs);
+            if (work->letter_runs.until - stored < end - place) until = place + (work->letter_runs.until - stored);
+            result = format_changed(LETTER_FORMATS, work->letter_runs.format, piece->letters, NULL);
+            format = result < 0 ? 0 : (unsigned)result;
+        }
+        entry = find_tried(work->tried, format, letters, &known);
+        if (known) continue;
+        note_tried(entry, format, letters, 0);
+        if (work->number < 0 || work->letters != letters) work->number = add_changes(LETTER_FORMATS, work->sheet, letters, 0, work->change, 1);
+        work->letters = letters;
+        result = work->number < 0 ? EDIT_NO_ROOM : try_change(LETTER_FORMATS, format, (unsigned)work->number, work->change->kind);
+        if (result < 0) { work->outcome = result; return 0; }
+        if (result == EDIT_DONE) work->outcome = EDIT_DONE;
+        if (!work->blocks && result == EDIT_DONE) return 0;
+    }
+    work->place = end;
+    if (!work->blocks) return 1;
+    entry = find_tried(piece->source == SCRATCH ? work->scratch : work->stored, piece->letters, letters, &known);
+    if (known) changed.letters = (uint16_t)entry->result;
+    else {
+        if (!change_piece(&changed, LETTER_FORMATS, work->sheet, letters, work->change, 1)) { work->outcome = EDIT_NO_ROOM; return 0; }
+        note_tried(entry, piece->letters, letters, changed.letters);
+    }
+    if (!pieces_add(work->blocks, &changed)) { work->outcome = EDIT_NO_ROOM; return 0; }
+    return 1;
+}
+
+/* The letters that the style of a paragraph in a piece gives, and up to where at least that stays so. `start` is where the piece stands. */
+static unsigned style_letters(LetterChange *work, const Piece *piece, uint32_t start, uint32_t place, uint32_t *next) {
+    if (piece->source != SCRATCH) {
+        StoredRuns *runs = &work->paragraph_runs;
+        const uint32_t stored = piece->place + (place - start);
+        while (runs->until <= stored) runs_next(runs);
+        if (runs->until <= piece->place + piece->length) { /* In a Word file such a stretch ends with a paragraph, which then ends in this piece. */
+            const int format = format_changed(PARAGRAPH_FORMATS, runs->format, piece->paragraphs, NULL);
+            *next = start + (runs->until - piece->place);
+            return letters_of_paragraph(work->sheet, format < 0 ? 0 : (unsigned)format);
+        }
+    }
+    return letters_of_paragraph(work->sheet, format_of_paragraphs(&work->paragraphs, place, next));
+}
+
+/* Cuts a piece where the letters of the paragraphs' styles change, and changes the parts. */
+static int change_letters_of_piece(void *context, const Piece *piece) {
+    LetterChange *work = context;
+    const uint32_t start = work->place, end = start + piece->length;
+    Piece part = *piece;
+    uint32_t until = start, next = until;
+    unsigned letters, next_letters;
+    if (piece->source != SCRATCH) {
+        runs_begin(&work->letter_runs, (int)piece->source, LETTER_FORMATS, piece->place, 0xFFFFFFFFul);
+        if (work->sheet) runs_begin(&work->paragraph_runs, (int)piece->source, PARAGRAPH_FORMATS, piece->place, piece->place + piece->length);
+    }
+    if (!work->sheet) return change_part(work, piece, 0);
+    next_letters = style_letters(work, piece, start, until, &next);
+    while (work->place < end) {
+        letters = next_letters;
+        do {
+            until = next;
+            if (until < end) next_letters = style_letters(work, piece, start, until, &next);
+        } while (until < end && next_letters == letters);
+        part.length = (until < end ? until : end) - work->place;
+        if (!change_part(work, &part, letters)) return 0;
+        part.place += part.length;
+    }
+    return 1;
+}
+
+/* Goes through the stretch. Without a writer it stops at the first thing to change. Returns 0 if that or something else ended it early. */
+static int walk_letters(LetterChange *work, BlockWriter *writer) {
+    work->blocks = writer;
+    work->place = work->from;
+    if (pieces_between(work->document, work->from, work->to, change_letters_of_piece, work)) return 1;
+    if (work->outcome == EDIT_NOTHING || (writer && work->outcome > 0)) work->outcome = EDIT_NO_ROOM; /* The disk can't be read. */
+    return 0;
+}
+
+/* Gives pieces_put() the changed pieces. */
+static int change_letters(void *context, BlockWriter *writer) { return walk_letters(context, writer); }
+
+/* Changes the formats of a stretch's letters. */
+static int format_letters(Editor *editor, uint32_t cursor, uint32_t from, uint32_t to, const FormatChange *change) {
+    LetterChange work;
+    Replacement edit;
+    memset(&work, 0, sizeof work);
+    work.document = &editor->document;
+    work.change = change;
+    work.from = from;
+    work.to = to;
+    work.sheet = change->kind == CHANGE_REFERENCE ? 0 : editor->document.shown_sheet;
+    work.number = -1;
+    reader_begin(&work.paragraphs, &editor->document, from);
+    /* First a look whether there is anything to do, or that would leave an empty step and take room on disk. It mostly ends at once. */
+    if (walk_letters(&work, NULL) || work.outcome != EDIT_DONE) return work.outcome;
+    begin_replacement(&editor->document, &edit, from, to);
+    edit.behaviour = SAME_TEXT;
+    edit.inserted = to - from;
+    edit.fill = change_letters;
+    edit.context = &work;
+    if (apply(editor, &edit, cursor, cursor, SINGLE_STEP, 0) == EDIT_DONE) return EDIT_DONE;
+    return work.outcome == EDIT_DONE ? EDIT_NO_ROOM : work.outcome;
 }
 
 /* The format that letters at a place have after a change of theirs, or -1. */
@@ -1157,7 +1264,6 @@ int letters_changed(const Editor *editor, uint32_t place, unsigned format, const
 
 int edit_format_letters(Editor *editor, uint32_t cursor, uint32_t from, uint32_t to, const int *values) {
     FormatChange wanted;
-    Replacement edit;
     int change, result;
     wanted.kind = CHANGE_VALUES;
     memcpy(wanted.values, values, sizeof wanted.values);
@@ -1173,10 +1279,7 @@ int edit_format_letters(Editor *editor, uint32_t cursor, uint32_t from, uint32_t
         editor->step_open = 0;
         return EDIT_DONE;
     }
-    result = try_changes(&editor->document, LETTER_FORMATS, from, to, &wanted, 1);
-    if (result != EDIT_DONE) return result;
-    begin_replacement(&editor->document, &edit, from, to);
-    return format_stretch(editor, cursor, &edit, LETTER_FORMATS, &wanted, 1);
+    return format_letters(editor, cursor, from, to, &wanted);
 }
 
 int edit_change_paragraphs(Editor *editor, uint32_t cursor, uint32_t from, uint32_t to, const FormatChange *changes, int count) {
@@ -1193,7 +1296,7 @@ int edit_change_paragraphs(Editor *editor, uint32_t cursor, uint32_t from, uint3
     includes_last = paragraph_next(&reader, to) == document->length && !(document->length > to && starts_paragraph(&reader, document->length));
     to = paragraph_next(&reader, to);
     begin_replacement(document, &edit, from, to);
-    result = try_changes(document, PARAGRAPH_FORMATS, from, to, changes, count);
+    result = try_paragraphs(document, from, to, (unsigned)change, kind);
     if (includes_last) last_result = try_change(PARAGRAPH_FORMATS, document->last_paragraph_format, (unsigned)change, kind);
     if (result < 0) return result;
     if (last_result < 0) return last_result;
@@ -1209,7 +1312,10 @@ int edit_change_paragraphs(Editor *editor, uint32_t cursor, uint32_t from, uint3
             edit.mark_format = 0;
         }
     }
-    return format_stretch(editor, cursor, &edit, PARAGRAPH_FORMATS, changes, count);
+    edit.behaviour = SAME_TEXT;
+    edit.inserted = to - from + edit.after.length;
+    if (!store_changed_pieces(document, from, to, PARAGRAPH_FORMATS, changes, count, &edit.pieces, NULL)) return EDIT_NO_ROOM;
+    return apply(editor, &edit, cursor, cursor, SINGLE_STEP, 0);
 }
 
 int edit_format_paragraphs(Editor *editor, uint32_t cursor, uint32_t from, uint32_t to, const int *values) {
@@ -1252,11 +1358,12 @@ static int has_letters(TextReader *reader, uint32_t from, uint32_t to) {
     return 0;
 }
 
-void edit_letter_values(const Editor *editor, uint32_t from, uint32_t to, int *values) {
+/* Gathers the values of all letters of a stretch. With a property in `needed` it stops at the first letter without it. */
+static void letter_values(const Editor *editor, uint32_t from, uint32_t to, int *values, int needed) {
     TextReader reader, bytes; /* Two, so that looking at letters doesn't disturb the formats. */
     const unsigned sheet = editor->document.shown_sheet;
     uint32_t place, until;
-    unsigned format;
+    unsigned format, gathered = 0;
     int found = 0;
     reader_begin(&reader, &editor->document, from);
     reader_begin(&bytes, &editor->document, from);
@@ -1265,11 +1372,22 @@ void edit_letter_values(const Editor *editor, uint32_t from, uint32_t to, int *v
         const unsigned format = shown_letters(sheet, letter_format_at(&reader, place, &until), paragraph);
         if (sheet && paragraph_next(&reader, place) < until) until = paragraph_next(&reader, place);
         /* Paragraph marks can't be seen, so they count only where there is nothing else. */
-        if (has_letters(&bytes, place, until < to ? until : to)) gather_values(LETTER_FORMATS, format, values, &found);
+        if (found && format == gathered) continue; /* It has nothing to add. */
+        if (!has_letters(&bytes, place, until < to ? until : to)) continue;
+        gather_values(LETTER_FORMATS, gathered = format, values, &found);
+        if (needed != MIXED && values[needed] != 1) return;
     }
     if (found) return;
     format = from < to ? letter_format_at(&reader, from, NULL) : neighbour_format(editor, from);
     gather_values(LETTER_FORMATS, sheet ? shown_letters(sheet, format, format_of_paragraph(&reader, from)) : format, values, &found);
+}
+
+void edit_letter_values(const Editor *editor, uint32_t from, uint32_t to, int *values) { letter_values(editor, from, to, values, MIXED); }
+
+int edit_letters_have(const Editor *editor, uint32_t from, uint32_t to, int property) {
+    int values[MOST_PROPERTIES];
+    letter_values(editor, from, to, values, property);
+    return values[property] == 1;
 }
 
 void edit_paragraph_values(const Editor *editor, uint32_t from, uint32_t to, int *values) {
@@ -1501,7 +1619,6 @@ int edit_apply_style(Editor *editor, uint32_t cursor, uint32_t from, uint32_t to
     uint8_t reference[4] = {0, 0, NORMAL_STYLE, 0};
     size_t length = 1;
     FormatChange change;
-    Replacement edit;
     int number;
     if (!style_find(styles_sheet(editor->document.shown_sheet), code)) return EDIT_NOTHING;
     if (kind == STYLE_OF_SECTIONS) return apply_section_style(editor, cursor, from, to, code);
@@ -1522,10 +1639,7 @@ int edit_apply_style(Editor *editor, uint32_t cursor, uint32_t from, uint32_t to
         editor->step_open = 0;
         return EDIT_DONE;
     }
-    number = try_changes(&editor->document, LETTER_FORMATS, from, to, &change, 1);
-    if (number != EDIT_DONE) return number;
-    begin_replacement(&editor->document, &edit, from, to);
-    return format_stretch(editor, cursor, &edit, LETTER_FORMATS, &change, 1);
+    return format_letters(editor, cursor, from, to, &change);
 }
 
 int edit_attach(Editor *editor, uint32_t cursor, const Attachment *attachment) {

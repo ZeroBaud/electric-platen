@@ -7,7 +7,12 @@
 #include "properties.h"
 #include "screen.h"
 #include "styles.h"
+#ifdef _WIN32
+#include "files.h"
+#include "folder.h"
+#else
 #include <dirent.h>
+#endif
 #include <string.h>
 
 enum { FIELD_SHADE = 10 };
@@ -336,6 +341,7 @@ static void paint_bar_tabs(const Painter *painter, const ParagraphShape *shape) 
 
 /* ---- Pictures ---- */
 
+#ifndef _WIN32
 /* Compares two file names as DOS does. */
 static int same_name(const char *name, const char *other) {
     for (; *name && *other; ++name, ++other) {
@@ -344,15 +350,18 @@ static int same_name(const char *name, const char *other) {
     }
     return *name == *other;
 }
+#endif
 
 /* Looks for a picture's file: in the folder the link names, counted from the document's own. */
 static int look_for_file(const char *document, const char *name) {
     char folder[200];
     const char *scan, *file;
     size_t length = 0;
+#ifndef _WIN32
     struct dirent *entry;
     DIR *files;
     int is_found = 0;
+#endif
     if (*name != '/' && *name != '\\' && name[1] != ':')
         for (scan = document; *scan; ++scan) if (*scan == '/' || *scan == '\\' || *scan == ':') length = (size_t)(scan - document) + 1;
     if (length + strlen(name) + 2 > sizeof folder) return 0;
@@ -362,6 +371,9 @@ static int look_for_file(const char *document, const char *name) {
         if (*scan == '\\') folder[scan - folder] = '/';
         if (*scan == '/' || *scan == ':') file = scan + 1;
     }
+#ifdef _WIN32
+    return *file && access(folder, F_OK) == 0 && !folder_exists(folder); /* Windows itself doesn't mind capitals. */
+#else
     {
         char wanted[80];
         if (strlen(file) >= sizeof wanted) return 0;
@@ -373,6 +385,7 @@ static int look_for_file(const char *document, const char *name) {
         closedir(files);
     }
     return is_found;
+#endif
 }
 
 /* The same, but remembers the last answer: a folder is slow to read on a floppy. */
@@ -480,7 +493,11 @@ static void paint_margins(const Window *window, const Row *row, int screen_row, 
 
 /* Draws the parts of a row that belong to its text. */
 static void paint_parts(const Painter *painter, const ParagraphShape *shape, int kind) {
-    if (kind == ROW_NOTES_RULE) { paint_rule(painter, 0x2500, " Footnotes ", 1, color_for(COLOR_RULE)); return; }
+    if (kind == ROW_NOTES_RULE) {
+        if (painter->is_column) fill_page(painter, 0, painter->page_width, 0x2500, color_for(COLOR_RULE));
+        else paint_rule(painter, 0x2500, " Footnotes ", 1, color_for(COLOR_RULE));
+        return;
+    }
     if (kind == ROW_TEXT && painter->row->line.break_kind) { paint_break(painter); return; }
     if (kind == ROW_PICTURE) paint_picture(painter);
     else if (kind != ROW_BORDER_ABOVE && kind != ROW_BORDER_BELOW) paint_text(painter, kind);

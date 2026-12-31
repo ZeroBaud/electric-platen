@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <string.h>
+#include "on_windows.h"
 
 /* Lists the parts of a palette, its sixteen screen colors, and how each part shows with those. */
 static void list_palette(const char *title, const Palette *palette) {

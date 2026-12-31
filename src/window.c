@@ -8,6 +8,7 @@
 #include "memory.h"
 #include "menu.h"
 #include "pdf_command.h"
+#include "print_command.h"
 #include "preview.h"
 #include "properties.h"
 #include "screen.h"
@@ -18,6 +19,9 @@
 #include "preferences.h"
 #include "hidden_view.h"
 #include "view_settings.h"
+#ifdef _WIN32
+#include "clipboard.h"
+#endif
 #include "color_model.h"
 #include "start_screen.h"
 #include "settings.h"
@@ -509,9 +513,11 @@ static void paint_rows(Window *window) {
     }
 }
 
-/* Moves the page sideways if it is wider than the window and the cursor would be outside. */
+/* Moves the page sideways if it is wider than the window and the cursor would be outside. A line that fits in the window brings
+   the page back to its usual place, as after a single wide page. */
 static void show_cursor_column(Window *window, int column) {
     int first = window->first_column, number;
+    if (window->line_left + window->rows[window->cursor_row].line.page_width + window->overflow < window->text_width) first = 0;
     if (column < first) first = column;
     if (column >= first + window->text_width) first = column - window->text_width + 1;
     if (first == window->first_column) return;
@@ -536,6 +542,20 @@ static void follow_long_lines(Window *window) {
     paint_empty_window(window);
 }
 
+/* Centers the page of another size that the cursor went to. */
+static void follow_section(Window *window) {
+    const int old_left = window->text_left, old_width = window->text_width;
+    int number;
+#ifdef _WIN32
+    fit_letters_to_paper(window);
+#endif
+    if (section_whole(&window->editor->document, window->cursor) == window->section_whole) return;
+    place_bars(window);
+    if (window->text_left == old_left && window->text_width == old_width) return;
+    for (number = 0; number < window->row_count; ++number) window->rows[number].painted_at = -1;
+    paint_empty_window(window);
+}
+
 /* Finds the rows to show in Draft view, and among them the cursor's. */
 static void find_rows(Window *window) {
     int tries = 0;
@@ -553,6 +573,7 @@ static void draw_window(Window *window) {
     int column, place, row;
     if (window->is_undrawn) follow_letters(window);
     if (!view_settings.hidden_text) hidden_follow_cursor(window);
+    follow_section(window);
     if (window->layout) layout_find_cursor(window); else find_rows(window);
     if (lines_hidden_cancelled) { hidden_finish_cancel(window); return; }
     window->is_typing = 0;
@@ -640,13 +661,6 @@ void show_from_start(Window *window) {
 
 /* Switches between Draft and Layout view. */
 static void switch_view(Window *window) {
-    static const char slow_message[] = "Layout is slow on this PC. Ctrl+L returns to Draft.";
-    const int warns = !window->layout && screen_is_slow();
-    if (warns) { /* At once, as working out and drawing the page takes seconds. */
-        window->message = slow_message;
-        paint_message(window, slow_message);
-        screen_show();
-    }
     if (window->layout) layout_end(window);
     else if (!layout_begin(window)) { window->message = "There isn't enough memory for Layout view."; return; }
     window->wanted_column = -1;
@@ -970,8 +984,10 @@ static void type_key(Window *window, uint32_t key) {
     if (key == 13) {
         is_simple = !is_selected;
         result = edit_enter_over(editor, &window->cursor, from, to);
-    } else if (key == 26) result = edit_undo(editor, &window->cursor);
-    else if (key == 25) result = edit_redo(editor, &window->cursor);
+    } else if (key == 26) {
+        window->has_formatted = 1; /* Undo isn't typing either. */
+        result = edit_undo(editor, &window->cursor);
+    } else if (key == 25) result = edit_redo(editor, &window->cursor);
     else if (is_backspace || key == KEY_DELETE) {
         if (is_backspace && place) --place;
         is_simple = !is_selected && text_byte(&window->breaker.text, place) != LETTER_BREAK &&
@@ -1003,6 +1019,12 @@ static void type_key(Window *window, uint32_t key) {
     window->is_undrawn = 1;
 }
 
+#ifdef _WIN32
+static const char nothing_to_paste[] = "There is no text to paste."; /* Perhaps a picture was copied elsewhere. */
+#else
+static const char nothing_to_paste[] = "Nothing has been cut or copied yet.";
+#endif
+
 /* Cuts, copies or pastes. */
 static void clipping_key(Window *window, uint32_t key) {
     enum { COPY_KEY = 3, PASTE_KEY = 22 };
@@ -1010,16 +1032,38 @@ static void clipping_key(Window *window, uint32_t key) {
     uint32_t from, to;
     const int is_selected = selection_range(window, &from, &to);
     int result;
+#ifdef _WIN32
+    const char *remark = NULL;
+    int is_shared = 1;
+    if (key == PASTE_KEY ? !clipboard_can_paste() : !is_selected) {
+#else
     if (key == PASTE_KEY ? !edit_can_paste() : !is_selected) {
-        window->message = key == PASTE_KEY ? "Nothing has been cut or copied yet." : "Select some text first: hold Shift and move the cursor.";
+#endif
+        window->message = key == PASTE_KEY ? nothing_to_paste : "Select some text first: hold Shift and move the cursor.";
         return;
     }
+#ifdef _WIN32
+    if (key == PASTE_KEY) result = clipboard_paste(window->editor, &window->cursor, from, to, &remark);
+    else {
+        result = edit_copy(window->editor, from, to);
+        if (result == EDIT_DONE) is_shared = clipboard_give(&window->editor->document, from, to);
+        if (result == EDIT_DONE && key != COPY_KEY) result = edit_erase(window->editor, &window->cursor, from, to);
+    }
+#else
     if (key == COPY_KEY) result = edit_copy(window->editor, from, to);
     else if (key == PASTE_KEY) result = edit_paste(window->editor, &window->cursor, from, to);
     else result = edit_cut(window->editor, &window->cursor, from, to);
+#endif
     explain(window, result);
+#ifdef _WIN32
+    if (remark) window->message = remark;
+#endif
     if (result != EDIT_DONE) return;
     window->message = key == COPY_KEY ? "Copied." : key == PASTE_KEY ? "Pasted." : "Cut.";
+#ifdef _WIN32
+    if (remark) window->message = remark;
+    if (!is_shared) window->message = "Only Electric Platen can paste this: the clipboard of Windows didn't take it.";
+#endif
     if (key == COPY_KEY) return;
     window->is_selecting = 0;
     window->wanted_column = -1;
@@ -1028,12 +1072,12 @@ static void clipping_key(Window *window, uint32_t key) {
 
 /* Switches a property on if any of the selected letters hasn't got it, and else off. */
 void toggle_letters(Window *window, int property) {
-    int values[MOST_PROPERTIES], common[MOST_PROPERTIES], number;
+    int values[MOST_PROPERTIES], number;
     uint32_t from, to;
     selection_range(window, &from, &to);
-    edit_letter_values(window->editor, from, to, common);
     for (number = 0; number < MOST_PROPERTIES; ++number) values[number] = MIXED;
-    values[property] = common[property] != 1;
+    window->has_formatted = 1;
+    values[property] = !edit_letters_have(window->editor, from, to, property);
     explain(window, edit_format_letters(window->editor, window->cursor, from, to, values));
     begin_lines(window, 0);
     forget_rows(window);
@@ -1055,6 +1099,7 @@ static void use_format_box(Window *window, int command, uint32_t from, uint32_t 
     const uint32_t cursor = window->cursor;
     Backdrop backdrop;
     int result;
+    window->has_formatted = 1;
     backdrop.draw = redraw_all;
     backdrop.context = window;
     switch (command) {
@@ -1078,6 +1123,7 @@ static void use_font_list(Window *window, int property) {
     char name[FONT_LABEL_ROOM];
     int values[MOST_PROPERTIES];
     uint32_t from, to;
+    window->has_formatted = 1;
     backdrop.draw = redraw_all;
     backdrop.context = window;
     selection_range(window, &from, &to);
@@ -1152,6 +1198,7 @@ static uint32_t use_command(Window *window, int command) {
     if (command == COMMAND_GO_TO) { go_to_command(window); redraw_all(window); }
     if (command == COMMAND_PRINTER_SETUP) use_printer_box(window);
     if (command == COMMAND_PDF) pdf_command(window);
+    if (command == COMMAND_PRINT) print_command(window);
     if (command == COMMAND_WORD_COUNT) word_count_command(window);
     if (command == COMMAND_PREVIEW) {
         preview_command(window);
@@ -1180,7 +1227,11 @@ static uint32_t use_menu(Window *window, uint32_t key) {
     usable[COMMAND_CUT] = usable[COMMAND_COPY] = selection_range(window, &from, &to);
     usable[COMMAND_UNDO] = window->editor->done != NO_CHANGE;
     usable[COMMAND_REDO] = window->editor->redo != NO_CHANGE;
+#ifdef _WIN32
+    usable[COMMAND_PASTE] = clipboard_can_paste();
+#else
     usable[COMMAND_PASTE] = edit_can_paste();
+#endif
     usable[COMMAND_FIND_NEXT] = search_is_ready(window);
     usable[COMMAND_SELECT_ALL] = window->editor->document.length > 0;
     usable[COMMAND_PRINTED_BREAKS] += view_settings.printed_breaks;
@@ -1197,9 +1248,11 @@ static uint32_t use_menu(Window *window, uint32_t key) {
     return use_command(window, command);
 }
 
+enum { QUIT_KEY = 17 };
+
 /* Does what a key asks. Returns 0 if that is to leave. */
 static int use_key(Window *window, uint32_t key) {
-    enum { SELECT_ALL_KEY = 1, BOLD_KEY = 2, NEW_KEY = 14, OPEN_KEY = 15, QUIT_KEY = 17, SAVE_KEY = 19, UNDERLINE_KEY = 21,
+    enum { SELECT_ALL_KEY = 1, BOLD_KEY = 2, NEW_KEY = 14, OPEN_KEY = 15, SAVE_KEY = 19, UNDERLINE_KEY = 21,
            DOUBLE_UNDERLINE_KEY = 4, SEARCH_KEY = 6, STRIKE_KEY = 11, LAYOUT_KEY = 12, ITALIC_KEY = 20 };
     if (key == KEY_MOUSE) {
         const int command = window_mouse(window);
@@ -1237,7 +1290,7 @@ static int use_key(Window *window, uint32_t key) {
     return 1;
 }
 
-enum { QUIET_TENTHS = 10 }; /* While keys follow each other within this time, no pages are counted: on a slow PC each key would have to wait. */
+enum { QUIET_TENTHS = 10, FORMAT_TENTHS = 2 }; /* While keys follow each other within this time, no pages are counted: on a slow PC each key would have to wait. */
 
 /* Goes on counting pages until a key is pressed, and shows the numbers once they are known. */
 static void count_while_idle(Window *window) {
@@ -1247,7 +1300,7 @@ static void count_while_idle(Window *window) {
         while (!layout_is_counted(window) && !screen_key_waiting()) if (layout_count(window)) { draw_window(window); return; }
         return;
     }
-    if (window->pages.is_settled || (window->has_keys && screen_key_within(QUIET_TENTHS))) return;
+    if (window->pages.is_settled || (window->has_keys && screen_key_within(window->has_formatted ? FORMAT_TENTHS : QUIET_TENTHS))) return;
     while (!window->pages.is_settled && !screen_key_waiting()) {
         window->pages.must_stop = screen_key_waiting;
         pages_count(&window->pages, LINES_AT_ONCE);
@@ -1302,8 +1355,7 @@ void window_run(Editor *editor, const char *path, const char *message) {
     asking_window = window;
     store_ask = ask_for_disk;
     hidden_progress_begin(window);
-    /* A slow PC begins in Draft, whatever was used last. */
-    if (view_settings.layout && !screen_is_slow() && !layout_begin(window)) window->message = "There isn't enough memory for Layout view.";
+    if (view_settings.layout && !layout_begin(window)) window->message = "There isn't enough memory for Layout view.";
     if (!resize_window(window)) refuse_screen();
     else for (show_limits(window);;) {
         int height, width;
@@ -1323,9 +1375,13 @@ void window_run(Editor *editor, const char *path, const char *message) {
             key = KEY_MOUSE;
             mouse = window->edge_event;
         } else key = screen_key();
+#ifdef _WIN32
+        if (screen_close_wanted()) key = QUIT_KEY;
+#endif
         window->has_keys = 1;
         if (window->is_undrawn && (key < 32 || key >= 0x110000 || key == 127)) draw_window(window); /* Other keys need the lines. */
         window->message = NULL;
+        window->has_formatted = 0;
         screen_size(&height, &width);
         if ((height != window->height || width != window->width) && !resize_window(window)) window->message = "The screen is too small.";
         if (!use_key(window, key) && may_close(window)) break;

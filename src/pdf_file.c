@@ -2,10 +2,12 @@
  * D.1 the letters' codes. The page's own unit is the twip, 1440 to an inch, so that all places are whole numbers. */
 #include "pdf_file.h"
 #include "memory.h"
+#include "output_file.h"
 #include "page_list.h"
 #include "picture_image.h"
 #include "print_strokes.h"
 #include "printer.h"
+#include "files.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -292,12 +294,18 @@ static void put_lines(Pdf *pdf, const PrintRun *run, int32_t foot) {
     if (run->look.strike) put_area(pdf, run->left, through, right, through + thick);
 }
 
+/* Where a letter of a run begins, counted on from the last one that was asked for: looking up widths takes time, and most aren't needed. */
+static int32_t place_in_run(const PrintRun *run, int number, int32_t *left, int *counted) {
+    for (; *counted < number; ++*counted) *left += width_of(run, *counted);
+    return *left;
+}
+
 /* Writes the letters of a run. */
 static void put_run(void *context, const PrintRun *run) {
     Pdf *pdf = context;
     const int32_t foot = run->top + BASELINE - run->look.baseline * 10;
     int32_t left = run->left;
-    int number, is_open = 0;
+    int number, counted = 0, is_open = 0;
     if (run->advance && run->count && is_stroke(run->letters[0])) {
         const StrokePlace whole = {0, 0, 1, 1};
         strokes_paint(run, &whole, put_area, pdf);
@@ -305,16 +313,16 @@ static void put_run(void *context, const PrintRun *run) {
     }
     for (number = 0; number < run->count; ++number) {
         const uint16_t letter = run->letters[number];
-        const int byte = usual_byte(letter), width = width_of(run, number);
+        const int byte = usual_byte(letter);
         if (byte) {
-            if (!is_open && letter != ' ') { begin_text(pdf, font_of(run), run->look.half_points * 10, left, foot); is_open = 1; }
+            if (!is_open && letter != ' ') { begin_text(pdf, font_of(run), run->look.half_points * 10, place_in_run(run, number, &left, &counted), foot); is_open = 1; }
             if (is_open) put_in_string(pdf, byte);
         } else {
             if (is_open) finish_text(pdf);
             is_open = 0;
-            put_odd_letter(pdf, run, letter, left, foot, width);
+            place_in_run(run, number, &left, &counted);
+            put_odd_letter(pdf, run, letter, left, foot, width_of(run, number));
         }
-        left += width;
     }
     if (is_open) finish_text(pdf);
     put_lines(pdf, run, foot);
@@ -381,7 +389,11 @@ static void take_picture(void *context, const PrintPicture *picture) {
     shown->until = picture->top + PRINT_ROW;
 }
 /* Passes on letters and shaded areas from the page to the file. */
-static void page_run(void *context, const PrintRun *run) { put_run(((PageContext *)context)->pdf, run); }
+static void page_run(void *context, const PrintRun *run) {
+    const PageContext *page = context;
+    put_run(page->pdf, run);
+    if (page->wishes->must_stop) page->wishes->must_stop(); /* put_file() asks again. */
+}
 static void page_shade(void *context, const PrintShade *shade) { put_shade(((PageContext *)context)->pdf, shade); }
 
 /* Writes the different bytes that wait, or the one that came several times. PDF Reference, 3.3.4, RunLengthDecode: a number up to 127
@@ -438,11 +450,12 @@ static int list_colors(Pdf *pdf, PictureImage *image) {
 }
 
 /* Writes a picture's dots, as numbers in the list of colors or as the colors themselves. A damaged row stays white. */
-static void put_dots(Pdf *pdf, PictureImage *image, int has_list) {
+static void put_dots(Pdf *pdf, PictureImage *image, int has_list, const PdfWishes *wishes) {
     const int width = picture_image_width(image), height = picture_image_height(image);
     int row, column;
     for (row = 0; row < height && !pdf->has_failed; ++row) {
         const uint32_t *dots = picture_image_row(image, row);
+        if (wishes->must_stop && wishes->must_stop()) return;
         for (column = 0; column < width; ++column) {
             const uint32_t color = dots ? dots[column] & 0xFFFFFFul : 0xFFFFFFul;
             if (has_list) { pack_byte(pdf, (uint8_t)(dots ? color_number(pdf, color) : 0)); continue; }
@@ -482,7 +495,7 @@ static void put_picture(Pdf *pdf, uint32_t object, const char *name, const PdfWi
     put_reference(pdf, object + 1);
     put_text(pdf, ">>stream\n");
     start = place_now(pdf);
-    if (image) put_dots(pdf, image, has_list);
+    if (image) put_dots(pdf, image, has_list, wishes);
     start = place_now(pdf) - start;
     put_text(pdf, "\nendstream");
     end_object(pdf);
@@ -649,36 +662,24 @@ static int put_file(Pdf *pdf, const PdfWishes *wishes) {
     size_t number;
     put_text(pdf, "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n"); /* The second line shows that the file isn't plain text. */
     for (; !pdf->has_failed && !pdf->is_short_of_memory && print_paper(pdf->pages, page, &width, &height); ++page) {
-        if (wishes->must_stop && wishes->must_stop(wishes->context, page + 1)) return 0;
+        if (wishes->begin_page && wishes->begin_page(page + 1)) return 0;
         put_page(pdf, page, wishes);
+        if (wishes->must_stop && wishes->must_stop()) return 0;
     }
+    if (print_stopped(pdf->pages)) return 0;
     if (print_failed(pdf->pages)) pdf->is_short_of_memory = 1;
     if (pdf->has_failed || pdf->is_short_of_memory) return 1;
+    if (wishes->begin_page && wishes->begin_page(page + 1)) return 0;
     first_picture = FIRST_PAGE_OBJECT + (uint32_t)page * OBJECTS_FOR_PAGE;
-    for (number = 0; number < pdf->picture_count; ++number)
+    for (number = 0; number < pdf->picture_count; ++number) {
         put_picture(pdf, first_picture + (uint32_t)number * 2, pdf->pictures[number].name, wishes);
+        if (wishes->must_stop && wishes->must_stop()) return 0;
+    }
     put_resources(pdf, first_picture);
     put_catalog(pdf, page, wishes->title);
     if (!pdf->is_short_of_memory) put_places(pdf);
     empty_buffer(pdf);
     return 1;
-}
-
-/* Creates a file beside the one that is wanted, under a name that isn't taken. */
-static int create_temporary(char *name, const char *path) {
-    size_t length = strlen(path), scan = length;
-    int file = -1, digit;
-    if (length + 5 > PATH_SIZE) return -1;
-    strcpy(name, path);
-    while (scan && name[scan - 1] != '/' && name[scan - 1] != '\\' && name[scan - 1] != ':' && name[scan - 1] != '.') --scan;
-    if (scan && name[scan - 1] == '.') name[scan - 1] = 0;
-    strcat(name, ".EP0");
-    for (digit = 0; digit < 10 && file < 0; ++digit) {
-        name[strlen(name) - 1] = (char)('0' + digit);
-        file = open(name, O_WRONLY | O_CREAT | O_EXCL | O_BINARY, 0666);
-        if (file < 0 && errno != EEXIST) return -1;
-    }
-    return file;
 }
 
 const char *pdf_write(PrintPages *pages, const char *path, const PdfWishes *wishes, int *was_stopped) {
@@ -691,19 +692,14 @@ const char *pdf_write(PrintPages *pages, const char *path, const PdfWishes *wish
     if (!pdf || !temporary) { memory_free(pdf); memory_free(temporary); return no_memory; }
     memset(pdf, 0, sizeof *pdf);
     pdf->pages = pages;
-    pdf->file = create_temporary(temporary, path);
+    pdf->file = output_create_temporary(temporary, path);
     if (pdf->file < 0) problem = cannot_write;
     else {
         *was_stopped = !put_file(pdf, wishes);
         if (close(pdf->file)) pdf->has_failed = 1;
         if (pdf->has_failed) problem = cannot_write;
         else if (pdf->is_short_of_memory) problem = no_memory;
-        if (!problem && !*was_stopped) {
-#ifdef __WATCOMC__
-            remove(path); /* DOS can't put a file in the place of another. */
-#endif
-            if (rename(temporary, path)) problem = cannot_write;
-        }
+        if (!problem && !*was_stopped && !output_replace(temporary, path)) problem = cannot_write;
         if (problem || *was_stopped) remove(temporary);
     }
     memory_free(pdf->places);

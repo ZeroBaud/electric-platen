@@ -27,6 +27,7 @@ typedef struct {
 const char *printer_list(PrinterList *list);   /* Returns what is wrong, or NULL. Free the list in either case. */
 void printer_list_free(PrinterList *list);
 const char *printer_choose(const char *file);  /* The same. The printer before stays if this one can't be read. */
+void printer_use_plain(void);                  /* Takes the built-in TTY, whose letters are all as wide. */
 int printer_font_shape(int number);            /* SHAPE_MONO, SHAPE_SANS or SHAPE_SERIF: which kind of letters to show it with. */
 int printer_fixed_width(int number, int half_points); /* Common width, or zero for proportional fonts. */
 int printer_letter_width(int font, int bold, int italic, int half_points, uint32_t letter);

@@ -24,10 +24,7 @@ extern uint8_t wanted_colors[16][3];
 enum { DESK_COLORS = 0x07 }; /* Of the surface around the sheets in Layout view: the first color is the darkest. */
 int color_has_desk(void); /* 1 if that looks clearly different from the page. */
 extern uint8_t color_attributes, color_inherited; /* Monochrome scheme and inherited bold/underline bits. */
-/* What a screen can show: only a PC's usual sixteen colors, the wanted ones, or one color (MDA, Hercules). */
-enum { USUAL_COLORS, WANTED_COLORS, ONE_COLOR };
+/* What a screen can show: only a PC's usual sixteen colors, or the wanted ones. */
+enum { USUAL_COLORS, WANTED_COLORS };
 void colors_choose(int kind); /* Each screen file calls this when it opens. */
-int color_is_single(void);    /* 1 with ONE_COLOR. */
-Colors color_solid(int use);  /* For what only a background shows: a light area with ONE_COLOR, otherwise as color_for(). */
-Colors color_entry(int use);  /* For a line to type in, which ONE_COLOR shows underlined, otherwise as color_for(). */
 #endif

@@ -47,7 +47,7 @@ uint32_t scan_widths(const uint8_t *bytes, const uint16_t *table, unsigned count
 /* ES:DI is text, DS:SI the alphabet, CX remaining bytes, BX remaining room.
    BP is saved on the stack and holds the original count; DX accumulates width; AX indexes a letter.
    Reject non-ASCII bytes, compare a width before subtracting room, then
-   advance text. Return consumed count in AX and width in DX (8088 only). */
+   advance text. Return consumed count in AX and width in DX. */
 #pragma aux scan_widths = \
     "push bp" \
     "mov bp, cx" \
@@ -104,8 +104,7 @@ uint32_t scan_widths(const uint8_t *bytes, const uint16_t *table, unsigned count
     __parm [__es __di] [__cx] __value [__ax] __modify __exact [__ax __cx __di];
 
 /* ES:DI is text, CX bytes remaining, DX offset plus one, AX last space.
-   Examine each byte, remembering DX only for a space, then advance the pointer.
-   All instructions are available on an 8088. */
+   Examine each byte, remembering DX only for a space, then advance the pointer. */
 #pragma aux scan_last_space = \
     "xor ax, ax" \
     "mov dx, 1" \

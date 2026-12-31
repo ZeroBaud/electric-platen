@@ -8,7 +8,7 @@
 typedef struct { const char *name; size_t offset; uint8_t initial; } ViewName;
 #define CHOICE(name, initial) {#name, offsetof(ViewSettings, name), initial}
 static const ViewName names[] = {
-    CHOICE(splash_screen,1), CHOICE(mouse,1), CHOICE(layout,0), CHOICE(printed_breaks,0),
+    CHOICE(splash_screen,1), CHOICE(mouse,1), CHOICE(layout,0), CHOICE(printed_breaks,1),
     CHOICE(ruler,0), CHOICE(ribbon,1), CHOICE(status_bar,1), CHOICE(tabs,1),
     CHOICE(paragraph_marks,0), CHOICE(spaces,0), CHOICE(menu,1), CHOICE(window_borders,1),
     CHOICE(message_bar,1), CHOICE(horizontal_scroll,1), CHOICE(vertical_scroll,1),
