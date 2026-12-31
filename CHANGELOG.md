@@ -2,6 +2,15 @@
 
 Newest first. Each version has a tag, such as `v0.6.0`, except 0.4.2.
 
+## 0.8.0 (2026-12-31)
+
+- **Prints with the printer's own fonts** (#31), first on the Tandy DMP-133: Pica, Elite, condensed, near letter quality and wide letters, with
+  bold, italic, underline, raised and lowered letters, columns, frames and page numbers. Tested on a real one. Choose it in File > Printer Setup.
+- On such a printer everything stands on whole letters, so that each line prints in one go.
+- Print Preview shows the sizes of the printer's letters.
+- A printer's description file can hold its codes. `printers/README.md` says how, for those who want to add a printer.
+- Pictures and shading aren't printed on such printers yet. A picture is an empty box with its name.
+
 ## 0.7.0 (2026-12-31)
 
 - **Help > Manual** shows the user's manual inside the program: contents whose chapters open in place, an index, a search, and links between

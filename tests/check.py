@@ -17,7 +17,7 @@ import time
 
 CORE = 'scan utf8 memory store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files settings view_settings view_file colors color_math color_file folder_linux edit hidden_text search insert picture_file entries'.split()
 WINDOW = 'mouse dialog drop_list file_commands lines sheets layout_view pages lists menu box form_fields printer font_lists format_box paragraph_boxes section_boxes ruler_tabs insert_boxes list_boxes insert_commands style_commands style_boxes style_forms color_box preferences start_screen key_help manual_view bars page_paint window window_mouse search_commands go_to go_to_pages preview text_preview graphic_preview graphic_linux preview_options pdf_command print_command serial_box hidden_view word_count progress'.split()
-PRINT = 'paper_lines screen_lines print_pages page_list print_strokes picture_image letter_shapes page_image pdf_file output_file text_pages'.split()
+PRINT = 'paper_lines screen_lines print_pages page_list print_strokes picture_image letter_shapes page_image pdf_file output_file text_pages code_pages'.split()
 WINDOWS_FLAGS = '-std=c99 -D_XOPEN_SOURCE=700 -Wall -Wextra -Wno-stringop-truncation -Werror -O1 -g'.split()  # Its compiler has no sanitizers.
 WINDOWS_LIBRARIES = '-static -lshell32 -luser32 -lgdi32'.split()
 on_windows = False  # With --windows the checks are Windows programs, which run in Wine.
@@ -199,6 +199,11 @@ def pdf(work, number, path, must_open):
     printed = len({line.split()[0] for line in listed if line[:1].isdigit()})
     if must_open and pages != max(1, len([line for line in listed if b' paper ' in line]) or printed):
         raise RuntimeError('PDF of %s: %d pages instead of %d' % (path, pages, printed))
+
+
+def native_printer(work, path):
+    """Compare the native printer's bytes with the layout through an independent DMP-133 emulator."""
+    run([work / 'printer_check', path])
 
 
 def plain_text(work, number, path, must_open):
@@ -416,7 +421,7 @@ def main():
             tasks.append((link_program, (compiler, 'tests/preferences_check.c', work / 'preferences_check',
                           core + [objects['src', part] for part in ('color_box', 'preferences', 'dialog', 'mouse', 'start_screen')])) )
             printing = core + [objects['src', part] for part in ['lines', 'sheets', 'printer'] + PRINT]
-            for name in ('print_check', 'pdf_check', 'text_check', 'page_picture'):
+            for name in ('print_check', 'pdf_check', 'text_check', 'printer_check', 'page_picture'):
                 tasks.append((link_program, (compiler, 'tests/%s.c' % name, work / name, printing)))
             tasks.append((link_program, (compiler, 'tests/colors_check.c', work / 'colors_check',
                           [objects['src', part] for part in ('color_math', 'colors', 'memory', 'color_file', 'settings', 'view_file', 'view_settings') + (('files_windows',) if on_windows else ())])))
@@ -426,6 +431,8 @@ def main():
                           core + [objects['src', part] for part in ('manual_view', 'dialog', 'mouse')])))
             tasks.append((link_program, (compiler, 'tools/make_help.c', work / 'make_help', [])))
             tasks.append((link_program, (compiler, 'tests/clipboard_check.c', work / 'clipboard_check', core + ['src/clipboard.c'])))
+            tasks.append((link_program, (compiler, 'tests/codes_check.c', work / 'codes_check',
+                          [objects['src', part] for part in ('memory', 'codepage') + (('folder_windows', 'files_windows') if on_windows else ('folder_linux',))])))
             if on_windows:
                 tasks.append((link_program, (compiler, 'tests/files_check.c', work / 'files_check', core)))
             else: # Only DOS uses the ready-made descriptions, and they are made here.
@@ -435,7 +442,9 @@ def main():
             if failed:
                 return 1
             check_manual(work)
+            (work / 'codes').mkdir()
             tasks = [(expect_same, (work / 'shapes_check', [])), (expect_same, (work / 'progress_check', [])), (expect_same, (work / 'breaks_check', [])), (expect_same, (work / 'hidden_check', [work])), (expect_same, (work / 'manual_check', [work / 'ep.hlp', work / 'damaged.hlp'])), (expect_same, (work / 'clipboard_check', ['tests/samples/old-demos/NEWSLET.DOC']))]
+            tasks.append((expect_same, (work / 'codes_check', [work / 'codes'])))
             for path in ('demos/TERMPAPR.DOC', 'demos/HANDBOOK.DOC', 'tests/samples/old-demos/REPORT.DOC',
                          'tests/samples/old-demos/SHOPBOOK.DOC', '--rules'):
                 tasks.append((expect_same, (work / 'notes_check', [path])))
@@ -460,8 +469,12 @@ def main():
                 tasks.append((expect_same, (work / 'files_check', [work / 'files'])))
             else:
                 (work / 'ready').mkdir()
-                tasks.append((expect_same, (work / 'ready_check', [shutil.copy('printers/pdf.epf', work / 'ready')])))
+                for name in ('pdf.epf', 'dmp133.epf'):
+                    tasks.append((expect_same, (work / 'ready_check', [shutil.copy('printers/' + name, work / 'ready')])))
             tasks += [(pdf, (work, 1000 + number, path, path in expected)) for number, path in enumerate(files)]
+            tasks += [(native_printer, (work, path)) for path in files
+                      if path.startswith(('demos/', 'tests/samples/old-demos/'))]
+            tasks.append((native_printer, (work, '--made-up')))
             tasks += [(plain_text, (work, number, path, path in expected)) for number, path in enumerate(files)]
             tasks += [(damaged_fonts, (work, number)) for number in range(12)]
             tasks += [(saved_sum, (work, number, path, expected, options.new_sums)) for number, path in enumerate(files)]

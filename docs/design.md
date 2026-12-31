@@ -1,6 +1,6 @@
 # Electric Platen design
 
-How Electric Platen works inside, the choices behind it, and what is planned. It describes version 0.7.0.
+How Electric Platen works inside, the choices behind it, and what is planned. It describes version 0.8.0.
 To build it, see the [README](../README.md); to use it, the [manual](manual.md).
 
 - [Aims](#aims)
@@ -175,7 +175,7 @@ together with some of the first.
 | `go_to` `go_to_pages` `word_count` | Go To and Word Count |
 | `start_screen` `key_help` `manual_view` | The start screen, and the Help menu. `tools/make_help.c` makes the manual's file, `ep.hlp`, from `docs/manual.md` when the program is built: its lines are broken there and its links looked up, so that a slow PC only has to show them. The program reads the lines on the screen, and all of them only for a search. In `docs/manual.md` each `###` heading becomes a page of its own; the contents and the index there are written by hand, and `make check` tells if a heading is missing in the contents or a link leads nowhere |
 | `*_preview` `page_image` `letter_shapes` `picture_*` `pdf_*` | Print Preview and PDF |
-| `print_command` `text_pages` `output_file` | The Print box and plain text for a printer |
+| `print_command` `text_pages` `code_pages` `output_file` | The Print box, and plain text or a printer's own codes |
 | `port_dos` `port_none` | Printer ports |
 | `screen_*` `folder_*` `graphic_*` `files` `files_windows` `dos16` | Talking to the system |
 
@@ -243,7 +243,7 @@ What is known about each part of the file is in [COVERAGE.md](reference/word-doc
 
 ## Printing
 
-EP can send plain text to a parallel port on DOS, and write it to a file everywhere. Print Preview and Save as PDF use the same pages.
+EP can print plain text, or with the fonts of a printer whose description has its codes: to a port on DOS, and to a file everywhere. Print Preview and Save as PDF use the same pages.
 
 ### The engine
 
@@ -296,10 +296,26 @@ line and a form feed after each page. Text on the paper's very last line ends wi
 - Fonts, shading and pictures are left out.
 - Like a PDF, the file gets its name only when it is complete (`output_file.c`).
 
+### A printer's own fonts
+
+If the chosen printer's description has codes, File > Print uses them (`code_pages.c`); the box then asks nothing about letters and looks.
+
+- The pages are laid out with that printer's letter widths. The runs of a page are kept in memory and sorted into lines, then each line is printed from left to right.
+- **The document follows the printer's letters.** In a line whose letters are all equally wide, everything stands on whole letters: an indent, a column or a
+  frame that falls between two goes to the nearest one. So such a line is only letters and spaces, and the font changes only where the text's does. On the
+  DMP-133 each move of the head, each font and each look prints what came before by itself, and in near letter quality that takes two sweeps (seen on paper).
+- Only behind letters of another width the head is sent to a place. The steps depend on the font, so the description names them for each. In a font without
+  known steps the program changes to the one that `place` names, and back.
+- A space keeps bold and italic on. Underline is ended for it, unless the space is underlined.
+- Bold in a font without a code for it, and strikeout, are a second pass over the line after a CR. EP sends no backspaces here: on some printers a backspace takes a distance after it.
+- EP follows where the head and the paper really are, so that rounding doesn't add up.
+- After a stop, the rest of a code that was cut is sent first, and then the codes that end all looks.
+- `tests/printer_check.c` plays the bytes on a made-up DMP-133 that knows only the tested codes, and compares each letter's place, font and looks with the page.
+
 ### Printer descriptions
 
-Each printer is a text file, so that adding one doesn't change the program. So far a description holds only fonts and letter widths:
-[printers/README.md](../printers/README.md) explains the format. There are two, for PDF and for a plain teletype (TTY).
+Each printer is a text file, so that adding one doesn't change the program. It holds fonts, letter widths and,
+for printing on paper, codes: [printers/README.md](../printers/README.md) explains the format. There are three, for PDF, a plain teletype (TTY) and the Tandy DMP-133.
 Reading one as text takes a slow 386 (3,000 cycles in DOSBox-X) about a second at each start, so `make dos` also puts a ready-made copy (`.epw`, by `tools/ready_printer.c`) beside each. EP uses it only while
 its sums fit the `.epf`; without it, or after someone changes the text, it reads the text.
 TTY is built in too, so `EP.EXE` works alone.
@@ -307,12 +323,7 @@ TTY is built in too, so `EP.EXE` works alone.
 A document stores Word's font numbers. The description says which font each number is, and which one stands in for those the printer hasn't got.
 Choosing another printer never changes the document.
 
-For printing on paper a description will also need:
-
-- codes to start and end a job, to choose fonts, and for bold, underline and the other looks
-- combinations that don't work on that printer
-- how each letter prints, including substitutes, and letters made of two with a backspace
-- line spacing, fine movement, and the size and margins of the paper
+Codes are only read when a job begins. Still missing in the format: the letters' own widths on proportional fonts of printers, looks that can't be combined, and the length of the paper.
 
 Every code cites its manual and page, and is marked documented, emulated or tested on paper. Codes are never written from memory.
 
@@ -340,7 +351,7 @@ tested until someone prints with them. The [roadmap](#roadmap) has the order.
 
 ### Printer ports on DOS
 
-Steps 1 to 3 below are built; the printers' own codes aren't. The printer draws its own letters, so there is far less to work out than for a PDF.
+The steps below are built. The printer draws its own letters, so there is far less to work out than for a PDF.
 
 **In the Print box**
 
@@ -379,7 +390,7 @@ Steps 1 to 3 below are built; the printers' own codes aren't. The printer draws 
 1. The Print box and plain text to a file, on all systems. Built.
 2. The parallel port, with plain text and with backspace for bold and underline. Built; tried in an emulator, not on paper.
 3. The serial port, by cable or XON/XOFF. Built; tried in an emulator with a made-up slow printer, not on a real PC or on paper.
-4. The printer's own codes, beginning with the Tandy DMP-133.
+4. The printer's own codes, beginning with the Tandy DMP-133. Built.
 
 **How it is tested:** the bytes with files on every system, the ports in DOSBox-X, which can write what arrives there to a file.
 The maintainer runs all prints on real printers. The BIOS calls and the serial chip's registers are looked up in a cited reference when they are built.
@@ -477,7 +488,7 @@ The order isn't settled. The largest open part is printing on paper. Numbers are
      Keep Fonts, Choose Others and Change Printer. So that it stays rare, new users already start with the PDF printer, which has Courier, Helvetica and
      Times, and no longer with TTY. A printer that was chosen before stays.
      Save as PDF doesn't ask: it uses the PDF fonts only while it saves.
-  2. Tandy DMP-133, with codes that were tested on paper.
+  2. Tandy DMP-133, with codes that were tested on paper. Built.
   3. Today's printers on Linux: the pages go to the print queue as a PDF.
   4. Epson FX, marked as not tested on paper until someone prints with it.
   5. Later: pictures on dot-matrix printers, LaserJet, PostScript, and Print Merge.

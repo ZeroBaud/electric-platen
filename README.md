@@ -7,7 +7,7 @@ saves Word for DOS (`.DOC`) documents and plain text.
 
 **[User's manual](docs/manual.md)** · **[Example documents](demos)** · **[Changes](CHANGELOG.md)** · **[What is planned](https://github.com/users/ZeroBaud/projects/5)**
 
-> Version 0.7.0. On paper it prints only plain text yet, and only on DOS, but it saves the pages as PDF.
+> Version 0.8.0. It prints directly only on DOS yet: with the printer's own fonts on a Tandy DMP-133, plain text on others. It saves the pages as PDF everywhere.
 
 ## What it does
 
@@ -23,11 +23,12 @@ Do you have old Word for DOS files? Electric Platen opens, edits and saves Word 
 - **Finds and replaces** text, and undoes as many steps as you like.
 - **Handles long documents:** a book of 165 pages is no trouble on an old 386 with 640 KB of memory.
 - **Shows the printed pages** in Print Preview, with real letters and pictures where the screen can, and **saves them as a PDF file.**
+- **Prints with the printer's own fonts** on a Tandy DMP-133, the first printer it knows.
 - **Prints plain text,** which almost any older printer takes: to a parallel or serial port on DOS, or to a file.
 
 ![The same newsletter in Print Preview, with its picture](docs/pictures/preview.png)
 
-Still to come: printing with the printer's own fonts, and to today's printers. Commands that aren't ready are grey in the menus.
+Still to come: the fonts of more printers, and printing to today's printers. Commands that aren't ready are grey in the menus.
 
 ## What you need
 

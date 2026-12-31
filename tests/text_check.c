@@ -21,7 +21,7 @@ static int must_stop(void) {
 /* Arguments: a document, the file to write, the first and last page, the place whose page is wanted or -1, 1 for the PC's letters or 2 for those with backspaces,
    and after how many steps to give up, or -1. Prints the result and how many letters have stand-ins. */
 int main(int count, char **arguments) {
-    TextWishes wishes = {0, 0, 0, 0, 0, 0, NULL, must_stop, NULL};
+    TextWishes wishes = {0, 0, 0, 0, 0, 0, NULL, must_stop, NULL, NULL};
     const char *problem;
     Document document;
     PrintPages *pages;

@@ -14,6 +14,8 @@
 #include <string.h>
 
 static const char *document_path;
+/* How high the printer makes its letters. */
+static int size_of(void *context, const PrintLook *look) { (void)context; return printer_letter_size(look->font, look->half_points); }
 /* What the drawing asks for: a font's family, a letter's width, and where a picture is. */
 static int shape_of(void *context, int font) { (void)context; return printer_font_shape(font); }
 static int width_of(void *context, const PrintLook *look, uint16_t letter) {
@@ -26,7 +28,7 @@ int main(int count, char **arguments) {
     enum { MOST_PAGES = 12 };
     const int width = count >= 5 ? atoi(arguments[3]) : 0;
     char path[260];
-    const PageImageSources sources = {path, shape_of, width_of, path_of};
+    const PageImageSources sources = {path, shape_of, width_of, size_of, path_of};
     const char *problem;
     Document document;
     PrintPages *pages;

@@ -1,6 +1,6 @@
 # Electric Platen user's manual
 
-Electric Platen is a word processor for DOS, Windows and Linux in the style of Word 5.5 for DOS. This manual describes version 0.7.0.
+Electric Platen is a word processor for DOS, Windows and Linux in the style of Word 5.5 for DOS. This manual describes version 0.8.0.
 
 You can read it in the program too: choose Help > Manual. There it has a search as well.
 
@@ -81,6 +81,7 @@ You can read it in the program too: choose Help > Manual. There it has a search 
   - [Lines that end as on paper](#lines-that-end-as-on-paper)
   - [Save as PDF](#save-as-pdf)
   - [Print on paper](#print-on-paper)
+  - [Print on a Tandy DMP-133](#print-on-a-tandy-dmp-133)
   - [Set up a serial printer](#set-up-a-serial-printer)
   - [If the printer doesn't print](#if-the-printer-doesnt-print)
 - [11. Settings](#11-settings)
@@ -838,6 +839,7 @@ Over SSH, the terminal in front of you is the one that counts. Without such a te
 Choose File > Printer Setup and a printer. This decides which fonts there are and how wide their letters are, and so where lines and pages end.
 
 - **PDF** has Courier, Helvetica and Times. The program starts with it.
+- **Tandy DMP133** is Radio Shack's dot-matrix printer DMP-133, with its own Pica, Elite, Condensed and near letter quality (NLQ) fonts. See [Print on a Tandy DMP-133](#print-on-a-tandy-dmp-133).
 - **TTY** is a plain printer with letters of one width, as on a typewriter. Choose it to see where the lines end when you [print on paper](#print-on-paper).
 
 ### Lines that end as on paper
@@ -857,20 +859,43 @@ If it takes longer than a second, a box shows how far it is and about how long i
 
 ### Print on paper
 
-File > Print prints plain text, which almost any older printer can do. Fonts, shading and pictures are left out. On DOS it goes to a printer at a parallel or serial port. On Windows and Linux it goes to a file; for a printer there, [save as PDF](#save-as-pdf).
+File > Print uses the printer's own fonts if you chose one that has them, such as the [Tandy DMP-133](#print-on-a-tandy-dmp-133). With PDF or TTY it prints plain text, which almost any older printer can do, without fonts. Shading and pictures are always left out. On DOS it goes to a printer at a parallel or serial port. On Windows and Linux it goes to a file; for a printer there, [save as PDF](#save-as-pdf).
 
 1. Choose File > Print.
 2. Set Where to: LPT1 to LPT3, COM1 to COM4, or File.
 3. Choose the number of copies and the pages: All, This page, or From and To.
 4. Press Enter.
 
+The next two only appear for plain text:
+
 **Letters:** Plain ASCII works on every printer, and prints `e` for `é`. IBM PC keeps accents and lines, if your printer has these letters.
 
 **Bold and underline:** Left out, or By backspace. Then the printer strikes bold letters twice and puts `_` under underlined and italic ones. Daisywheel printers and most dot-matrix printers can do that.
 
-There are ten letters to an inch, so lines and pages can end elsewhere than on your screen. To see them as they will be, choose [TTY](#choose-a-printer) first.
+Plain text has ten letters to an inch, so lines and pages can end elsewhere than on your screen. To see them as they will be, choose [TTY](#choose-a-printer) first.
 
 A file gets the ending `.PRN`. An empty From means the first page, and an empty To the last.
+
+### Print on a Tandy DMP-133
+
+1. Set the switches of the printer: 2, 3 and 7 on, all others off. Switch it off before you change them.
+2. With the printer off, turn the paper until a fold is at the print head. Then switch it on.
+3. Choose File > Printer Setup and Tandy DMP133.
+4. Choose File > Print.
+
+These settings are for Letter paper and the parallel port. The font list then offers the printer's own fonts:
+
+- **Pica, Elite and Condensed:** 10, 12 and 17 letters to an inch. Quick, for drafts.
+- **Pica NLQ and Elite NLQ:** the same widths, but slower and nicer. Text in Times or Helvetica prints in Pica NLQ.
+- **Wide:** letters of double width, for headings.
+
+Letters have only one height, so a larger size gets more space but not larger letters. The printer has few accented letters: `é` prints as `e`, but `ñ`, `ß`, `½` and `°` are there.
+
+The left edge of the printing is half an inch from the paper's edge. If margins come out wrong, change `paper-start` in the file `printers/dmp133.epf`.
+
+Don't print to this printer with TTY and By backspace: it takes the letter after a backspace for a distance.
+
+See also: [Font and size](#font-and-size), [Print on paper](#print-on-paper)
 
 ### Set up a serial printer
 
@@ -996,7 +1021,7 @@ If it was saving just then, there may be a file such as `EPSAV001.TMP` beside yo
 ### What isn't there yet
 
 - Checking spelling. Its command is grey.
-- Printing with the printer's own fonts, and printing directly to printers of Windows and Linux.
+- The fonts of printers other than the Tandy DMP-133, and printing directly to printers of Windows and Linux.
 - Pictures in Draft and Layout view.
 - More than one document at a time.
 
@@ -1181,6 +1206,7 @@ Print Preview, the manual, the ruler and boxes have keys of their own. The botto
 - Disk missing: [If a disk is missing](#if-a-disk-is-missing)
 - Disk protected or full: [What a message means](#what-a-message-means)
 - .DOC files: [Open a document](#open-a-document); [Save a document](#save-a-document)
+- Dot-matrix printer: [Print on a Tandy DMP-133](#print-on-a-tandy-dmp-133); [Print on paper](#print-on-paper)
 - Double spacing: [Space between lines and paragraphs](#space-between-lines-and-paragraphs)
 - Double underline: [Bold, italic and underline](#bold-italic-and-underline)
 - Draft view: [Choose Draft or Layout view](#choose-draft-or-layout-view)
@@ -1345,6 +1371,7 @@ Print Preview, the manual, the ruler and boxes have keys of their own. The botto
 - Tabs: [Set tab stops](#set-tab-stops); [Set tabs on the ruler](#set-tabs-on-the-ruler)
 - Temporary files: [After a crash or a power cut](#after-a-crash-or-a-power-cut)
 - Text files: [Save as plain text](#save-as-plain-text); [Open a document](#open-a-document)
+- Tandy DMP-133: [Print on a Tandy DMP-133](#print-on-a-tandy-dmp-133)
 - TTY: [Choose a printer](#choose-a-printer); [Print on paper](#print-on-paper)
 - Typing: [Type and correct text](#type-and-correct-text)
 

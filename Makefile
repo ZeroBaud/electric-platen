@@ -1,6 +1,6 @@
 # Electric Platen in C: Linux by default, real-mode 16-bit MS-DOS with Open Watcom.
 # The finished programs go to build/bin/linux, build/bin/dos and build/bin/windows, each with what it needs; the rest is in build/parts.
-PARTS = mouse dialog file_box drop_list file_commands utf8 memory scan store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files style_commands style_forms style_boxes edit hidden_text hidden_view lines paper_lines screen_lines sheets layout_view print_pages page_list print_strokes picture_image letter_shapes page_image preview text_preview graphic_preview preview_options pdf_file pdf_command output_file text_pages print_command serial_box pages colors view_settings view_file color_math color_file color_box preferences word_count progress menu box form_fields printer settings font_lists format_box paragraph_boxes section_boxes ruler_tabs insert insert_boxes insert_commands picture_file entries lists list_boxes bars page_paint window window_mouse search search_commands go_to go_to_pages start_screen key_help manual_view main
+PARTS = mouse dialog file_box drop_list file_commands utf8 memory scan store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files style_commands style_forms style_boxes edit hidden_text hidden_view lines paper_lines screen_lines sheets layout_view print_pages page_list print_strokes picture_image letter_shapes page_image preview text_preview graphic_preview preview_options pdf_file pdf_command output_file text_pages code_pages print_command serial_box pages colors view_settings view_file color_math color_file color_box preferences word_count progress menu box form_fields printer settings font_lists format_box paragraph_boxes section_boxes ruler_tabs insert insert_boxes insert_commands picture_file entries lists list_boxes bars page_paint window window_mouse search search_commands go_to go_to_pages start_screen key_help manual_view main
 HEADERS = $(wildcard src/*.h)
 PRINTERS = $(wildcard printers/*.epf)
 FONTS = $(wildcard fonts/*)
@@ -40,7 +40,7 @@ LOADED_19 = go_to
 LOADED_20 = hidden_text hidden_view
 # A second place, for what works together with some of the groups above: for every row of a page they call each other.
 BESIDE_1 = layout_view screen_lines
-BESIDE_2 = paper_lines print_pages preview text_pages output_file
+BESIDE_2 = paper_lines print_pages preview text_pages code_pages output_file
 BESIDE_3 = picture_image
 BESIDE_4 = form_fields
 # Go To and its stop callback must stay beside sheets while it counts, without swapping overlays for every row.
@@ -56,7 +56,7 @@ $(ANY_PC:%=build/parts/dos/%.obj): DOS_FLAGS += -0
 $(LOADED_14:%=build/parts/dos/%.obj): DOS_FLAGS += -zc
 $(BESIDE_6:%=build/parts/dos/%.obj): DOS_FLAGS += -zc
 # Only their own groups see the constants of these.
-build/parts/dos/text_pages.obj build/parts/dos/manual_view.obj: DOS_FLAGS += -zc
+build/parts/dos/text_pages.obj build/parts/dos/code_pages.obj build/parts/dos/manual_view.obj: DOS_FLAGS += -zc
 # These always stay in memory, and so do their constants, but they needn't be in DGROUP. The Print box is one of them, because its
 # texts must outlast the drawing of the document behind it.
 build/parts/dos/progress.obj build/parts/dos/print_command.obj build/parts/dos/serial_box.obj: DOS_FLAGS += -zc

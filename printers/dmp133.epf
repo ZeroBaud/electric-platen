@@ -1,0 +1,59 @@
+# Tandy DMP-133, catalog 26-2815, in its own mode ("Tandy" codes, DP mode), not the IBM mode.
+# Switches: 1 off (Tandy codes), 2 on (CR alone), 3 on (LF alone), 5 off (no skip at the fold), 7 on (IBM letters), 8 off (DP mode).
+# Codes: Radio Shack Faxback 4286, "DMP-133 Control Codes", 1993; the page follows each code. All bytes are decimal.
+# "Paper" means tested on a real DMP-133: 1 to 3 on 2026-12-19 and 20, 4 and 5 on 2026-12-31. "Manual" means not tested.
+# The font numbers are our own choice: which numbers Word's own driver uses isn't known.
+ep-printer-fonts 1
+name "Tandy DMP133"
+font 0 "Pica" 10 24
+font 1 "Elite" 12 20
+font 2 "Condensed" 17 16
+font 3 "Pica NLQ" 10 24
+font 4 "Elite NLQ" 12 20
+font 5 "Pica Wide" 5 24
+font 6 "Elite Wide" 6 20
+font 7 "Pica NLQ Wide" 5 24
+use 3 for 8 63
+
+# Letters: like the IBM PC's from 160 to 254; 128 to 159 print as X (4286 p. 5). Paper 1. Double lines come out single.
+letters 437 160 254
+
+# CR alone (p. 2, paper 2), no skip at the fold (p. 3, paper 3), Pica (p. 2, paper 1), six lines to an inch (p. 3, paper 1).
+# The 13 brings the head to the left edge, in case the job before was cut off within a line.
+begin 27 21 13 27 72 0 27 19 27 54
+finish 27 19 27 54
+
+# Fonts (p. 2, paper 1; condensed is 17.14 to an inch, paper 4). Wide (p. 1, paper 1 and 4) stays on, so the others end it with 27 15.
+select 0 27 15 27 19
+select 1 27 15 27 23
+select 2 27 15 27 20
+select 3 27 15 27 18
+select 4 27 15 27 29
+select 5 27 19 27 14
+select 6 27 23 27 14
+select 7 27 18 27 14
+
+# Looks (bold p. 2, italic p. 3, underline p. 1, raised and lowered p. 3 and 4). Paper 1; in all five fonts, paper 4.
+look bold 27 31 end 27 32
+look italic 27 66 1 end 27 66 0
+look underline 15 end 14
+look raised 27 83 0 end 27 88
+look lowered 27 83 1 end 27 88
+# Condensed ignores the code for bold (p. 2, paper 4). Printed twice it looks bold (paper 4).
+twice 2
+
+# The head goes to a place from the left edge, in sixtieths of an inch while Pica is on (p. 1, paper 4). The other fonts have other steps (paper 5);
+# those of the wide ones weren't measured. Each time the head is placed the printer prints what it has so far (seen on paper 2026-12-31), so spaces are used where they can be.
+place 0 60 27 16 high low
+place-step 1 72
+place-step 2 120
+place-step 3 120
+place-step 4 144
+# The height of the lines that follow, in 144ths of an inch (p. 3; 18 and 24: paper 1, others: manual).
+line-height 144 27 64 low
+
+# Where the printer begins: 1/2 inch from the paper's left edge (measured on paper 4), and at its very top, both in 1440ths of an inch. So the
+# fold must be at the print head when the printer is switched on. Change it if your paper lies differently.
+paper-start 720 0
+# The longest line: 8 inches, 80 letters of Pica, which is what fits on Letter paper from there.
+line-width 11520
