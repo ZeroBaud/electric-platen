@@ -92,6 +92,7 @@ static const Item items_5[] = {
     {"&Word Count", COMMAND_WORD_COUNT, "Counts pages, words, letters and paragraphs", ""},
 };
 static const Item items_6[] = {
+    {"&Manual...", COMMAND_MANUAL, "The user's manual, with its contents", ""},
     {"&Keys...", COMMAND_KEYS, "Lists the keys and what they do", "F1"},
     {"&About Electric Platen...", COMMAND_ABOUT, "Shows the version and what Electric Platen is", ""},
 };

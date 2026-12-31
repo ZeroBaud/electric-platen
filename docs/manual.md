@@ -1,254 +1,820 @@
 # Electric Platen user's manual
 
-## 1. What you need
+Electric Platen is a word processor for DOS, Windows and Linux in the style of Word 5.5 for DOS. This manual describes version 0.7.0.
 
-Electric Platen edits one document at a time. It reads and writes Word for DOS documents and plain text.
-This manual describes version 0.6.5.
+You can read it in the program too: choose Help > Manual. There it has a search as well.
 
-On DOS, use EP.EXE on a 386 or newer with a VGA card and 640 KB of memory. A mouse driver is optional.
-On Linux, use ep in a terminal with at least 80 columns and 25 rows. The terminal must support the
-program's screen controls. Keys passed through a terminal may differ from keys on a DOS keyboard.
-You need a writable disk for your work and temporary files, even when the document fits on the screen.
+<!-- Contents: the program makes its own. -->
 
-Keep the supplied `printers` folder beside the program, or in the folder from which you start it.
-Its descriptions supply the font names offered by Printer Setup. The program starts with PDF, which has Courier,
-Helvetica and Times. Without that description it uses TTY. A printer choice here selects fonts; where to print is asked by File > Print.
-Print Preview takes the shapes of its letters from the `fonts` folder. Keep it there too.
+## Contents
 
-## 2. Start and leave
+- [1. Getting started](#1-getting-started)
+  - [What you need](#what-you-need)
+  - [Start the program](#start-the-program)
+  - [Write your first letter](#write-your-first-letter)
+  - [What is on the screen](#what-is-on-the-screen)
+  - [Use the menus](#use-the-menus)
+  - [Use boxes and lists](#use-boxes-and-lists)
+  - [Get help](#get-help)
+  - [Leave the program](#leave-the-program)
+- [2. Writing](#2-writing)
+  - [Type and correct text](#type-and-correct-text)
+  - [Move through the text](#move-through-the-text)
+  - [Select text](#select-text)
+  - [Move and copy text](#move-and-copy-text)
+  - [Undo a mistake](#undo-a-mistake)
+  - [Find text](#find-text)
+  - [Replace text](#replace-text)
+  - [Go to a page or a note](#go-to-a-page-or-a-note)
+  - [Count words](#count-words)
+  - [Choose Draft or Layout view](#choose-draft-or-layout-view)
+- [3. Files](#3-files)
+  - [Open a document](#open-a-document)
+  - [Save a document](#save-a-document)
+  - [Save as plain text](#save-as-plain-text)
+  - [Get an older version back](#get-an-older-version-back)
+  - [If the program warns about a file](#if-the-program-warns-about-a-file)
+- [4. Letters](#4-letters)
+  - [Bold, italic and underline](#bold-italic-and-underline)
+  - [Font and size](#font-and-size)
+  - [Other looks for letters](#other-looks-for-letters)
+  - [Hide text](#hide-text)
+- [5. Paragraphs](#5-paragraphs)
+  - [Align text](#align-text)
+  - [Indent a paragraph](#indent-a-paragraph)
+  - [Space between lines and paragraphs](#space-between-lines-and-paragraphs)
+  - [Keep lines together](#keep-lines-together)
+  - [Set tab stops](#set-tab-stops)
+  - [Set tabs on the ruler](#set-tabs-on-the-ruler)
+  - [Borders and shading](#borders-and-shading)
+  - [Type measurements](#type-measurements)
+- [6. Pages and sections](#6-pages-and-sections)
+  - [Paper and margins](#paper-and-margins)
+  - [Begin a new page](#begin-a-new-page)
+  - [Divide a document into sections](#divide-a-document-into-sections)
+  - [Text in columns](#text-in-columns)
+  - [Number the pages](#number-the-pages)
+  - [Headers and footers](#headers-and-footers)
+  - [Number the lines](#number-the-lines)
+  - [Put a paragraph in a frame](#put-a-paragraph-in-a-frame)
+- [7. Styles](#7-styles)
+  - [What styles are](#what-styles-are)
+  - [Apply a style](#apply-a-style)
+  - [Make a style from your text](#make-a-style-from-your-text)
+  - [Change or delete a style](#change-or-delete-a-style)
+  - [Attach another style sheet](#attach-another-style-sheet)
+  - [Save a style sheet](#save-a-style-sheet)
+- [8. Notes, pictures and other files](#8-notes-pictures-and-other-files)
+  - [Footnotes](#footnotes)
+  - [Annotations](#annotations)
+  - [Name a place with a bookmark](#name-a-place-with-a-bookmark)
+  - [Insert another file](#insert-another-file)
+  - [Pictures](#pictures)
+- [9. Index and table of contents](#9-index-and-table-of-contents)
+  - [Make an index](#make-an-index)
+  - [Make a table of contents](#make-a-table-of-contents)
+  - [Update the index or the contents](#update-the-index-or-the-contents)
+- [10. Printing](#10-printing)
+  - [See the printed pages](#see-the-printed-pages)
+  - [Real pages in a Linux terminal](#real-pages-in-a-linux-terminal)
+  - [Choose a printer](#choose-a-printer)
+  - [Lines that end as on paper](#lines-that-end-as-on-paper)
+  - [Save as PDF](#save-as-pdf)
+  - [Print on paper](#print-on-paper)
+  - [Set up a serial printer](#set-up-a-serial-printer)
+  - [If the printer doesn't print](#if-the-printer-doesnt-print)
+- [11. Settings](#11-settings)
+  - [Choose what the screen shows](#choose-what-the-screen-shows)
+  - [Change the colors](#change-the-colors)
+  - [The settings file](#the-settings-file)
+- [12. If something goes wrong](#12-if-something-goes-wrong)
+  - [What a message means](#what-a-message-means)
+  - [If a disk is missing](#if-a-disk-is-missing)
+  - [After a crash or a power cut](#after-a-crash-or-a-power-cut)
+  - [What isn't there yet](#what-isnt-there-yet)
+- [13. Reference](#13-reference)
+  - [All commands](#all-commands)
+  - [All keys](#all-keys)
+  - [All mouse actions](#all-mouse-actions)
+- [Index](#index)
 
-On DOS, type `EP` and press Enter. On Linux, type `build/bin/linux/ep` from the project folder.
-On Windows, unpack the whole zip file into a folder of your own and double-click `EP.EXE` there.
-If ep is installed elsewhere, use its path instead.
-To open a document immediately, add its name: `EP LETTER.DOC` or `build/bin/linux/ep LETTER.DOC`.
-A name that does not exist on the command line starts a new document with that name.
-Give at most one name. An option such as `--version` is not a special command.
+<!-- End of the contents. -->
 
-Without a name, a start-up screen shows a typewriter and the program's name on its paper.
-It lasts about three seconds. Any key dismisses it; that key does not type into your document.
-Naming a file skips this screen. Section 11 explains how to switch it off.
+## 1. Getting started
 
-Use File > New or Ctrl+N for an empty document. Use File > Exit or Ctrl+Q to leave.
-If you changed the document, the program asks `Save changes to ...?`.
-Choose Save, Don't save to discard the changes, or Cancel to keep working.
-Unsaved style sheets have their own questions, before the document question.
-The x at the right of the document title closes the current document and starts an empty one.
-It asks about changes too.
+<!-- Only here: who reads the manual in the program has it running already. -->
 
-## 3. The screen
+### What you need
 
-This is an 80-column capture of LETTER.DOC, with colors omitted. The document is a supplied example.
+| System | Needs |
+|---|---|
+| MS-DOS | A 386 or newer with a VGA card and 640 KB of memory. A mouse is optional |
+| Windows | 64-bit Windows 10 or 11 |
+| Linux | A terminal of at least 80 columns by 25 rows |
+
+Keep these beside the program:
+
+- `printers`, a folder with the fonts of each printer. Without it there is only the plain printer TTY.
+- `fonts`, a folder with the shapes of letters for Print Preview. Without it the preview shows text only.
+- `ep.hlp`, the manual for the Help menu.
+
+The disk must have room for your documents and for temporary files.
+
+### Start the program
+
+- **DOS:** go to its folder, type `EP` and press Enter.
+- **Windows:** unpack the whole zip file into a folder of your own and double-click `EP.EXE`.
+- **Linux:** type `./ep` in its folder.
+
+To open a document at once, add its name: `EP LETTER.DOC`. If there is no such file, a new document with that name begins. Give only one name.
+
+Without a name, a typewriter shows for about three seconds. Any key skips it. You can switch it off in [Preferences](#choose-what-the-screen-shows).
+
+<!-- From here on also in the program. -->
+
+### Write your first letter
+
+1. Press Ctrl+N for an empty document. Until you save it, it is called `(Untitled)`.
+2. Type your address. Press Enter at the end of each line, and twice after the last one.
+3. Type the greeting and the letter. Let long lines wrap by themselves: press Enter only for a new paragraph.
+4. Select a few words: hold Shift and press the arrow keys. Press Ctrl+B to make them bold.
+5. Press Ctrl+S to save. Type a name, such as `LETTER`, and press Enter.
+6. To see how it will look on paper, choose File > Print Preview. Esc closes it.
+7. Press Ctrl+Q to leave.
+
+A new document has Letter paper, with margins of 1.25 inches left and right and 1 inch above and below.
+
+See also: [Save a document](#save-a-document), [Align text](#align-text), [Print on paper](#print-on-paper)
+
+### What is on the screen
+
+This is the example `LETTER.DOC` in Layout view:
 
 ```text
   File   Edit   View   Insert   Format   Utilities                        Help
-  Font   Fixed 10 cpi ▼   Size   18 pt    ▼          ◄  ↔  ►  ≡    B   I   U
+  Font   Helvetica ▼   Size   22 pt    ▼             ◄  ↔  ►  ≡    B   I   U
                                    LETTER.DOC                                x
-▏                          The Ribbon & Reel Company                           ↑
-▏                         12 Carriage Lane, Typeville
-▏      ─────────────────────────────────────────────────────────────────
-▏
-▏                                         December 25, 2026
-▏
-▏      Ms. A. Spacebar
-▏      Platen Repairs
-▏      7 Margin Street
-▏
-▏      Dear Ms. Spacebar,
-▏
-▏      Thank  you  for  restoring  our  office  typewriter. The carriage
-▏      glides, the bell rings at the right moment, and even the letter e
-▏      stands straight again.
-▏
-▏      We  enclose  three more machines for your attention. The enclosed
-▏      list  describes  what each one needs. Please telephone before you
-▏      begin if any repair costs more than the machine is worth.               ↓
-▏
- Page 1 of 1   │ Line 1   Col 21            Style  Normal        ▼         PDF
- Esc  Menus    Ctrl+S  Save    Ctrl+F  Search
+                                                                               ↑
+                             Tully Paving
+
+                9 Quarry Road, Lakeside   *   555-0174
+   ─────────────────────────────────────────────────────────────────
+
+   December 31, 2026
+
+   Ms. Joan Petrie
+   Birch Hill Homeowners' Association
+   12 Alder Lane, Millbrook
+
+   Re: Repair of Birch Court
+
+   Dear Ms. Petrie:
+
+   Thank you for the friendly welcome at your meeting on November 17. As I prom
+   at the drain in front of 14 Birch Court.
+                                                                               ↓
+ ←                                                     ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒→
+ Page 1 of 1   Line 1   Col 27   Layout     Style  Normal        ▼         PDF
+ Esc  Menus    Ctrl+L  Draft    Ctrl+S  Save    Ctrl+F  Search
 ```
 
-The top row is the menu bar. The ribbon below it shows the font and size at the cursor, alignment,
-and bold, italic and underline controls. The title is the file name, or `(Untitled)`.
-An asterisk beside it means there are unsaved document changes.
+From top to bottom:
 
-The main area starts in Draft view, one column of text with rules between the pages. Press Ctrl+L, or choose
-View > Layout, to see the sheets as they will print: columns side by side, frames, headers, footers and page numbers
-in their places. You can type and edit there too. Ctrl+L goes back, and Electric Platen remembers which view you like.
-In both views letters are all as wide as a screen cell, whatever their font and size. Page counts can take a moment to settle in a long document.
-The right scroll bar moves through the document. A horizontal bar appears when the text is too wide.
+- **Menu bar:** all commands.
+- **Ribbon:** the font and size at the cursor, and buttons for alignment, bold, italic and underline.
+- **Title:** the name of the document. A star beside it means that there are changes you haven't saved.
+- **Text:** what you write, with a scroll bar at the right. If the text is wider than the screen, there is one below it too.
+- **Status bar:** page, line, column, style and printer. The total is `?` until all pages are counted.
+- **Bottom line:** says what a command does, or what just happened. Read it when a command seems to do nothing.
 
-The status bar shows page, line, column, paragraph style and printer font description.
-The bottom line explains a command or reports what happened. Read it when a command seems to do nothing.
-View > Ruler adds a ruler above the text. View > Ribbon and Status Bar hide or show those bars.
-These choices are remembered. Their defaults are ribbon and status on, ruler off.
-View > Preferences controls the other screen details. Help > About Electric Platen
-shows the start-up screen's typewriter and credits until a key or click.
+All letters are equally wide on the screen, whatever their font and size. [Print Preview](#see-the-printed-pages) shows them as they print.
 
-## 4. Menus, boxes and lists
+The View menu shows or hides the ruler, the ribbon and the status bar. The program remembers your choice.
 
-1. Press Esc or F10 to select the menu bar. On DOS you can also tap Alt.
-2. Use Left and Right to choose a menu, then Down or Enter to open it.
-3. Use Up and Down to choose an item. Enter carries it out. Esc cancels the menu.
+### Use the menus
 
-Alt plus a menu letter opens it directly: F for File, E for Edit, V for View, I for Insert,
-O for Format, U for Utilities and H for Help. In an open menu, type its marked item letter.
-The bottom line explains grey items. Some need a selection or clipboard contents; others say
-`not built yet`. A dot beside a View item means it is on.
+1. Press Alt and the marked letter of a menu, such as Alt+F for File. Or press Esc or F10 and choose a menu with Left and Right. On DOS, Alt alone works too.
+2. Choose a command with Up and Down and press Enter, or type its marked letter.
 
-With a mouse, press a menu title, drag to an item and release, or click the title and then an item.
-You can move across the titles while holding the button. Clicking outside dismisses the menu.
+Esc closes the menu. With the mouse, click a menu and then a command.
 
-In boxes, Tab and Shift+Tab move between fields and buttons. Enter normally accepts the box;
-when a button has focus, it presses that button. Esc cancels. Alt plus a marked control letter
-selects the control; for a check box it also changes the check.
+Commands that you can't use now are grey; the bottom line says why. A dot before a command in the View menu means that it is on.
 
-A check box shows `[ ]` for off, `[X]` for on, and `[-]` when selected text has different settings.
-Leave a mixed setting alone to preserve those differences.
-A mixed check cycles through On, Off and mixed again. Returning to mixed preserves the original settings.
-Space changes a check box.
-A blank formatting field can likewise mean mixed values. Only changed fields affect the text.
+### Use boxes and lists
 
-On a check box, Up and Down also move between controls, and a marked letter needs no Alt.
-Font and size rows open lists with Space. In measurement forms, Down opens a field's list;
-you can also type a value. The initial field contents are selected for replacement.
-Use Left, Right, Home, End, Backspace and Delete to edit within a text field.
+| To | Press |
+|---|---|
+| Go to the next or previous part | Tab, Shift+Tab |
+| Go to a part directly | Alt and its marked letter |
+| Change a check box or a choice | Space |
+| Open the list of a field | Down or Space |
+| Accept the box | Enter |
+| Leave without changes | Esc |
 
-In drop lists, Up/Down, PgUp/PgDn and Home/End move the highlight. Enter uses it and Esc cancels.
-Tab or Space also accepts a highlighted choice. Typing a first letter jumps in an ordinary list.
-Size lists allow a typed number instead. Click a field's arrow to open its list;
-click or drag and release on a choice. The wheel scrolls a list. Clicking outside cancels a drop list.
-Watch the bottom hint: special boxes such as Bookmark have their own actions.
+A check box is on with `[X]` and off with `[ ]`. `[-]` means that the selected text has both; leave it alone and nothing changes. An empty field can mean the same. Only what you change in a box affects the text.
 
-## 5. Your first letter
+In a list, the arrows, PgUp, PgDn, Home and End move, and a letter jumps to the names that begin with it. Lists of sizes let you type a number instead.
 
-1. Start without a file name. Dismiss the start-up screen. The title reads `(Untitled)`.
-2. Type your address. Press Enter at the end of each address line and twice after the address.
-3. Type a greeting, a blank paragraph, and your letter. Let long lines wrap by themselves.
-   Press Enter only when you want a new paragraph.
-4. Add a closing and your name. Use the arrow keys to return to the address.
-5. Choose Format > Paragraph. Set Alignment to Right and accept with Enter.
-   The paragraph moves to the right. Repeat for other address paragraphs if wanted.
-6. Select a few words by holding Shift while moving with the arrows. Press Ctrl+B to make them bold.
-7. Press Ctrl+S. In Save As, type `LETTER.DOC` in File name. Leave Save as set to Word.
-   Choose Save. The bottom line says `Saved LETTER.DOC (Word document)` and the asterisk goes away.
-8. Press Ctrl+Q when finished. If asked to save later changes, choose Save.
+With the mouse, click a field, a check box or a button. The wheel scrolls a list, and a click outside closes it.
 
-A new Word document starts with Fixed 10 cpi, 12 pt, left alignment and Letter paper.
-Its usual margins are 1.25 inches left and right and 1 inch top and bottom.
-Use Format > Margins to inspect or change them before writing a longer report.
+### Get help
 
-## 6. Typing and editing
+- **F1** or Help > Keys lists the most important keys on one screen.
+- **Help > Manual** opens this manual with its contents.
+- **Help > About Electric Platen** shows the version and the build number. Give both when you report a problem.
 
-Typing inserts text at the cursor. Typing over a selection replaces it.
-Enter starts a paragraph. Tab inserts a tab character, rather than a string of spaces.
-Backspace removes the character before the cursor; Delete removes the one after it.
-Either removes selected text. Beside a picture placeholder, deletion can remove the whole link.
+In the manual, the marked letters of the top row work alone or with Alt. In the index, where a letter jumps, use Alt:
 
-Arrows move a character or screen line. Home and End go to the ends of the wrapped line.
-Ctrl+Left and Ctrl+Right move by a word. PgUp and PgDn move by a screen. Ctrl+Home and Ctrl+End go to the document's ends.
-Hold Shift with any of these movements to select from your starting point.
-Ctrl+A selects the whole document. Moving without Shift ends selection.
+| Key | Does |
+|---|---|
+| Up, Down, PgUp, PgDn | Move through the text. At its end, Down goes to the topics under "See also" |
+| Left, Right | Go to the topic before or after this one. In the contents: close or open a chapter |
+| C | Contents |
+| I | Index. There, type a letter to jump to it |
+| Ctrl+F or S | Search: lists the topics that have all your words |
+| F3 | Go to the next place with one of the words |
+| Tab, Shift+Tab | Choose the next or previous link |
+| Enter | Open the chosen chapter, topic or link |
+| Esc, Backspace or B | Go back to where you were. In the contents, Esc closes the manual |
 
-Ctrl+C copies selected text to Electric Platen's clipboard. Ctrl+X cuts it.
-Ctrl+V inserts the clipboard at the cursor, replacing a selection if there is one.
-Formatting travels with the copied text. This clipboard is internal; it is not the terminal's clipboard.
+With the mouse, click a link, or one of the words in the top row. The x closes the manual from anywhere.
 
-Ctrl+Z undoes changes; Ctrl+Y restores undone changes. Formatting, insertions and style edits also
-use undo. Saving a file does not make undo a way to restore an older disk backup.
-Undo and redo are unavailable when there is no corresponding change.
+### Leave the program
 
-### Finding and replacing
+Choose File > Exit or press Ctrl+Q. If there are unsaved changes, you are asked:
 
-1. Choose Edit > Search or press Ctrl+F. Type the words to find and press Enter.
-2. The first match after the cursor is selected. Press F3 for the next one.
+- **Save** keeps them.
+- **Don't save** gives them up.
+- **Cancel** goes back to the document.
 
-If some words are selected when you open the box, they are already filled in. When the search reaches the end
-it goes on from the beginning, and the bottom line says so. `Text not found` means there is no match anywhere.
+A changed style sheet has a question of its own, before the one about the document.
 
-- **Match case** finds `Platen` but not `platen`.
-- **Whole word** finds `line` but not `lines`.
-- **Direction** searches towards the beginning when it says Up. Space changes it.
+The x at the right of the title closes only the document and begins an empty one.
 
-These choices stay until you leave the program. A search looks within one paragraph at a time, so it doesn't find words
-that run on from one paragraph into the next.
+## 2. Writing
 
-Edit > Go To (Ctrl+G or F5) jumps to a page, section, footnote, annotation or bookmark.
-Page numbers match the status bar in the current view. A count shows its progress; Esc stops it
-and leaves the cursor in place. Note numbers go to their marks in the main text; when numbering
-restarts, Go To takes the next match after the cursor, wrapping to the start. Bookmarks are selected.
-A number beyond the end goes to the last one. Go To remembers the last kind until you exit.
+### Type and correct text
 
-Edit > Replace also asks for the new text; on DOS Ctrl+H opens it. The box stays open while you work:
+What you type goes in at the cursor. Lines wrap by themselves.
 
-- **Find Next** selects the next match and changes nothing.
-- **Replace** changes the selected match and goes to the next one.
-- **Replace All** changes every match in the document and says how many. One Ctrl+Z takes them all back.
+| Key | Does |
+|---|---|
+| Enter | Begins a new paragraph |
+| Tab | Goes to the next [tab stop](#set-tab-stops) |
+| Backspace | Deletes the letter before the cursor |
+| Delete | Deletes the letter after the cursor |
 
-The new text gets the look of the first letter it replaces. Leave Replace with empty to delete the matches.
+If text is selected, Backspace and Delete remove all of it, and typing replaces it. Beside a picture they remove the picture's link.
 
-### Word Count
+A letter that the document can't hold is refused, and the bottom line says so.
 
-Utilities > Word Count shows pages, words, letters with and without spaces, and
-nonempty paragraphs. A selection adds its own column. Footnote and annotation
-words appear in a separate row and stay out of the main totals. Hidden text is
-excluded. Apostrophes and hyphens stay within words; punctuation alone is not a
-word. Optional hyphens are ignored, hard spaces separate words, and each date,
-time or page field counts as one word. Esc cancels word counting. If pages are
-still being counted, Esc stops that work and shows "at least" the pages reached.
+See also: [Undo a mistake](#undo-a-mistake)
 
-## 7. Files
+### Move through the text
 
-1. Choose File > Open or press Ctrl+O.
-2. Type a path in File name, or Tab to the Folders list. Enter opens a folder.
-3. Move to Files, choose a file, and press Enter to open it. Esc cancels.
+| Key | Goes |
+|---|---|
+| Arrows | One letter or line |
+| Ctrl+Left, Ctrl+Right | One word |
+| Home, End | To the ends of the line |
+| PgUp, PgDn | One screen |
+| Ctrl+Home, Ctrl+End | To the ends of the document |
 
-The browser shows folders on the left and files, sizes and change dates on the right.
-Use Up/Down, Home/End and PgUp/PgDn in either list. Type a letter to jump.
-The Folder line shows your location. Choose Up one level in Folders to visit its parent.
-The Show choices are Documents, Word, Text and All files. A filter hides names; it does not convert files.
-Use All files if the file has another ending. Click a row to select it; double-click to open it.
+With the mouse, click where you want to be. The wheel and the scroll bar move the text and leave the cursor where it is; the next key goes back to it.
 
-File > Save, or Ctrl+S, keeps the current name and format. The first save asks for a name.
-File > Save As asks for another name and offers Word or Text. A missing ending gets .DOC or .TXT.
-Those endings also select the corresponding save format. Check both the name and Save as before accepting.
-Replacing another existing file asks `Replace it?`; No is initially selected.
+See also: [Go to a page or a note](#go-to-a-page-or-a-note)
 
-Word means Word **for DOS**, not Word for Windows. Use it to keep formatting, sections, note links,
-bookmarks and document information. Plain text keeps words and line ends, not those features.
-Saving a Word document as text asks whether to lose them; Cancel is the safe choice if you need them.
-Plain text opens as UTF-8 when valid, otherwise as a DOS code page. Saving keeps the text's encoding
-and line endings where supported. Letters the document cannot represent are refused while typing.
-Some unsupported letters in opened text show as question marks and block saving; keep the original.
+### Select text
 
-Before replacing a saved document, Electric Platen keeps the old file with a .BAK ending.
-A file already named .BAK uses .BK1 as its backup. A later save replaces the earlier backup.
-Copy a backup to a different name before opening it if you want to preserve it.
+Many commands work on selected text.
 
-An opening limitations box means the program found content it cannot safely write back.
-Read its list. Word saving is blocked rather than silently losing that content. Saving as plain text
-is an offered escape, but loses document features. Use a different name and retain the original.
-`Save cancelled; no file was written.` confirms that declining the text conversion wrote nothing.
+- **Keys:** hold Shift and move with the keys above.
+- **Mouse:** drag over the text. At an edge of the window the text goes on moving.
+- **From here to there:** put the cursor at one end, hold Shift and click the other.
+- **One word:** double-click it.
+- **Everything:** press Ctrl+A.
 
-### Seeing the printed pages
+Moving without Shift ends the selection.
 
-File > Print Preview shows the pages as they will print. PgUp/PgDn and the arrows move, Home and End go to the first and
-last page, and W changes between the whole page and its full width. Esc closes it.
+### Move and copy text
 
-In a long document the pages are counted while you look at them: the top row says how many so far, and the total when all are
-counted. End has to wait for that. A box then shows the count and goes away by itself when the last page appears; Esc stops waiting and leaves
-you on the page you were on.
+1. Select the text.
+2. Press Ctrl+X to move it, or Ctrl+C to copy it.
+3. Put the cursor where it should go.
+4. Press Ctrl+V.
 
-On Linux it needs a terminal that can show Sixel pictures, and everywhere the `fonts` folder beside the program. Without them
-you see the pages as text, and the bottom line says why.
+The text keeps its looks. You can paste it as often as you like.
 
-View > Preferences > Preview Screen sets how it looks. Quality is Quick, with grainy pictures and less even letters, or Fine, which
-takes longer. On DOS you can also choose the screen: larger ones show more and take longer. A new screen shows a test picture first;
-press Enter if you can read it, or wait and the old one comes back.
+On Windows, plain text also goes to and from other programs. On DOS and Linux the clipboard belongs to Electric Platen alone.
+
+### Undo a mistake
+
+Press Ctrl+Z to undo the last change, and again for the one before it. Ctrl+Y brings back what you undid.
+
+This works for typing, formatting, inserted things and changes of style sheets. Undo doesn't change the file on the disk: for that there is the [backup](#get-an-older-version-back).
+
+### Find text
+
+1. Press Ctrl+F, or choose Edit > Search.
+2. Type the words and press Enter.
+3. Press F3 for the next place.
+
+If text is selected, it is already filled in. At the end of the document the search goes on from the beginning, and the bottom line says so.
+
+- **Match case:** finds `Platen` but not `platen`.
+- **Whole word:** finds `line` but not `lines`.
+- **Direction:** Up searches towards the beginning.
+
+These choices stay until you leave the program. Words that run from one paragraph into the next aren't found.
+
+### Replace text
+
+1. Choose Edit > Replace. On DOS and Windows, Ctrl+H does it too.
+2. Type the text to find and the new text.
+3. Choose a button:
+
+- **Find Next** goes to the next place and changes nothing.
+- **Replace** changes this one and goes to the next.
+- **Replace All** changes all of them and says how many. One Ctrl+Z takes them all back.
+
+The new text looks like the first letter that it replaces. To delete the words everywhere, leave Replace with empty.
+
+### Go to a page or a note
+
+1. Press Ctrl+G or F5, or choose Edit > Go To.
+2. Choose what: Page, Section, Footnote, Annotation or Bookmark.
+3. Type the number, or choose the bookmark, and press Enter.
+
+A number beyond the end goes to the last one. Pages are numbered as in the status bar. Notes are found by their number in the text; if numbers begin again in a section, you get the next match after the cursor.
+
+In a long document the pages may have to be counted first. Esc stops that and leaves you where you were.
+
+See also: [Name a place with a bookmark](#name-a-place-with-a-bookmark)
+
+### Count words
+
+Choose Utilities > Word Count. It shows pages, words, letters with and without spaces, and paragraphs that aren't empty. If text is selected, it is counted in a column of its own.
+
+- Words in notes have a row of their own and aren't in the totals.
+- Hidden text isn't counted.
+- `twenty-one` and `don't` are one word each. A date, time or page number that the program fills in is one word too.
+
+Esc stops the count. If the pages weren't all counted, it says "at least".
+
+### Choose Draft or Layout view
+
+Press Ctrl+L, or choose View > Layout, to change between them. You can write in both.
+
+- **Draft** shows one long column of text. It is the quicker one on a slow PC. Notes stand at the end, and headers and footers where you typed them, marked H or F.
+- **Layout** shows sheets of paper, with columns side by side and with headers, footers, page numbers, notes and frames in their places.
+
+In both, a picture is a box with its name. The program remembers your choice of view.
+
+See also: [See the printed pages](#see-the-printed-pages), [Lines that end as on paper](#lines-that-end-as-on-paper)
+
+## 3. Files
+
+### Open a document
+
+1. Press Ctrl+O, or choose File > Open.
+2. Choose a file and press Enter, or type its name.
+
+The left list has the folders and the right one the files, with size and date. Tab goes from one to the other. Up one level goes to the folder above. With the mouse, double-click a folder or a file.
+
+**Show** chooses which files are listed: Documents, Word, Text or All files. It only hides names. If your file has another ending, choose All files.
+
+Electric Platen opens documents of Word for DOS, up to 5.5, and plain text. It doesn't open files of Word for Windows.
+
+To open a document as the program starts, type its name behind the program's: `EP LETTER.DOC`.
+
+One document can be open at a time. File > New, or Ctrl+N, begins an empty one.
+
+### Save a document
+
+Press Ctrl+S, or choose File > Save. The first time you are asked for a name. Without an ending it gets `.DOC`.
+
+To keep a copy under another name, choose File > Save As. If there is already a file with that name, you are asked before it is replaced.
+
+The program keeps the version before as a [backup](#get-an-older-version-back).
+
+### Save as plain text
+
+1. Choose File > Save As.
+2. Set Save as to Text, or end the name with `.TXT`.
+3. Choose Save.
+
+Plain text keeps the words and the ends of lines, but no fonts, notes, sections or bookmarks. If the document has any of these, you are asked first. Keep the Word document too.
+
+A text file keeps its kind of letters (UTF-8 or a DOS code page) and its line ends when you save it again.
+
+### Get an older version back
+
+Each time you save, the version before is kept in the same folder with the ending `.BAK`. For `LETTER.DOC` it is `LETTER.BAK`.
+
+1. Copy the `.BAK` file to another name, such as `OLD.DOC`.
+2. Open the copy.
+
+There is one backup of each document: the next save replaces it. If you open and save the `.BAK` file itself, its backup ends in `.BK1`.
+
+### If the program warns about a file
+
+**Word file limitations** or **Plain text limitations** means that the file has something in it that can't be saved again without a loss. Read the list and keep the original.
+
+- You can read, copy and print the document.
+- Saving it as a Word document is blocked, so that nothing gets lost unseen.
+- You can save it as plain text under another name.
+
+Letters that the program doesn't know show as question marks. They block saving too.
+
+`Save cancelled; no file was written.` means just that: your file is as it was.
+
+## 4. Letters
+
+### Bold, italic and underline
+
+1. Select the text.
+2. Press the key:
+
+| Key | Look |
+|---|---|
+| Ctrl+B | Bold |
+| Ctrl+T | Italic. On DOS also Ctrl+I |
+| Ctrl+U | Underline |
+| Ctrl+D | Double underline |
+| Ctrl+K | Strikethrough |
+
+The same key takes the look away again. If nothing is selected, it is for the letters that you type next. With the mouse, click B, I or U in the ribbon.
+
+See also: [Other looks for letters](#other-looks-for-letters)
+
+### Font and size
+
+1. Select the text.
+2. Press F2 for the font or F4 for the size.
+3. Choose from the list and press Enter. A size can also be typed, such as `12` or `10.5`.
+
+With the mouse, click the font or the size in the ribbon. Sizes are in points: 72 make an inch.
+
+The list has the fonts of the chosen printer. A font that this printer doesn't have shows as `Unknown font` with its number. Leave it alone and the document keeps it.
+
+See also: [Choose a printer](#choose-a-printer)
+
+### Other looks for letters
+
+Choose Format > Character. Besides font, size and the usual looks it has:
+
+- **Small capitals** and **All capitals:** the text itself stays as you typed it.
+- **Position:** Superscript raises the letters by 3 points, as in m², and Subscript lowers them.
+- **Hidden:** see [Hide text](#hide-text).
+
+### Hide text
+
+Hidden text is a remark or a mark that doesn't print. Select it, choose Format > Character and switch Hidden on.
+
+Hidden text shows on the screen until you switch off Hidden Text in View > Preferences. Lines and pages then close up as on paper. The cursor, Search and Replace skip what is hidden, and Backspace and Delete leave it alone. If you delete a selection, the hidden text in it goes too.
+
+It is always saved, so it isn't a way to keep a secret.
+
+## 5. Paragraphs
+
+A paragraph ends where you pressed Enter. The commands here change the paragraph with the cursor, or all paragraphs that the selection touches.
+
+### Align text
+
+1. Choose Format > Paragraph.
+2. Set Alignment to Left, Center, Right or Justified and press Enter.
+
+Justified lines are filled up with space, so that both edges are straight. With the mouse, click one of the four alignment buttons in the ribbon.
+
+### Indent a paragraph
+
+Choose Format > Paragraph and set the indents:
+
+- **Left** and **Right** move the edges of the paragraph.
+- **First line** moves only the first line, counted from the left indent.
+
+For a list with hanging numbers, set Left to `0.5` and First line to `-0.5`.
+
+See also: [Type measurements](#type-measurements)
+
+### Space between lines and paragraphs
+
+Choose Format > Paragraph and set the spacing:
+
+- **Between lines:** Single, 1.5 lines, Double or Auto, or a measurement such as `18 pt`.
+- **Before the paragraph** and **After the paragraph:** a number means points.
+
+This is better than empty lines: the space goes along when the text moves.
+
+### Keep lines together
+
+Format > Paragraph has two choices about page breaks. One keeps all lines of the paragraph on one page. The other keeps it on the page of the next paragraph, as you want it for a heading.
+
+### Set tab stops
+
+Tabs line up text in columns. Spaces don't, because letters have different widths on paper.
+
+1. Choose Format > Tabs.
+2. Choose New in Tab stop and type a Position, such as `1.5`.
+3. Choose how to line up the text: Left, Center, Right or Decimal point.
+4. Fill the gap with nothing, dots, dashes or a line.
+5. Choose Set. Repeat this for more stops, then choose OK.
+
+To change a stop, choose it, change it and choose Set. Clear removes it, and Clear all removes all. Cancel gives up all changes. A paragraph can have 19 stops.
+
+### Set tabs on the ruler
+
+Choose View > Ruler to see the stops of the paragraph. Each column of the ruler is a tenth of an inch.
+
+**With the mouse:** click the ruler to set a left stop. Drag a stop to move it, or drag it off the ruler to remove it. Double-click the ruler for the Tabs box.
+
+**With keys:** choose Format > Tabs on Ruler. Then:
+
+| Key | Does |
+|---|---|
+| Left, Right, Home, End | Move the marker |
+| Tab, Shift+Tab | Go to the next or previous stop |
+| L, C, R, D | Set a left, center, right or decimal stop |
+| Delete or Backspace | Remove the stop |
+| Enter | Accept |
+| Esc | Leave without changes |
+
+### Borders and shading
+
+1. Choose Format > Borders.
+2. Set Border to Box, or to Some sides and choose Above, Below, Left and Right.
+3. Choose a line style: Single, Bold, Double or Thick.
+4. For a gray background, choose an Amount from 10% to 100%.
+
+Lines and shading can have one of eight colors. The screen shows them roughly; Print Preview shows them as they print.
+
+### Type measurements
+
+You can type a measurement in inches, centimeters or points: `1.5`, `2 cm` or `18 pt`. Line spacing also takes `lines`.
+
+A number alone means inches for indents, tabs and margins, and points for the space before and after a paragraph. If a value doesn't fit, the box stays open so that you can correct it.
+
+## 6. Pages and sections
+
+### Paper and margins
+
+1. Choose Format > Margins.
+2. Set Paper to Letter, Legal or A4, or type a Width and a Height for another size.
+3. Set the margins: Top, Bottom, Left and Right.
+
+For bound pages, Gutter adds space at the binding, and Mirror margins makes left and right pages mirror each other. If too little room is left for the text, the box says so.
+
+These settings belong to the [section](#divide-a-document-into-sections).
+
+### Begin a new page
+
+1. Put the cursor where the new page should begin.
+2. Choose Insert > Break, then Page, and press Enter.
+
+To remove the break, put the cursor behind it and press Backspace. Breaks can't stand inside notes.
+
+See also: [Keep lines together](#keep-lines-together), [Text in columns](#text-in-columns)
+
+### Divide a document into sections
+
+A section is a part with its own paper, margins, columns, page numbers and header distances. A new document has one. Begin another when a part should look different, such as a wide table on wide paper.
+
+1. Put the cursor where the new section should begin.
+2. Choose Insert > Break.
+3. Choose where the section begins: Next page, Same page, Even page or Odd page.
+4. Put the cursor in the section and change its settings.
+
+Format > Section has the rest of its settings:
+
+| Group | What you can set |
+|---|---|
+| Section | Where it begins: Same page, New column, New page, Odd page or Even page; the number of columns and the space between them |
+| Page numbers | Start at: Continue or a number; the number style |
+| Line numbers | See [Number the lines](#number-the-lines) |
+| Footnotes | Foot of page or End of section |
+
+### Text in columns
+
+1. Put the cursor in the section, or [begin a new one](#divide-a-document-into-sections) with Same page.
+2. Choose Format > Section and set Columns.
+
+Half an inch is left between the columns; Space between changes it. To go on at the top of the next column, choose Insert > Break and then Column.
+
+Layout view shows the columns side by side. Draft shows them as one long column.
+
+### Number the pages
+
+1. Choose Insert > Page Numbers.
+2. Set Show at to Top of page or Bottom of page.
+3. Choose where to align the number: Left margin, Center, Right margin or a distance From left edge.
+
+Style chooses between 1 2 3, Roman numerals and letters. Start at is Continue or a number. None takes the numbers away. Page numbers show in Layout view, in Print Preview and on paper.
+
+For words beside the number, use a [header or footer](#headers-and-footers).
+
+### Headers and footers
+
+A header is text at the top of every page, and a footer at the bottom.
+
+1. Type it as a paragraph of its own, where the pages begin that should have it.
+2. With the cursor in it, choose Format > Header/Footer.
+3. Set Paragraph to Header or Footer.
+4. Choose the pages: First page, Odd pages, Even pages. At least one must be on.
+
+Distance from edge says how far it is from the top or bottom of the paper. It belongs to the section. Align at chooses the left margin or the edge of the paper.
+
+In Draft it stays where you typed it, marked H or F. Layout view shows it on every page. Body text makes it an ordinary paragraph again.
+
+### Number the lines
+
+1. Choose Format > Section.
+2. Switch Number lines on.
+
+Restart begins again with each page or section, or never. Count by `5` numbers every fifth line. Distance from text says where the numbers stand.
+
+Layout view, Print Preview and paper show them. Line Numbers in Preferences is something else: it shows the line of the cursor in the status bar.
+
+### Put a paragraph in a frame
+
+A frame stands at a fixed place on the page, and the text flows around it. Use one for a heading across two columns, or for a picture beside the text.
+
+1. Put the cursor in the paragraph and choose Format > Position.
+2. Horizontal place: Left, Center, Right, Inside, Outside or a measurement. It is measured from the Column, the Margins or the Page.
+3. Vertical place: Top, Center, Bottom or a measurement, from the Margins or the Page.
+4. Paragraph width: One column, Two columns, Between margins, Picture width or a measurement.
+
+Distance from text keeps the rest away from it. Set Vertical place to In line to make it an ordinary paragraph again. A header or footer can't be a frame.
+
+Layout view shows the frame in its place.
+
+## 7. Styles
+
+### What styles are
+
+A style is a set of looks with a name and a key, such as one for headings. Use it wherever you need these looks. If you change the style later, all text with it changes too.
+
+Styles are kept in a style sheet, a file that ends in `.STY`. Several documents can share one. Keep it with your documents when you move them to another PC.
+
+A new document can use the sheet Normal, with styles for text, headings and more. You are offered it the first time you use a style.
+
+| Kind | Applies to |
+|---|---|
+| Character | The selected letters, or those you type next |
+| Paragraph | The paragraph with the cursor, or all that the selection touches |
+| Section | The sections that the selection touches |
+
+### Apply a style
+
+1. Put the cursor in the paragraph, or select the text.
+2. Choose Format > Apply Style.
+3. Choose a style, or type its key, and press Enter.
+
+With the mouse, click the style in the status bar.
+
+### Make a style from your text
+
+1. Give a paragraph the looks that you want, and leave the cursor in it.
+2. Choose Format > Record Style.
+3. Choose the Kind, a Style name and a Key.
+4. Type a Remark that says what it is for, and choose Record.
+
+The names come from a fixed list, so the remark is your own name for it, with up to 28 letters. A key has one or two letters or digits. A key with one letter can't begin another: N and NO don't go together.
+
+This makes the style but doesn't apply it.
+
+### Change or delete a style
+
+Choose Format > Define Styles.
+
+- **List** chooses the style to work on.
+- **Add** makes a new, plain one.
+- **Change** changes its key, its remark and its looks. Its buttons lead to the boxes for letters, paragraphs, tabs, borders and pages. Cursor takes over the looks of the text at the cursor.
+- **Delete** removes it. A style that this document uses can't be deleted: give that text another one first.
+- **Save** and **Save As** write the style sheet.
+
+Undo works for changes of styles too.
+
+### Attach another style sheet
+
+Choose Format > Attach Style Sheet, then:
+
+- **Attach** chooses a `.STY` file. If you type a new name, you are offered an empty sheet.
+- **Normal** goes back to the sheet Normal.
+- **Detach** removes the sheet from the document.
+
+If the sheet of a document is missing, you can put the file back, or choose Use Normal. Then the document uses Normal from now on.
+
+### Save a style sheet
+
+Changes of a sheet aren't in the document but in the sheet's own file. You are asked about them when you save, leave or change the sheet:
+
+- **Update** changes the file. Other documents with this sheet change too.
+- **Save as new** makes another file for this document. Save the document as well, because it now names another sheet.
+- **Don't save** gives up the changes, and **Cancel** goes back.
+
+Normal itself is protected: the program offers you a new sheet instead. Only Save As with the name `NORMAL.STY` replaces it, after a warning. Sheets have backups, as documents do.
+
+## 8. Notes, pictures and other files
+
+### Footnotes
+
+1. Put the cursor behind the word and choose Insert > Footnote.
+2. The number appears, and the cursor goes to the note. Type its text.
+3. Choose Insert > Leave Footnote to go back.
+
+The numbers are kept in order by themselves. To remove a note, delete its number in the text. A double-click on a number goes to the note, or back.
+
+On paper a note stands at the foot of its page, or of its column. A long one goes on in the next. For notes at the end of the section, choose that in Format > Section. In Draft all notes are at the end of the text.
+
+### Annotations
+
+An annotation is a remark, for example for somebody who works on the text with you.
+
+1. Choose Insert > Annotation.
+2. Type Your mark, such as your initials. Include the date and the time if you like.
+3. Type the remark, then choose Insert > Leave Annotation.
+
+It works as a footnote does, and they share their numbers. The box remembers your choices until you leave the program.
+
+### Name a place with a bookmark
+
+1. Put the cursor at the place, or select the text.
+2. Choose Insert > Bookmark.
+3. Type a name and choose Add.
+
+A name begins with a letter and has only letters, digits and `_`. To go there, choose the name in the same box and then Go To, or use [Edit > Go To](#go-to-a-page-or-a-note).
+
+If you add a name that exists already, the bookmark moves here. Delete removes the bookmark, not the text.
+
+### Insert another file
+
+Choose Insert > File and then the file. Everything in it is put in at the cursor, with its looks, notes and sections. The other file doesn't change.
+
+The last part of it takes the page settings of the place where you put it. If the two documents have different style sheets, read what the program says: not all styles can be put together.
+
+### Pictures
+
+1. Choose Insert > Picture and then the file.
+2. Set its Width or Height. Keep proportions changes the other one with it.
+3. Choose OK.
+
+The kinds are Capture, PCX, TIFF, Lotus PIC, HPGL, Postscript and print file. If the program doesn't know the kind of your file, choose it.
+
+The document holds only a link to the picture, so keep the file with the document. While you write, you see a box with the name. [Print Preview](#see-the-printed-pages) and PDF files show the picture if they know its kind; otherwise the box stays.
+
+## 9. Index and table of contents
+
+### Make an index
+
+First mark the words, then make the index.
+
+1. Select a word, such as `apples`, and choose Insert > Index Entry. Press Enter.
+2. Repeat this for each word that should be in the index.
+3. Choose Insert > Index and press Enter. The index appears at the end of the document.
+
+To put an entry below another one, type the main word in Entry and the other in Below main entry: `Fruit` and `Pears`.
+
+You can choose how the page numbers stand (at the right edge, with dots, or after a comma), how far each level is indented, and whether main entries begin with a capital. Mark only words in the text itself, not in notes.
+
+### Make a table of contents
+
+First mark the headings, then make the table.
+
+1. Put the cursor in a heading and choose Insert > Heading.
+2. Choose Main heading, or Level 2 to 9 for one below it, and press Enter.
+3. Repeat this for each heading.
+4. Put the cursor where the table should be, and choose Insert > Table of Contents. Press Enter.
+
+Marking a heading doesn't change its looks. For those, use a [style](#apply-a-style). Not in the contents takes the mark away.
+
+### Update the index or the contents
+
+They don't change while you write. When you have finished, choose Insert > Index or Insert > Table of Contents again. The new one takes the place of the old.
+
+The marks `.i.` and `.c.` in the text belong to these lists, and so do the marks around a finished list. They are [hidden text](#hide-text) and don't print. Leave them there, and make them only with the commands: typed ones don't work.
+
+## 10. Printing
+
+### See the printed pages
+
+Choose File > Print Preview.
+
+| Key | Does |
+|---|---|
+| PgUp, PgDn, arrows | Move |
+| Home, End | Go to the first or last page |
+| W | Changes between the whole page and its full width |
+| Esc | Closes the preview |
+
+In a long document the pages are still being counted while you look. End waits for that; Esc stops the waiting.
+
+View > Preferences > Preview Screen makes it quicker or finer. Quick draws letters less evenly and pictures more coarsely. On DOS you can also choose a larger screen. A test picture shows first: press Enter if you can read it, or wait and the old screen comes back.
+
+If you see only text, the bottom line says why.
 
 ### Real pages in a Linux terminal
 
-To show the printed pages as pictures, the terminal must have a feature called Sixel. It is part of the terminal program and can't be added to
-one that lacks it. Electric Platen finds out by itself; there is nothing to set. If you see only text, use another terminal:
+Print Preview can show real pages only in a terminal that can show pictures. This is called Sixel. The program finds out by itself.
 
 | Terminal | Shows real pages |
 |---|---|
@@ -258,479 +824,549 @@ one that lacks it. Electric Platen finds out by itself; there is nothing to set.
 | Windows Terminal, over SSH | From version 1.22 |
 | The Raspberry Pi's usual terminal, GNOME Terminal, Alacritty, kitty | No |
 
-On a Raspberry Pi, Debian or Ubuntu, this installs and starts foot. Then start Electric Platen in its window:
+On a Raspberry Pi, Debian or Ubuntu, this installs and starts foot:
 
 ```
 sudo apt install foot
 foot
 ```
 
-Over SSH, the terminal on the computer in front of you is the one that counts. Without such a terminal you can still save the pages as PDF
-and look at them in a PDF reader.
+Over SSH, the terminal in front of you is the one that counts. Without such a terminal, [save the pages as PDF](#save-as-pdf) and look at them in a PDF reader.
 
-### Saving as PDF
+### Choose a printer
 
-File > Save as PDF writes the pages to a PDF file. It proposes the document's name with `.PDF` and asks before replacing a file.
-If it takes longer than a second, a box shows the page, how much is done and about how long is left. Esc or Cancel stops it, and no file is written.
-The document itself isn't saved by this. PDF files use Courier, Helvetica and Times. To see those fonts and their line breaks while
-you write, choose PDF in File > Printer Setup. Esc stops a long document; no unfinished file is left.
+Choose File > Printer Setup and a printer. This decides which fonts there are and how wide their letters are, and so where lines and pages end.
 
-### Printing plain text
+- **PDF** has Courier, Helvetica and Times. The program starts with it.
+- **TTY** is a plain printer with letters of one width, as on a typewriter. Choose it to see where the lines end when you [print on paper](#print-on-paper).
 
-File > Print prints the pages as plain text, in the form that almost any older printer takes. On DOS it sends them to a parallel or
-serial port. On every system it can write them to a file.
+### Lines that end as on paper
 
-- **Where to:** LPT1 to LPT3 and COM1 to COM4, as far as the PC has them, or File. EP remembers the choice. On Linux and Windows it is always a file, so the box
-  doesn't ask. A file gets the document's name with `.PRN`, and EP asks before replacing one.
-- **Number of copies:** 1 to 99, for a printer only.
-- **Pages:** All, This page (the one with the cursor), or From ... to. Typing a number in From or To chooses the last one. An empty From is
-  the first page, an empty To the last.
-- **Letters:** Plain ASCII works on every printer; letters it doesn't have are replaced, such as `é` by `e`. IBM PC keeps accented letters and lines, for printers
-  that have the IBM PC's letters. The bottom line says how many letters have a stand-in.
-- **Bold and underline:** Left out, or By backspace: the printer goes back and strikes bold letters twice, and `_` under underlined and italic ones. Daisywheels
-  and most dot-matrix printers can do that.
+With View > Printed Line Breaks on, lines on the screen end where they end on paper. As letters on the screen are all equally wide, such a line can run into the margin.
 
-All letters are as wide as on a typewriter, ten to an inch, so lines and pages can end elsewhere than on the screen. To see them as they will be,
-choose TTY in File > Printer Setup. Fonts, shading and pictures are left out. Esc stops a long document; no unfinished file is left.
+Switch it off if you would rather have all lines within the margins. With TTY it makes no difference. If there is too little memory, the program does without it.
 
-EP looks at the printer first. If it is off, off line or out of paper, a box says so, and Try Again goes on once that is mended. If the printer stops
-in the middle, EP waits and goes on where it was. A printer with its own memory still prints what it holds after Esc, so EP then offers to
-push out the paper. `Sent to LPT1` means that the printer took everything, not that it is on paper already.
+### Save as PDF
 
-**Serial printers.** Before the first print to a COM port, a box asks how the printer talks. Later the button Serial Port changes it. Everything
-must be the same as on the printer; its switches or manual tell. If it isn't, wrong letters or nothing at all come out.
+1. Choose File > Save as PDF.
+2. Accept the name, or type another, and press Enter.
 
-- **Speed:** 300 to 19200 bits a second. **Data bits:** 8 or 7. **Parity:** None, Even or Odd. **Stop bits:** 1 or 2. EP proposes 9600, 8, None, 1.
-  IBM PC letters need 8 data bits.
-- **Printer says wait:** a printer is slower than the port, so it must be able to stop EP. By cable, EP sends only while the printer signals at both
-  DSR (it is on) and CTS (it takes letters). XON/XOFF needs no such wires: the printer sends a sign for "wait" and one for "go on".
+Use this to print on today's printers: open the PDF file and print it from there. It has fonts, borders and pictures.
 
-EP remembers this for each port in `ep.ini`, such as `com1 = 9600,8,None,1,By cable`. A serial port can't tell about paper. With XON/XOFF EP can't even
-tell whether the printer is on: what is sent to a printer that is off is lost. If a printer that asked to wait was switched off since, choose
-Send Anyway. If another program listens to the port, such as the driver of a serial mouse, EP asks before it uses it, and gives it back afterwards.
+If it takes longer than a second, a box shows how far it is and about how long is left. Esc stops it, and no file is left behind. This doesn't save the document itself.
 
-## 8. Formatting
+### Print on paper
 
-Character changes affect selected letters, or the letters you type next if nothing is selected.
-Paragraph changes affect every paragraph touched by the selection, or the cursor's paragraph.
-Section changes affect the sections touched. A section is a part of the document with its own page settings.
+File > Print prints plain text, which almost any older printer can do. Fonts, shading and pictures are left out. On DOS it goes to a printer at a parallel or serial port. On Windows and Linux it goes to a file; for a printer there, [save as PDF](#save-as-pdf).
 
-### Letters, fonts and sizes
+1. Choose File > Print.
+2. Set Where to: LPT1 to LPT3, COM1 to COM4, or File.
+3. Choose the number of copies and the pages: All, This page, or From and To.
+4. Press Enter.
 
-Format > Character offers Bold, Italic, Underline, Double underline, Strikethrough, Small capitals,
-All capitals and Hidden. Position offers Normal, Superscript (+3 pt) and Subscript (-3 pt).
-Font and Size choose the letters. Hidden is stored formatting; do not use it as a privacy measure.
-Ctrl+B switches bold on and off, Ctrl+T italic, Ctrl+U underline, Ctrl+D double underline and Ctrl+K strikethrough.
-On DOS Ctrl+I is italic too; in a terminal that is the Tab key.
+**Letters:** Plain ASCII works on every printer, and prints `e` for `é`. IBM PC keeps accents and lines, if your printer has these letters.
 
-Format > Font or F2 opens the font list. Format > Size or F4 opens the size list.
-Choose a listed size or type one, such as `12` or `10.5`. Sizes are points, in half-point steps.
-The ribbon's B, I and U buttons toggle those looks. Its four alignment buttons mean left,
-center, right and justified. Justified text spreads spaces to fill lines.
+**Bold and underline:** Left out, or By backspace. Then the printer strikes bold letters twice and puts `_` under underlined and italic ones. Daisywheel printers and most dot-matrix printers can do that.
 
-File > Printer Setup selects a Printer description. Its fonts appear in the font list.
-The bottom line reports `Printer fonts: ...`. An unknown stored font is labelled `Unknown font` with
-its number; leaving it alone preserves it. Screen cells approximate the formatting.
+There are ten letters to an inch, so lines and pages can end elsewhere than on your screen. To see them as they will be, choose [TTY](#choose-a-printer) first.
 
-### Paragraphs
+A file gets the ending `.PRN`. An empty From means the first page, and an empty To the last.
 
-Format > Paragraph offers Alignment: Left, Center, Right or Justified.
-Indents has Left, Right and First line. First line is relative to the paragraph's left indent;
-a negative value makes a hanging indent. Spacing has Between lines, Before the paragraph and After the paragraph.
-Between lines offers Single, 1.5 lines, Double and Auto, or a typed measurement.
-The two Page breaks checks keep the paragraph's lines on one page, or keep it with the next paragraph.
+### Set up a serial printer
 
-Measurements accept inches, `cm` and `pt`; paragraph line spacing also accepts `lines`.
-For example, type `2 cm` or `18 pt`. Bare indent and margin numbers mean inches;
-bare paragraph before/after numbers mean points. A rejected value leaves the box open for correction.
+The first time you print to a COM port, a box asks how the printer talks. Later the button Serial Port opens it. Everything must be as it is set on the printer; see its switches or its manual.
 
-### Tabs and the ruler
-
-Tabs line up text more reliably than spaces. Format > Tabs has Tab stop, Position, Line up text,
-and Fill the gap with. Alignment choices are Left, Center, Right and Decimal point.
-Leaders are Nothing, Dots ..., Dashes --- and Line ___.
-
-1. Choose New in Tab stop and type a Position, such as `1.5` inches.
-2. Choose an alignment and a leader, then Set.
-3. Repeat for more stops, then choose OK to apply the staged changes.
-
-Choose an existing stop to move or change it with Set. Clear removes that stop; Clear all removes all.
-Cancel discards the staged changes. A paragraph can have at most 19 stops.
-View > Ruler shows the current paragraph's stops. Its cell spacing is one tenth of an inch.
-Left, center and right stops use corner or T-shaped marks; decimal stops show D.
-Click to set a left stop, drag a stop to move it, or drag it off the ruler to remove it.
-Double-click the ruler for the Tabs box.
-
-Format > Tabs on Ruler gives you a keyboard marker. Left/Right move it; Home/End go to its bounds.
-Tab/Shift+Tab visit stops. L, C, R and D set the corresponding stop at the marker.
-Delete or Backspace clears the stop there. Enter applies the changes; Esc cancels.
-Use the Tabs box for positions between ruler cells or for leaders.
-
-### Borders
-
-Format > Borders applies to paragraphs. Border offers None, Box or Some sides.
-Above, Below, Left and Right choose individual sides. Line style offers Single, Bold, Double and Thick.
-Line color and Shading color offer Black, Red, Green, Blue, Violet, Magenta, Yellow and White.
-Amount sets shading: 0%, 10%, 25%, 50%, 75% or 100%.
-The Draft screen shows an approximation of these lines and shading.
-
-### Sections and margins
-
-Insert > Break starts a section when you need different page settings.
-Format > Section has these groups:
-
-| Group | Controls and choices |
+| Setting | Choices |
 |---|---|
-| Section | Start section: Same page, New column, New page, Odd page, Even page; Columns; Space between |
-| Page numbers | Start at: Continue or a number; Number style: decimal, upper/lower Roman, upper/lower letters |
-| Line numbers | Number lines; Restart: Each page, Each section, Continue; Count by; Distance from text |
-| Footnotes | Place notes at: Foot of page or End of section |
+| Speed | 300 to 19200 |
+| Data bits | 8 or 7. IBM PC letters need 8 |
+| Parity | None, Even or Odd |
+| Stop bits | 1 or 2 |
+| Printer says wait | By cable, or XON/XOFF |
 
-Increasing columns from one can fill in a half-inch gap automatically.
-Draft displays text in one long column; Layout view (Ctrl+L) shows the columns side by side.
-Draft does not show all effects of numbering and footnote placement; Layout, Print Preview and PDF files place the notes.
+A printer is slower than the port, so it must be able to say "wait". **By cable** needs a cable with the wires for DSR and CTS. **XON/XOFF** works with any cable: the printer sends a sign instead.
 
-Format > Margins has Paper (Letter, Legal, A4 or Custom), Width and Height.
-Changing Width or Height selects Custom. Margins are Top, Bottom, Left and Right, plus Gutter for binding
-and Mirror margins. The gutter reserves extra binding space; mirror margins describe facing pages.
-Settings must leave room for text and columns. The box explains when they do not.
+If wrong letters come out, or none, one of these is wrong. The program remembers the settings of each port.
 
-### Headers, footers and position
+### If the printer doesn't print
 
-Type a header or footer as a paragraph first. Format > Header/Footer changes Paragraph to Body text,
-Header or Footer. First page, Odd pages and Even pages choose where it belongs.
-Changing an ordinary paragraph to running text initially selects all pages.
-Distance from edge is from the top for headers and bottom for footers. Align at chooses Left margin
-or Edge of paper. Distance belongs to the section. At least one page choice must be on.
-Draft leaves the source paragraphs in document order, marked H or F at the left.
-Layout view shows them on each page.
-Type something in the final empty paragraph before making it a header or footer.
+- **It is off, off line or out of paper:** a box says so. Mend it and choose Try Again.
+- **It stops in the middle:** the program waits and goes on where it was. Esc gives up.
+- **It goes on after Esc:** it prints what is in its own memory. The program offers to push out the paper.
+- **Nothing comes out at a serial port:** with XON/XOFF the program can't tell whether the printer is on, and what is sent to a printer that is off is lost. If the printer said "wait" and was switched off since, choose Send Anyway.
+- **Another program uses the port,** such as the driver of a serial mouse: you are asked before the program takes it. It gives it back afterwards.
 
-Format > Position describes a paragraph frame. Horizontal place offers Left, Center, Right, Inside,
-Outside or a measurement. Measured from chooses Column, Margins or Page.
-Vertical place offers In line, Top, Center, Bottom or a measurement; its reference is Margins or Page.
-Paragraph width offers One column, Two columns, Between margins or Picture width, or a measurement.
-Distance from text reserves space around it. In line returns it to ordinary flow.
-Change a header or footer to Body text before positioning it.
-Draft keeps source order; Layout view (Ctrl+L) shows the frame in its place, with the text around it.
-
-## 9. Style sheets
-
-A style gives a group of formatting choices a name and key. A sheet is a separate .STY file.
-Keep that file with the document when moving your work to another computer.
-
-Format > Apply Style shows names, keys, remarks and a formatting description.
-Use arrows or type a style's key, then Enter. You can also click the status bar's style list.
-Paragraph styles affect touched paragraphs; character styles affect selected letters or subsequent typing;
-section styles affect touched sections. Apply character styles to ordinary letters, not field characters.
-
-With no attached sheet, using styles offers the built-in Normal sheet. It includes Normal, headings,
-and other styles with remarks. Opening a style box and cancelling does not attach or change anything.
-A missing external sheet can offer Use Normal; accepting changes which sheet the document uses.
-
-Format > Attach Style Sheet offers Attach, Normal, Detach and Cancel.
-Attach uses the file browser; a name without an ending gets .STY. A missing file offers to create an
-empty sheet immediately. That new sheet has no styles until you add them.
-Normal attaches the Normal sheet; Detach removes attachment. Undo can reverse attachment, but does
-not delete a sheet file you created.
-
-Format > Record Style captures the formatting at the cursor. Choose Kind (Character, Paragraph or Section),
-Style name, Key and Remark, then Record. An existing name asks before replacement.
-Recording defines a style; it does not apply it to the text.
-Names come from a fixed list. Use Remark as your own descriptive label, up to 28 representable characters.
-Keys have one or two printable ASCII characters without spaces. They are unique without regard to case.
-A single-letter key cannot also begin another key: N and NO conflict.
-
-Format > Define Styles offers List, Add, Change, Delete, Save, Save As and Close.
-List chooses a style. Add creates a plain definition. Change edits its Key and Remark and opens
-Letters, Paragraph or Section controls as appropriate. Paragraph controls lead to Tabs, Borders and More;
-More reaches Running or Position. Section controls lead to Page, Running and Page numbers.
-Cursor takes the formatting where your document cursor stands. Cancel discards the staged change.
-Delete refuses a style used by this document; give that text another style first.
-
-Sheet changes have undo and redo and remain unsaved until you save the sheet.
-Save offers Update or Save as new for an ordinary sheet. Updating affects other documents using it.
-For Normal, Save offers a new sheet so Normal stays intact. Save As to NORMAL.STY can replace it,
-after a separate warning. Sheet writes keep backups too.
-
-Closing, opening another document, changing attachment or exiting asks about unsaved sheets.
-Don't save gives up that sheet change; Cancel keeps you working. Save the document too if its attachment
-name changed. Undoing across a sheet save can make the sheet need saving again.
-
-## 10. Inserting things
-
-### Breaks and notes
-
-Insert > Break offers Page and Column, then new-section choices Next page, Same page, Even page and Odd page.
-Use Up/Down and Enter, or click the choice and OK. A page break ends the current page;
-a section break also starts a part with its own section settings. Breaks cannot be inserted inside notes.
-
-Insert > Footnote adds a numbered reference after the selection or at the cursor and takes you to the note.
-Type its text. The menu becomes Leave Footnote; choose it to return.
-Insert > Annotation works similarly, with Your mark (for example initials), Include the date and
-Include the time. Initially the mark is empty and both checks are off. Accepted choices are remembered
-for later annotations in this session. Annotations share numbering with footnotes.
-Inside an annotation, choose Leave Annotation. Double-clicking a note reference or its number at the
-note goes to the other end. Draft shows the notes at the end of the text. In Layout, Print Preview and PDF files a note stands at the
-foot of the page or column that has its number, or behind its section if Format > Section says so. A long one goes on in the next
-column or page.
-
-### Files and bookmarks
-
-Insert > File opens a browser and inserts another document here, including supported formatting,
-notes and sections. It does not switch the document you are editing. The final inserted part takes
-the surrounding section settings. Keep originals when combining documents with different style sheets;
-read any refusal or warning rather than assuming styles can always be combined.
-
-Insert > Bookmark names a place or selection. Type a name and choose Add.
-Start the name with a letter. Use only letters, digits and underscores after it; spaces are refused.
-Adding an existing name moves that bookmark here. The list shows names and nearby text.
-Choose a name and Go To, or double-click its row, to return. Delete removes the bookmark, not its words.
-With the list focused, Enter goes to the chosen bookmark and Delete removes it. Esc closes the box.
-
-### Page numbers and pictures
-
-Insert > Page Numbers edits the touched sections. Show at offers None, Top of page and Bottom of page.
-Distance is from that edge. Align at offers Left margin, Center, Right margin and From left edge;
-the latter has a measurement field. Style offers decimal, upper/lower Roman and upper/lower letters.
-Start at accepts Continue or a number. Enabling a new number initially chooses Center.
-The numbers show in Layout view (Ctrl+L), not in Draft.
-
-Insert > Picture selects a file and then offers Kind of picture, Width, Height and Keep proportions.
-A recognised file's dimensions supply proportions. Changing one dimension adjusts the other while
-that check is on. Choose the kind explicitly when it cannot be detected.
-Kind choices are Capture, PCX, TIFF, Lotus PIC, HPGL, Postscript and print file.
-The document stores a link to the picture file. Keep that file available with the document.
-Draft shows a box and file name in the picture's place, rather than its artwork.
-
-### An index
-
-1. Write a paragraph containing `apples`. Select that word.
-2. Choose Insert > Index Entry. Entry starts with the selected words. Leave Below main entry empty
-   and choose OK. A `.i.` mark records the index entry beside the text.
-3. Mark `pears` elsewhere in the same way. To group an entry, set Entry to `Fruit` and
-   Below main entry to `Pears`. This makes Pears a subentry of Fruit.
-4. Choose Insert > Index. Initially it puts the index At the end, with page numbers at the Right edge,
-   Indent each level at 0.2 inches and Capitalize main entries on. Choose OK.
-5. Edit your document, then choose Insert > Index again to replace the earlier generated index.
-
-Page number choices for an index are Right edge, Right, dotted and After a comma.
-Place offers At the cursor or At the end when making a new index.
-Mark words in the body text, outside generated lists and notes.
-If nothing is marked, the box tells you to use Index Entry first.
-
-### A table of contents
-
-1. Write `Growing fruit` as its own paragraph. Put the cursor there and choose Insert > Heading.
-2. Leave This paragraph is at Main heading and choose OK.
-3. Write `Apples` in another paragraph. Use Heading again and choose Level 2.
-4. Put the cursor where you want the contents, then choose Insert > Table of Contents.
-5. Initially Page numbers is Right, dotted, Indent each level is 0.4 inches and Place is At the cursor.
-   Choose OK. The list includes the two headings and their page numbers, with Apples indented.
-6. After changing headings or pagination, run Table of Contents again to replace the generated list.
-
-Heading offers Not in the contents, Main heading and Levels 2 through 9.
-It marks a paragraph; use character formatting or styles separately for its appearance.
-Contents page numbers offer None, Right edge, Right, dotted and After a comma.
-
-The `.i.` and `.c.` marks are instructions stored with Hidden character formatting.
-They remain visible in the current Draft screen; you can see `.c.` before a marked heading. `.i.` records index words
-and subentries; `.c.` records contents headings and levels. They are not text to print.
-Use the boxes to make them rather than typing visible imitations. Generated lists have Hidden-formatted beginning
-and ending marks too; Draft shows these boundaries as text.
-Keep those boundaries if you want the command to find and update its earlier list.
-A generated list does not update itself as you type.
+`Sent to LPT1` means that the printer took everything, not that it is on paper yet.
 
 ## 11. Settings
 
-### Choices
+### Choose what the screen shows
 
-View > Printed Line Breaks breaks lines, in Draft and Layout view, where the chosen printer will break them. It is on until you switch it off.
-Letters still occupy one screen cell, so such lines can run into the margin. The choice is remembered as `printed_breaks`.
-TTY leaves the breaks unchanged. If memory is short, screen breaks stay in use.
+Choose View > Preferences. Space changes a check box, and so does its marked letter.
 
-On DOS and Windows, `ep.ini` is beside EP.EXE. Where Windows allows no writing there, as in Program Files, it is in the folder
-`Electric Platen` of your user folder, such as `C:\Users\NAME\Electric Platen`. On Linux it is
-`$XDG_CONFIG_HOME/electric-platen/ep.ini`, or `~/.config/electric-platen/ep.ini` when XDG_CONFIG_HOME is unset.
-Edit it while Electric Platen is closed. For example:
+| Setting | Shows |
+|---|---|
+| Tabs, Paragraph Marks, Spaces | Marks for what you can't see otherwise: arrows, `¶` and dots. They don't print |
+| Hidden Text | [Hidden text](#hide-text) |
+| Show All | All four of these |
+| Menu, Window Borders, Message Bar | Parts of the window. Without them there is more room for text. Esc and F10 still open the menus |
+| Horizontal, Vertical | The scroll bars |
+| Show Line Numbers | The line of the cursor in the status bar |
+| Show splash screen | The typewriter at the start |
+| Mouse | Lets you use the mouse |
+
+On Windows, hold Ctrl and turn the wheel to make the letters larger or smaller.
+
+In a Linux terminal, hold Shift to select text as the terminal does. If that doesn't work, switch Mouse off and start again.
+
+### Change the colors
+
+1. Choose View > Preferences and then Colors.
+2. Choose one of the 23 schemes. The screen shows it at once.
+3. To change a single part, choose it in Part. Letters a to p choose its color, and with Shift its background.
+4. Choose OK.
+
+Click a color for the letters, or Shift+click it for the background. Bold and underlined text can also be the Same as document text: press s. Reset this part puts back the scheme's color.
+
+If letters and background have the same color, OK doesn't work. Hard to read is only a warning. The colors are kept even if you then leave Preferences with Cancel.
+
+### The settings file
+
+The program keeps your choices in the file `ep.ini`:
+
+| System | Where |
+|---|---|
+| DOS | Beside `EP.EXE` |
+| Windows | Beside `EP.EXE`. If Windows allows no writing there, as in Program Files: in `Electric Platen` in your user folder |
+| Linux | `~/.config/electric-platen/ep.ini`, or in the folder that `XDG_CONFIG_HOME` names |
+
+You rarely need to open it. If you do, leave the program first. It has one setting in each line:
 
 ```ini
-# Skip the start-up screen and leave mouse handling to the terminal.
+# Lines like this one are remarks.
 splash_screen = off
 mouse = off
 printer = PDF
+com1 = 9600,8,None,1,By cable
 ```
 
-View > Preferences edits screen choices without editing your document. Tab, Shift+Tab or Up/Down choose
-a control; Space or Left/Right changes a checkbox. Its marked letter changes it directly, or with Alt.
-Enter accepts, except when Colors or Cancel is selected. Esc cancels the checkbox changes.
+- Write names of settings in small letters. `on`, `true` and `1` mean the same, and so do `off`, `false` and `0`.
+- A wrong value counts as the usual one. If a setting is there twice, the last one counts.
+- `printer` is the name in Printer Setup, not the name of a file.
+- To go back to the usual settings, delete the file.
 
-Show All controls Tabs, Paragraph Marks, Spaces and Hidden Text together. Tabs show arrows, paragraph ends show ¶,
-and stored spaces show middle dots. These marks do not print or take extra room.
-Hidden Text starts on and is saved as `hidden_text` in `ep.ini`. Turn it off to leave hidden letters out of Draft and
-Layout; lines and pages then change. The cursor, Search and Replace skip the hidden text. Backspace and Delete
-leave it in place and remove the visible letter beyond it; deleting a selection includes its hidden text.
-Esc during a long hidden stretch stops the work and turns Hidden Text back on.
-Saving always keeps all text, and paper and Print Preview always omit hidden text regardless of this choice.
-The other choices show
-or hide the menu, window borders, message bar, scroll bars and line numbers in the status bar. Hidden bars
-give their room to the text; Esc or F10 still opens menus. A temporary message may cover the last text row.
-The splash screen and mouse can be switched off here too.
+`Cannot save preferences` means that the choice works now but couldn't be written. Look whether the folder is protected.
 
-Colors opens a second box with 23 schemes. It previews changes throughout the screen. It opens on Part;
-Tab and Shift+Tab visit Scheme, Part, OK, Cancel and Reset this part. On Scheme, arrows or Space change
-the scheme, and an initial jumps through names. On Part, arrows, PgUp/PgDn and Home/End choose a part.
-Letters a to p choose foreground; Shift plus a letter chooses background where that part has its own.
-Bold and Underline also accept s for Same as document text. Formatting and breaks use the document background.
-Reset this part restores only that part from the last scheme. A warning names identical colors and blocks OK;
-Hard to read is advisory. Click controls and color names, Shift-click for background, or use the list's wheel
-and scroll marker. Colors OK saves independently: cancelling Preferences afterwards keeps the accepted colors.
-Colors Cancel restores the palette in use when Colors opened. Customize remains unavailable.
+## 12. If something goes wrong
 
-Mouse, splash screen, tabs and the usual window furniture start on; paragraph marks and spaces start off.
-The exact lower-case values `on`, `true`, `1`, `off`, `false` and `0` set a boolean choice;
-an invalid value restores that choice's default. Setting names are case-sensitive. Spaces around names and values are allowed.
-A `#` starts a comment. If a setting appears more than once, the last value is read.
+### What a message means
 
-The printer value is the description's displayed name, not its file name. Choosing Printer Setup
-writes that value for you. If it cannot find a saved choice, the bottom line names the missing printer
-and the fallback. The other settings are what Preferences and Colors
-write. EP leaves lines it doesn't know alone.
-`Cannot save preferences` means the choice worked for now but the settings file could not be written.
-Check that its folder is writable.
-
-## 12. When something goes wrong
-
-Read both the box and the bottom line. Cancel returns to your document from most questions.
-Keep the original file when a warning mentions lost or unsupported content.
-
-| Message or situation | What to do |
+| Message | What to do |
 |---|---|
-| The screen must have at least 80 columns and 25 rows. | Enlarge the terminal before starting again. |
-| Select some text first: hold Shift and move the cursor. | Select the words before cutting or copying. |
-| Nothing has been cut or copied yet. | Copy or cut within this program before pasting. |
-| This code page has no such letter. | Use a representable letter; the requested character was not inserted. |
-| That would mix a footnote with other text. | Work within the note or the body separately. |
-| There isn't enough memory or disk space for that. | Check disk space; try a smaller operation. |
-| The file is protected against writing. | Save under another name in a writable folder. |
-| The file couldn't be written. The disk may be full or protected. | Check the disk; try Save As. |
-| Part of the document couldn't be read from the disk. | Restore disk access; keep the original. |
-| Word file limitations / Plain text limitations | Read it; keep the original. |
-| A style sheet cannot be read | Restore the .STY, or choose Use Normal deliberately. |
-| A stop already occupies the new position | Choose another position. |
-| Choose at least one page for the header or footer. | Turn on First, Odd or Even pages. |
-| Margins or columns leave no room for text | Reduce margins, gutter, column count or spacing. |
-| Style properties cannot be changed | Restore its sheet or use another style. |
+| The screen must have at least 80 columns and 25 rows. | Make the terminal larger and start again |
+| Select some text first: hold Shift and move the cursor. | [Select the text](#select-text), then cut or copy |
+| Nothing has been cut or copied yet. | Copy something first |
+| This code page has no such letter. | The document can't hold this letter. Use another |
+| That would mix a footnote with other text. | Select only text in the note, or only text outside it |
+| There isn't enough memory or disk space for that. | Make room on the disk, or do it in smaller parts |
+| The file is protected against writing. | Save it under another name |
+| The file couldn't be written. The disk may be full or protected. | Look at the disk, or save it somewhere else |
+| Part of the document couldn't be read from the disk. | Put the disk back. Keep the original file |
+| Word file limitations, Plain text limitations | See [If the program warns about a file](#if-the-program-warns-about-a-file) |
+| A style sheet cannot be read | Put the `.STY` file back, or [choose Use Normal](#attach-another-style-sheet) |
+| A stop already occupies the new position | Choose another position |
+| Choose at least one page for the header or footer. | Switch on First, Odd or Even pages |
+| Margins or columns leave no room for text | Make the margins smaller, or use fewer columns |
+| Style properties cannot be changed | Put its sheet back, or use another style |
 
-If asked to put back a disk, restore that same disk before pressing Enter to try again. Esc stops the retry.
-It does not repair missing data. Do not remove a document disk while editing:
-the program continues reading it as needed.
+### If a disk is missing
 
-Temporary work may use `EPTMPnnn.TMP` (nnn is three digits). It uses TEMP, otherwise TMPDIR, otherwise
-the current folder. Choose a writable temporary folder with enough free space.
-These files are removed on normal exit. After a crash, first make sure no Electric Platen session is
-using one, then remove leftovers. They are working storage, not saved documents or an automatic recovery copy.
-Saving also uses `EPSAVnnn.TMP` beside the destination. Preserve your document and .BAK if a save is interrupted.
+The program reads a document from the disk while you work. Leave a floppy in the drive while its document is open.
 
-## 13. Not built yet
+If you are asked to put a disk back, put in the same one and press Enter. Esc gives up, and then a part of the document may be missing. Don't save it over the original.
 
-The permanently grey command is Utilities > Spelling.
-Its displayed shortcut does not enable it.
-File > Print prints plain text only, and reaches a printer only on DOS, through a parallel or serial port.
-In both views pictures are boxes with their names; Print Preview and PDF files show them. Footnotes stand at the end of the text in Draft, so its page
-numbers can differ from those in Layout. There is one document window.
+### After a crash or a power cut
 
-## 14. Keys and mouse actions
+Your last saved version is on the disk, and the one before it in the `.BAK` file. What you typed since is lost.
 
-These are the implemented key actions. In a terminal, a key works only if the terminal passes it through.
-The marked menu and box letters are shown on screen; Alt+letter uses those shortcuts.
+While it works, the program keeps files such as `EPTMP001.TMP` in the folder that `TEMP` or `TMPDIR` names, or in the current one. It deletes them when you leave. After a crash you can delete them yourself, but not while the program runs. They aren't documents.
 
-| Key | Where | Action |
-|---|---|---|
-| Ordinary characters | Text | Insert; replace a selection |
-| Enter | Text | New paragraph |
-| Tab | Text | Insert a tab |
-| Backspace / Delete | Text | Delete before / after cursor, or selection |
-| Arrows | Text | Move by character or screen line |
-| Home / End | Text | Start / end of wrapped line |
-| PgUp / PgDn | Text | Move by screen |
-| Ctrl+Left / Ctrl+Right | Text | Previous / next word |
-| Ctrl+Home / Ctrl+End | Text | Start / end of document |
-| Shift + movement keys above | Text | Extend selection |
-| Ctrl+A | Text | Select all |
-| Ctrl+X / Ctrl+C / Ctrl+V | Text | Cut / copy / paste |
-| Ctrl+Z / Ctrl+Y | Text | Undo / redo |
-| Ctrl+B / Ctrl+T / Ctrl+U | Text | Toggle bold / italic / underline |
-| Ctrl+I on DOS | Text | Toggle italic |
-| Ctrl+D / Ctrl+K | Text | Toggle double underline / strikethrough |
-| Ctrl+F / F3 | Text | Search / find next |
-| Ctrl+G / F5 | Text | Go To |
-| Ctrl+L | Text | Change between Draft and Layout view |
-| Ctrl+H on DOS | Text | Replace |
-| Ctrl+N / Ctrl+O | Text | New / open |
-| Ctrl+S / Ctrl+Q | Text | Save / exit |
-| F1 | Text | List of keys |
-| F2 / F4 | Text | Font / size list |
-| Esc / F10; Alt alone on DOS | Text | Menu bar |
-| Alt+F/E/V/I/O/U/H | Text or menus | File / Edit / View / Insert / Format / Utilities / Help |
-| Alt+U, W | Text | Word Count |
-| Esc | Word Count progress | Cancel words; stop pages and show the count reached |
-| Left / Right | Menus | Previous / next menu |
-| Down / Enter | Menu bar | Open menu |
-| Up / Down | Open menu | Choose item |
-| Marked letter / Enter | Open menu | Choose command / run highlighted command |
-| Esc / F10 | Menus | Cancel |
-| Tab / Shift+Tab | Boxes | Next / previous control |
-| Alt+marked letter | Boxes | Select control; toggle a check box |
-| Alt+H / Alt+Z | Preferences | Toggle Hidden Text / horizontal scroll bar |
-| Enter / Esc | Boxes | Accept or press focused button / cancel |
-| Space | Check box | Change setting |
-| Up / Down | Character box | Previous / next control |
-| Space / Left / Right | Character choice | Cycle setting; Space opens font/size list |
-| Down | Measurement form field | Open choices |
-| Left/Right, Home/End | Text field | Move within value |
-| Backspace / Delete | Text field | Remove character |
-| Up/Down, PgUp/PgDn, Home/End | List | Choose row |
-| First letter | Ordinary lists | Jump to an entry |
-| Enter / Tab / Space | Drop list | Use highlighted value |
-| Esc | Drop list | Cancel choice |
-| Digits and decimal point | Size drop list | Type a size |
-| Style key, then Enter | Apply Style | Choose and apply style |
-| Enter / Delete | Bookmark list | Go To / delete bookmark |
-| Left/Right, Home/End | Tabs on Ruler | Move marker |
-| Tab / Shift+Tab | Tabs on Ruler | Next / previous stop |
-| L / C / R / D | Tabs on Ruler | Set left / center / right / decimal stop |
-| Delete / Backspace | Tabs on Ruler | Clear stop |
-| Enter / Esc | Tabs on Ruler | Apply / cancel |
+If it was saving just then, there may be a file such as `EPSAV001.TMP` beside your document. Keep it and the `.BAK` file until you have seen that the document is all right.
 
-| Mouse action | Result |
+### What isn't there yet
+
+- Checking spelling. Its command is grey.
+- Printing with the printer's own fonts, and printing directly to printers of Windows and Linux.
+- Pictures in Draft and Layout view.
+- More than one document at a time.
+
+## 13. Reference
+
+### All commands
+
+Choose a command to read about it.
+
+| Command | Does |
 |---|---|
-| Click text | Place cursor |
-| Drag across text | Select text |
-| Hold drag at an edge | Scroll while extending selection |
-| Shift+click text, if passed through | Extend selection |
-| Double-click word | Select word |
-| Double-click note number | Go between reference and note |
-| Wheel over text | Scroll without moving the cursor |
-| Click scroll arrow | Scroll a small step |
-| Click scroll track | Scroll by a screen |
-| Drag scroll thumb | Move through text or sideways |
-| Press menu title; drag and release on item | Choose command |
-| Click outside menu or drop list | Dismiss it |
-| Click ribbon font or size | Open list |
-| Click ribbon B, I or U | Toggle bold, italic or underline |
-| Click ribbon alignment button | Set paragraph alignment |
-| Click status style | Open style choices |
-| Click title x | Close document and start empty; ask about changes |
-| Click box field / check / button | Focus / toggle / press |
-| Click or drag and release in drop list | Choose row |
-| Wheel over list | Scroll rows |
-| Click file or folder row | Select row |
-| Double-click file or folder | Open it |
-| Double-click bookmark row | Go To bookmark |
-| Click ruler | Set left tab stop |
-| Drag ruler stop / drag it off ruler | Move / remove stop |
-| Double-click ruler | Open Tabs box |
+| **File** | |
+| [New](#open-a-document) | Begins an empty document |
+| [Open](#open-a-document) | Opens a file |
+| [Save](#save-a-document) | Saves the document |
+| [Save As](#save-as-plain-text) | Saves it under another name or as text |
+| [Save as PDF](#save-as-pdf) | Makes a PDF file |
+| [Print](#print-on-paper) | Prints plain text |
+| [Print Preview](#see-the-printed-pages) | Shows the printed pages |
+| [Printer Setup](#choose-a-printer) | Chooses the printer |
+| [Exit](#leave-the-program) | Leaves the program |
+| **Edit** | |
+| [Undo, Redo](#undo-a-mistake) | Take back a change, or bring it back |
+| [Cut, Copy, Paste](#move-and-copy-text) | Move or copy text |
+| [Select All](#select-text) | Selects the whole text |
+| [Search, Find Next](#find-text) | Find words |
+| [Replace](#replace-text) | Finds and changes words |
+| [Go To](#go-to-a-page-or-a-note) | Goes to a page, section, note or bookmark |
+| **View** | |
+| [Layout](#choose-draft-or-layout-view) | Changes between Draft and Layout |
+| [Printed Line Breaks](#lines-that-end-as-on-paper) | Ends lines as on paper |
+| [Ruler](#set-tabs-on-the-ruler) | Shows the ruler |
+| [Ribbon, Status Bar](#what-is-on-the-screen) | Show these bars |
+| [Preferences](#choose-what-the-screen-shows) | Changes the screen |
+| **Insert** | |
+| [Break](#begin-a-new-page) | Begins a page, column or section |
+| [Footnote](#footnotes) | Adds a footnote |
+| [File](#insert-another-file) | Puts in another file |
+| [Bookmark](#name-a-place-with-a-bookmark) | Names a place |
+| [Page Numbers](#number-the-pages) | Numbers the pages |
+| [Annotation](#annotations) | Adds a remark |
+| [Picture](#pictures) | Puts in a picture |
+| [Index Entry, Index](#make-an-index) | Mark words, make the index |
+| [Heading, Table of Contents](#make-a-table-of-contents) | Mark headings, make the table |
+| **Format** | |
+| [Character](#other-looks-for-letters) | Changes the looks of letters |
+| [Font, Size](#font-and-size) | Choose font and size |
+| [Paragraph](#align-text) | Alignment, indents, spacing |
+| [Tabs](#set-tab-stops) | Sets tab stops |
+| [Tabs on Ruler](#set-tabs-on-the-ruler) | Sets them on the ruler |
+| [Borders](#borders-and-shading) | Lines and shading |
+| [Section](#divide-a-document-into-sections) | Columns, line and page numbers |
+| [Margins](#paper-and-margins) | Paper and margins |
+| [Header/Footer](#headers-and-footers) | Text on every page |
+| [Position](#put-a-paragraph-in-a-frame) | Puts a paragraph in a frame |
+| [Define Styles](#change-or-delete-a-style) | Changes, deletes and saves styles |
+| [Record Style](#make-a-style-from-your-text) | Makes a style from your text |
+| [Apply Style](#apply-a-style) | Gives text a style |
+| [Attach Style Sheet](#attach-another-style-sheet) | Chooses the style sheet |
+| **Utilities** | |
+| [Spelling](#what-isnt-there-yet) | Not there yet |
+| [Word Count](#count-words) | Counts pages and words |
+| **Help** | |
+| [Manual, Keys, About](#get-help) | Help and the version |
 
-For the terminal's own text copying, its Shift+drag convention may bypass the program's mouse capture.
-If it does not, set `mouse = off` and restart. That leaves copying to your terminal.
+### All keys
+
+In a Linux terminal, a key works only if the terminal passes it on.
+
+| Key | Does |
+|---|---|
+| **Move and select** | |
+| Arrows | One letter or line |
+| Ctrl+Left, Ctrl+Right | One word |
+| Home, End | Ends of the line |
+| PgUp, PgDn | One screen |
+| Ctrl+Home, Ctrl+End | Ends of the document |
+| Shift and these keys | Select |
+| Ctrl+A | Select everything |
+| **Edit** | |
+| Ctrl+Z, Ctrl+Y | Undo, redo |
+| Ctrl+X, Ctrl+C, Ctrl+V | Cut, copy, paste |
+| Ctrl+F, F3 | Find, find next |
+| Ctrl+H | Replace, on DOS and Windows |
+| Ctrl+G or F5 | Go to |
+| **Letters** | |
+| Ctrl+B, Ctrl+T | Bold, italic |
+| Ctrl+I | Italic, on DOS |
+| Ctrl+U, Ctrl+D | Underline, double underline |
+| Ctrl+K | Strikethrough |
+| F2, F4 | Font, size |
+| **File and view** | |
+| Ctrl+N, Ctrl+O | New, open |
+| Ctrl+S, Ctrl+Q | Save, exit |
+| Ctrl+L | Draft or Layout view |
+| F1 | List of keys |
+| Esc or F10 | Menus. On DOS also Alt alone |
+| Alt and a letter | Opens that menu |
+
+Print Preview, the manual, the ruler and boxes have keys of their own. The bottom line shows them. See [Use boxes and lists](#use-boxes-and-lists).
+
+### All mouse actions
+
+| Do this | To |
+|---|---|
+| **In the text** | |
+| Click | Put the cursor there |
+| Drag | Select text |
+| Shift+click | Select up to there |
+| Double-click a word | Select it |
+| Double-click the number of a note | Go to the note, or back |
+| Turn the wheel | Scroll |
+| Ctrl and the wheel | Change the size of the letters, on Windows |
+| **Around the text** | |
+| Click an arrow of a scroll bar | Scroll a little |
+| Click beside its thumb | Scroll by a screen |
+| Drag its thumb | Go anywhere |
+| Click font, size or a button in the ribbon | Change the looks |
+| Click the style in the status bar | Choose a style |
+| Click the ruler | Set a left tab stop |
+| Drag a stop, or drag it off the ruler | Move it, or remove it |
+| Double-click the ruler | Open the Tabs box |
+| Click the x in the title | Close the document |
+| **In menus and boxes** | |
+| Click a menu, then a command | Do it. Dragging works too |
+| Click outside a menu or list | Close it |
+| Double-click a file, folder or bookmark | Open it, or go there |
+
+## Index
+
+**A**
+
+- About Electric Platen: [Get help](#get-help)
+- Adding a remark: [Annotations](#annotations)
+- Aligning text: [Align text](#align-text); [Set tab stops](#set-tab-stops)
+- Alt key: [Use the menus](#use-the-menus); [All keys](#all-keys)
+- Annotations: [Annotations](#annotations); [Go to a page or a note](#go-to-a-page-or-a-note)
+- ASCII letters: [Print on paper](#print-on-paper)
+- Attaching a style sheet: [Attach another style sheet](#attach-another-style-sheet)
+
+**B**
+
+- Backspace: [Type and correct text](#type-and-correct-text)
+- Backup (.BAK): [Get an older version back](#get-an-older-version-back)
+- Binding, space for: [Paper and margins](#paper-and-margins)
+- Bold: [Bold, italic and underline](#bold-italic-and-underline); [Print on paper](#print-on-paper)
+- Bookmarks: [Name a place with a bookmark](#name-a-place-with-a-bookmark); [Go to a page or a note](#go-to-a-page-or-a-note)
+- Borders: [Borders and shading](#borders-and-shading)
+- Bottom line: [What is on the screen](#what-is-on-the-screen)
+- Boxes, using: [Use boxes and lists](#use-boxes-and-lists)
+- Breaks: [Begin a new page](#begin-a-new-page); [Text in columns](#text-in-columns); [Divide a document into sections](#divide-a-document-into-sections)
+- Build number: [Get help](#get-help)
+
+**C**
+
+- Capitals: [Other looks for letters](#other-looks-for-letters); [Find text](#find-text)
+- Case, matching: [Find text](#find-text)
+- Centering: [Align text](#align-text)
+- Centimeters: [Type measurements](#type-measurements)
+- Character format: [Other looks for letters](#other-looks-for-letters)
+- Clipboard: [Move and copy text](#move-and-copy-text)
+- Closing a document: [Leave the program](#leave-the-program)
+- Colors: [Change the colors](#change-the-colors); [Borders and shading](#borders-and-shading)
+- Columns: [Text in columns](#text-in-columns); [Set tab stops](#set-tab-stops)
+- COM port: [Set up a serial printer](#set-up-a-serial-printer); [Print on paper](#print-on-paper)
+- Commands, list of: [All commands](#all-commands)
+- Contents, table of: [Make a table of contents](#make-a-table-of-contents); [Update the index or the contents](#update-the-index-or-the-contents)
+- Copies, number of: [Print on paper](#print-on-paper)
+- Copying text: [Move and copy text](#move-and-copy-text)
+- Correcting text: [Type and correct text](#type-and-correct-text); [Undo a mistake](#undo-a-mistake)
+- Counting words: [Count words](#count-words)
+- Crash: [After a crash or a power cut](#after-a-crash-or-a-power-cut)
+- Cursor, moving: [Move through the text](#move-through-the-text)
+- Cutting: [Move and copy text](#move-and-copy-text)
+
+**D**
+
+- Daisywheel printer: [Print on paper](#print-on-paper)
+- Date in an annotation: [Annotations](#annotations)
+- Decimal tab stops: [Set tab stops](#set-tab-stops)
+- Deleting text: [Type and correct text](#type-and-correct-text); [Replace text](#replace-text)
+- Disk missing: [If a disk is missing](#if-a-disk-is-missing)
+- Disk protected or full: [What a message means](#what-a-message-means)
+- .DOC files: [Open a document](#open-a-document); [Save a document](#save-a-document)
+- Double spacing: [Space between lines and paragraphs](#space-between-lines-and-paragraphs)
+- Double underline: [Bold, italic and underline](#bold-italic-and-underline)
+- Draft view: [Choose Draft or Layout view](#choose-draft-or-layout-view)
+
+**E**
+
+- Entry in the index: [Make an index](#make-an-index)
+- ep.ini: [The settings file](#the-settings-file)
+- Error messages: [What a message means](#what-a-message-means)
+- Exit: [Leave the program](#leave-the-program)
+
+**F**
+
+- Facing pages: [Paper and margins](#paper-and-margins)
+- Files, inserting: [Insert another file](#insert-another-file)
+- Files, opening: [Open a document](#open-a-document)
+- Files, saving: [Save a document](#save-a-document)
+- Finding text: [Find text](#find-text)
+- First line indent: [Indent a paragraph](#indent-a-paragraph)
+- Fonts: [Font and size](#font-and-size); [Choose a printer](#choose-a-printer)
+- Footers: [Headers and footers](#headers-and-footers)
+- Footnotes: [Footnotes](#footnotes); [Go to a page or a note](#go-to-a-page-or-a-note)
+- Frames: [Put a paragraph in a frame](#put-a-paragraph-in-a-frame)
+
+**G**
+
+- Going to a place: [Go to a page or a note](#go-to-a-page-or-a-note)
+- Gutter: [Paper and margins](#paper-and-margins)
+
+**H**
+
+- Hanging indent: [Indent a paragraph](#indent-a-paragraph)
+- Headers: [Headers and footers](#headers-and-footers)
+- Headings: [Make a table of contents](#make-a-table-of-contents); [Keep lines together](#keep-lines-together); [What styles are](#what-styles-are)
+- Help: [Get help](#get-help)
+- Hidden text: [Hide text](#hide-text); [Choose what the screen shows](#choose-what-the-screen-shows)
+
+**I**
+
+- IBM PC letters: [Print on paper](#print-on-paper)
+- Inches: [Type measurements](#type-measurements)
+- Indents: [Indent a paragraph](#indent-a-paragraph)
+- Index: [Make an index](#make-an-index); [Update the index or the contents](#update-the-index-or-the-contents)
+- Initials: [Annotations](#annotations)
+- Italic: [Bold, italic and underline](#bold-italic-and-underline)
+
+**J**
+
+- Joining documents: [Insert another file](#insert-another-file)
+- Justified text: [Align text](#align-text)
+
+**K**
+
+- Keeping lines together: [Keep lines together](#keep-lines-together)
+- Keys, list of: [All keys](#all-keys)
+
+**L**
+
+- Layout view: [Choose Draft or Layout view](#choose-draft-or-layout-view)
+- Leaders in tabs: [Set tab stops](#set-tab-stops)
+- Leaving the program: [Leave the program](#leave-the-program)
+- Letter, writing a: [Write your first letter](#write-your-first-letter)
+- Limitations of a file: [If the program warns about a file](#if-the-program-warns-about-a-file)
+- Line breaks: [Lines that end as on paper](#lines-that-end-as-on-paper)
+- Line numbers: [Number the lines](#number-the-lines); [Choose what the screen shows](#choose-what-the-screen-shows)
+- Line spacing: [Space between lines and paragraphs](#space-between-lines-and-paragraphs)
+- Lines around text: [Borders and shading](#borders-and-shading)
+- Linux: [Real pages in a Linux terminal](#real-pages-in-a-linux-terminal)
+- Lists with numbers: [Indent a paragraph](#indent-a-paragraph)
+- LPT port: [Print on paper](#print-on-paper)
+
+**M**
+
+- Margins: [Paper and margins](#paper-and-margins)
+- Measurements: [Type measurements](#type-measurements)
+- Memory: [What a message means](#what-a-message-means)
+- Menus: [Use the menus](#use-the-menus); [All commands](#all-commands)
+- Messages: [What a message means](#what-a-message-means)
+- Mirror margins: [Paper and margins](#paper-and-margins)
+- Mouse: [All mouse actions](#all-mouse-actions); [Choose what the screen shows](#choose-what-the-screen-shows)
+- Moving text: [Move and copy text](#move-and-copy-text)
+
+**N**
+
+- New document: [Open a document](#open-a-document)
+- New page: [Begin a new page](#begin-a-new-page)
+- Normal style sheet: [What styles are](#what-styles-are); [Save a style sheet](#save-a-style-sheet)
+- Notes: [Footnotes](#footnotes); [Annotations](#annotations)
+- Numbering lines: [Number the lines](#number-the-lines)
+- Numbering pages: [Number the pages](#number-the-pages)
+
+**O**
+
+- Opening a document: [Open a document](#open-a-document)
+
+**P**
+
+- Page breaks: [Begin a new page](#begin-a-new-page); [Keep lines together](#keep-lines-together)
+- Page numbers: [Number the pages](#number-the-pages)
+- Page size: [Paper and margins](#paper-and-margins)
+- Pages, counting: [Count words](#count-words)
+- Paper size: [Paper and margins](#paper-and-margins)
+- Paragraph marks: [Choose what the screen shows](#choose-what-the-screen-shows)
+- Paragraphs: [Align text](#align-text); [Indent a paragraph](#indent-a-paragraph); [Space between lines and paragraphs](#space-between-lines-and-paragraphs)
+- Pasting: [Move and copy text](#move-and-copy-text)
+- PDF: [Save as PDF](#save-as-pdf); [Choose a printer](#choose-a-printer)
+- Pictures: [Pictures](#pictures); [Real pages in a Linux terminal](#real-pages-in-a-linux-terminal)
+- Plain text: [Save as plain text](#save-as-plain-text); [Print on paper](#print-on-paper)
+- Points: [Type measurements](#type-measurements); [Font and size](#font-and-size)
+- Position of a paragraph: [Put a paragraph in a frame](#put-a-paragraph-in-a-frame)
+- Power cut: [After a crash or a power cut](#after-a-crash-or-a-power-cut)
+- Preferences: [Choose what the screen shows](#choose-what-the-screen-shows); [The settings file](#the-settings-file)
+- Preview: [See the printed pages](#see-the-printed-pages)
+- Printer Setup: [Choose a printer](#choose-a-printer)
+- Printer, serial: [Set up a serial printer](#set-up-a-serial-printer)
+- Printing: [Print on paper](#print-on-paper); [Save as PDF](#save-as-pdf); [If the printer doesn't print](#if-the-printer-doesnt-print)
+
+**Q**
+
+- Question marks in a text: [If the program warns about a file](#if-the-program-warns-about-a-file)
+- Quitting: [Leave the program](#leave-the-program)
+
+**R**
+
+- Raspberry Pi: [Real pages in a Linux terminal](#real-pages-in-a-linux-terminal)
+- Recording a style: [Make a style from your text](#make-a-style-from-your-text)
+- Redo: [Undo a mistake](#undo-a-mistake)
+- Remarks: [Annotations](#annotations); [Hide text](#hide-text)
+- Replacing text: [Replace text](#replace-text)
+- Ribbon: [What is on the screen](#what-is-on-the-screen); [Font and size](#font-and-size)
+- Right alignment: [Align text](#align-text)
+- Roman numerals: [Number the pages](#number-the-pages)
+- Ruler: [Set tabs on the ruler](#set-tabs-on-the-ruler)
+
+**S**
+
+- Saving: [Save a document](#save-a-document); [Save as plain text](#save-as-plain-text); [Save as PDF](#save-as-pdf)
+- Screen, parts of the: [What is on the screen](#what-is-on-the-screen); [Choose what the screen shows](#choose-what-the-screen-shows)
+- Scrolling: [Move through the text](#move-through-the-text)
+- Searching: [Find text](#find-text)
+- Sections: [Divide a document into sections](#divide-a-document-into-sections)
+- Selecting: [Select text](#select-text)
+- Serial printer: [Set up a serial printer](#set-up-a-serial-printer)
+- Settings: [Choose what the screen shows](#choose-what-the-screen-shows); [The settings file](#the-settings-file)
+- Shading: [Borders and shading](#borders-and-shading)
+- Sixel: [Real pages in a Linux terminal](#real-pages-in-a-linux-terminal)
+- Size of letters: [Font and size](#font-and-size)
+- Small capitals: [Other looks for letters](#other-looks-for-letters)
+- Space between paragraphs: [Space between lines and paragraphs](#space-between-lines-and-paragraphs)
+- Spelling: [What isn't there yet](#what-isnt-there-yet)
+- Splash screen: [Choose what the screen shows](#choose-what-the-screen-shows)
+- Starting with a document: [Open a document](#open-a-document)
+- Status bar: [What is on the screen](#what-is-on-the-screen)
+- Strikethrough: [Bold, italic and underline](#bold-italic-and-underline)
+- Style sheets: [Attach another style sheet](#attach-another-style-sheet); [Save a style sheet](#save-a-style-sheet)
+- Styles: [What styles are](#what-styles-are); [Apply a style](#apply-a-style); [Make a style from your text](#make-a-style-from-your-text); [Change or delete a style](#change-or-delete-a-style)
+- Subscript and superscript: [Other looks for letters](#other-looks-for-letters)
+
+**T**
+
+- Table of contents: [Make a table of contents](#make-a-table-of-contents); [Update the index or the contents](#update-the-index-or-the-contents)
+- Tabs: [Set tab stops](#set-tab-stops); [Set tabs on the ruler](#set-tabs-on-the-ruler)
+- Temporary files: [After a crash or a power cut](#after-a-crash-or-a-power-cut)
+- Text files: [Save as plain text](#save-as-plain-text); [Open a document](#open-a-document)
+- TTY: [Choose a printer](#choose-a-printer); [Print on paper](#print-on-paper)
+- Typing: [Type and correct text](#type-and-correct-text)
+
+**U**
+
+- Underline: [Bold, italic and underline](#bold-italic-and-underline); [Print on paper](#print-on-paper)
+- Undo: [Undo a mistake](#undo-a-mistake)
+- Unknown font: [Font and size](#font-and-size)
+
+**V**
+
+- View, changing the: [Choose Draft or Layout view](#choose-draft-or-layout-view)
+
+**W**
+
+- Wheel: [All mouse actions](#all-mouse-actions)
+- Whole words, finding: [Find text](#find-text)
+- Windows: [The settings file](#the-settings-file)
+- Word count: [Count words](#count-words)
+- Word for DOS files: [Open a document](#open-a-document); [If the program warns about a file](#if-the-program-warns-about-a-file)
+- Wrapping of lines: [Type and correct text](#type-and-correct-text); [Lines that end as on paper](#lines-that-end-as-on-paper)
+
+**X**
+
+- XON/XOFF: [Set up a serial printer](#set-up-a-serial-printer)

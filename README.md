@@ -7,7 +7,7 @@ saves Word for DOS (`.DOC`) documents and plain text.
 
 **[User's manual](docs/manual.md)** · **[Example documents](demos)** · **[Changes](CHANGELOG.md)** · **[What is planned](https://github.com/users/ZeroBaud/projects/5)**
 
-> Version 0.6.5. On paper it prints only plain text yet, and only on DOS, but it saves the pages as PDF.
+> Version 0.7.0. On paper it prints only plain text yet, and only on DOS, but it saves the pages as PDF.
 
 ## What it does
 
@@ -33,7 +33,7 @@ Still to come: printing with the printer's own fonts, and to today's printers. C
 
 | System | Needs |
 |---|---|
-| MS-DOS | A 386 or newer with a VGA card and 640 KB of memory. A mouse is optional. Copy `EP.EXE` and you are done; the folders `printers` and `fonts` beside it add more fonts and the pictures in Print Preview |
+| MS-DOS | A 386 or newer with a VGA card and 640 KB of memory. A mouse is optional. `EP.EXE` works by itself; beside it, the folders `printers` and `fonts` add more fonts and the pictures in Print Preview, and `ep.hlp` is the manual in the Help menu |
 | Linux | A terminal of at least 80 columns by 25 rows. It works over SSH too. Print Preview shows real pages only in [some terminals](docs/manual.md#real-pages-in-a-linux-terminal), such as foot; others show them as text |
 | Windows | 64-bit Windows 10 or 11. It has a window of its own, and Print Preview shows real pages |
 
@@ -104,7 +104,7 @@ Press **Alt** and a letter to open a menu, or **F10**. **Esc** goes back. The bo
 | Ctrl+F, F3 | Search, find next |
 | Ctrl+O, Ctrl+S, Ctrl+Q | Open, save, exit |
 
-The [manual](docs/manual.md) has the rest, from a first letter to an index.
+**Help > Manual**, or the [manual](docs/manual.md) here, has the rest, from a first letter to an index.
 
 ## Credits
 

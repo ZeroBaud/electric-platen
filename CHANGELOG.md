@@ -2,6 +2,13 @@
 
 Newest first. Each version has a tag, such as `v0.6.0`, except 0.4.2.
 
+## 0.7.0 (2026-12-31)
+
+- **Help > Manual** shows the user's manual inside the program: contents whose chapters open in place, an index, a search, and links between
+  topics. Its text is in the file `ep.hlp`, which must stay beside the program (#78).
+- **A new manual:** a short page for each task with the steps first, and tables of all commands, keys and mouse actions.
+- On a PC without a 386 or VGA, the program now names Electric-Platen-XT, the version for older PCs.
+
 ## 0.6.5 (2026-12-30)
 
 - **A Windows version,** for 64-bit Windows 10 and 11: a window of its own that can have any size, real pages in Print Preview, and text shared

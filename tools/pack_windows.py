@@ -16,19 +16,24 @@ whole zip file into a folder of your own, such as Documents, and start
 EP.EXE there. Windows may warn that it doesn't know the publisher, as the
 program isn't signed. Then choose "More info" and "Run anyway".
 
-Keep the folders printers and fonts beside EP.EXE. Your settings are in
+Keep ep.hlp and the folders printers and fonts beside EP.EXE. Your settings are in
 ep.ini, also beside it. To remove the program, delete its folder.
 
 It can save the pages as PDF, but doesn't print to Windows printers yet.
 Keep a copy of documents that matter to you.
 
-manual.txt is the user's manual. The folder demos has examples to open.
+Help > Manual shows the manual; manual.txt is the same as a text. The folder demos has examples to open.
 
 This program is free software under the GNU General Public License,
 version 3 or later (COPYING.txt), with an added term (NOTICE.txt).
 Source code: https://github.com/ZeroBaud/electric-platen
 Problems and wishes: https://github.com/ZeroBaud/electric-platen/issues
 '''
+
+
+def without_links(text):
+    """The manual as plain text: only the words of its links, and no remarks."""
+    return re.sub(r'\[([^][]*)\]\(#[^)]*\)', r'\1', re.sub(r'<!--.*?-->\n*', '', text))
 
 
 def windows_text(text):
@@ -42,8 +47,10 @@ def main():
     build = re.search(r'BUILD_NUMBER "(\d+)"', Path('src/build_number.h').read_text()).group(1)
     files = {'README.txt': windows_text(README.format(version=version, build=build))}
     for name, source in (('manual.txt', 'docs/manual.md'), ('COPYING.txt', 'COPYING'), ('NOTICE.txt', 'NOTICE')):
-        files[name] = windows_text(Path(source).read_text(encoding='utf-8'))
+        text = Path(source).read_text(encoding='utf-8')
+        files[name] = windows_text(without_links(text) if name == 'manual.txt' else text)
     files['EP.EXE'] = (program / 'EP.EXE').read_bytes()
+    files['ep.hlp'] = Path('build/bin/windows/ep.hlp').read_bytes()
     # From the sources, not from the program's folder: whoever tried the program there may have left files.
     for pattern in ('printers/*.epf', 'fonts/*', 'demos/*'):
         for path in Path().glob(pattern):

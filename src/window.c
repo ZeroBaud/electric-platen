@@ -3,6 +3,7 @@
 #include "window.h"
 #include "format_box.h"
 #include "key_help.h"
+#include "manual_view.h"
 #include "layout_view.h"
 #include "paragraph_boxes.h"
 #include "memory.h"
@@ -1186,6 +1187,12 @@ static uint32_t use_command(Window *window, int command) {
         const Backdrop backdrop = window_backdrop(window);
         key_help_show(&backdrop);
         redraw_all(window);
+    }
+    if (command == COMMAND_MANUAL) {
+        const int is_shown = manual_show();
+        if (!resize_window(window)) forget_rows(window);
+        redraw_all(window);
+        if (!is_shown) window->message = "The manual can't be read: the file ep.hlp must be beside the program.";
     }
     if (command == COMMAND_ABOUT) { about_show(); redraw_all(window); }
     if (command == COMMAND_PREFERENCES) hidden_preferences(window);
