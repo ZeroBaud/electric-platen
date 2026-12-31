@@ -10,12 +10,13 @@ import random
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import tempfile
 import time
 
 CORE = 'scan utf8 memory store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files settings view_settings view_file colors color_math color_file folder_linux edit hidden_text search insert picture_file entries'.split()
-WINDOW = 'mouse dialog drop_list file_commands lines sheets layout_view pages lists menu box form_fields printer font_lists format_box paragraph_boxes section_boxes ruler_tabs insert_boxes list_boxes insert_commands style_commands style_boxes style_forms color_box preferences start_screen key_help bars page_paint window window_mouse search_commands go_to go_to_pages preview text_preview graphic_preview graphic_linux preview_options pdf_command print_command serial_box hidden_view word_count progress'.split()
+WINDOW = 'mouse dialog drop_list file_commands lines sheets layout_view pages lists menu box form_fields printer font_lists format_box paragraph_boxes section_boxes ruler_tabs insert_boxes list_boxes insert_commands style_commands style_boxes style_forms color_box preferences start_screen key_help manual_view bars page_paint window window_mouse search_commands go_to go_to_pages preview text_preview graphic_preview graphic_linux preview_options pdf_command print_command serial_box hidden_view word_count progress'.split()
 PRINT = 'paper_lines screen_lines print_pages page_list print_strokes picture_image letter_shapes page_image pdf_file output_file text_pages'.split()
 WINDOWS_FLAGS = '-std=c99 -D_XOPEN_SOURCE=700 -Wall -Wextra -Wno-stringop-truncation -Werror -O1 -g'.split()  # Its compiler has no sanitizers.
 WINDOWS_LIBRARIES = '-static -lshell32 -luser32 -lgdi32'.split()
@@ -315,6 +316,29 @@ def window_check(work, path, seed, *keys):
     run([work / 'window_check', path, seed, *keys])
 
 
+def check_manual(work):
+    """The file for Help > Manual must hold every word of the manual, and the manual's list of contents must be complete."""
+    run([work / 'make_help', 'docs/manual.md', work / 'ep.hlp'], env=dict(os.environ, ASAN_OPTIONS='detect_leaks=0'))
+    data = (work / 'ep.hlp').read_bytes()
+    _, lines, topics, _ = struct.unpack_from('<HHHH', data)
+    shown = data[8 + topics * 64 + (lines + 1) * 4:].decode()
+    # Between two remarks stands what the program leaves out: first the contents, then topics that are only in the file.
+    pieces = re.split(r'<!--.*?-->', re.sub(r'```.*?```', '', Path('docs/manual.md').read_text(encoding='utf-8'), flags=re.S))
+    contents, written = pieces[1], ''.join(pieces[2::2])
+    headings = re.findall(r'(?m)^(##+) (.+)', ''.join(pieces[2:]))
+    expected = ['%s- [%s](#%s)' % ('  ' * (len(level) - 2), title, re.sub(r'[^\w\- ]', '', title.lower()).replace(' ', '-'))
+                for level, title in headings]
+    listed = re.findall(r'(?m)^ *- .+', contents)
+    if listed != expected:
+        raise RuntimeError('The contents in docs/manual.md differ from its headings: %s' % sorted(set(listed) ^ set(expected))[:4])
+    shown = re.sub('\3..([^\3]*)\3', r'\1', shown)
+    letters = re.sub(r'[^A-Za-z0-9]', '', shown)
+    words = set(re.findall(r'[A-Za-z0-9]+', re.sub(r'\]\(#.*?\)', '', written)))
+    missing = [word for word in words if word not in letters]
+    if missing or len(re.findall(r'(?m)^##+ ', written)) != topics:
+        raise RuntimeError('Help > Manual lacks %s, or has another number of topics.' % missing[:5])
+
+
 def main():
     """Build once, schedule all independent checks, and return one reliable status."""
     global on_windows, CORE, WINDOW
@@ -398,6 +422,9 @@ def main():
                           [objects['src', part] for part in ('color_math', 'colors', 'memory', 'color_file', 'settings', 'view_file', 'view_settings') + (('files_windows',) if on_windows else ())])))
             tasks.append((link_program, (compiler, 'tests/shapes_check.c', work / 'shapes_check', ['src/line_shapes.c'])))
             tasks.append((link_program, (compiler, 'tests/progress_check.c', work / 'progress_check', ['src/progress.c'])))
+            tasks.append((link_program, (compiler, 'tests/manual_check.c', work / 'manual_check',
+                          core + [objects['src', part] for part in ('manual_view', 'dialog', 'mouse')])))
+            tasks.append((link_program, (compiler, 'tools/make_help.c', work / 'make_help', [])))
             tasks.append((link_program, (compiler, 'tests/clipboard_check.c', work / 'clipboard_check', core + ['src/clipboard.c'])))
             if on_windows:
                 tasks.append((link_program, (compiler, 'tests/files_check.c', work / 'files_check', core)))
@@ -407,7 +434,8 @@ def main():
             _, failed = pool_run(pool, tasks)
             if failed:
                 return 1
-            tasks = [(expect_same, (work / 'shapes_check', [])), (expect_same, (work / 'progress_check', [])), (expect_same, (work / 'breaks_check', [])), (expect_same, (work / 'hidden_check', [work])), (expect_same, (work / 'clipboard_check', ['tests/samples/old-demos/NEWSLET.DOC']))]
+            check_manual(work)
+            tasks = [(expect_same, (work / 'shapes_check', [])), (expect_same, (work / 'progress_check', [])), (expect_same, (work / 'breaks_check', [])), (expect_same, (work / 'hidden_check', [work])), (expect_same, (work / 'manual_check', [work / 'ep.hlp', work / 'damaged.hlp'])), (expect_same, (work / 'clipboard_check', ['tests/samples/old-demos/NEWSLET.DOC']))]
             for path in ('demos/TERMPAPR.DOC', 'demos/HANDBOOK.DOC', 'tests/samples/old-demos/REPORT.DOC',
                          'tests/samples/old-demos/SHOPBOOK.DOC', '--rules'):
                 tasks.append((expect_same, (work / 'notes_check', [path])))

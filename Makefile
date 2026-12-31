@@ -1,6 +1,6 @@
 # Electric Platen in C: Linux by default, real-mode 16-bit MS-DOS with Open Watcom.
 # The finished programs go to build/bin/linux, build/bin/dos and build/bin/windows, each with what it needs; the rest is in build/parts.
-PARTS = mouse dialog file_box drop_list file_commands utf8 memory scan store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files style_commands style_forms style_boxes edit hidden_text hidden_view lines paper_lines screen_lines sheets layout_view print_pages page_list print_strokes picture_image letter_shapes page_image preview text_preview graphic_preview preview_options pdf_file pdf_command output_file text_pages print_command serial_box pages colors view_settings view_file color_math color_file color_box preferences word_count progress menu box form_fields printer settings font_lists format_box paragraph_boxes section_boxes ruler_tabs insert insert_boxes insert_commands picture_file entries lists list_boxes bars page_paint window window_mouse search search_commands go_to go_to_pages start_screen key_help main
+PARTS = mouse dialog file_box drop_list file_commands utf8 memory scan store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files style_commands style_forms style_boxes edit hidden_text hidden_view lines paper_lines screen_lines sheets layout_view print_pages page_list print_strokes picture_image letter_shapes page_image preview text_preview graphic_preview preview_options pdf_file pdf_command output_file text_pages print_command serial_box pages colors view_settings view_file color_math color_file color_box preferences word_count progress menu box form_fields printer settings font_lists format_box paragraph_boxes section_boxes ruler_tabs insert insert_boxes insert_commands picture_file entries lists list_boxes bars page_paint window window_mouse search search_commands go_to go_to_pages start_screen key_help manual_view main
 HEADERS = $(wildcard src/*.h)
 PRINTERS = $(wildcard printers/*.epf)
 FONTS = $(wildcard fonts/*)
@@ -27,7 +27,7 @@ LOADED_7 = style_forms
 LOADED_8 = format_box paragraph_boxes section_boxes
 LOADED_9 = insert insert_boxes insert_commands picture_file
 LOADED_10 = entries lists list_boxes
-LOADED_11 = start_screen key_help
+LOADED_11 = start_screen key_help manual_view
 LOADED_12 = window_mouse ruler_tabs
 LOADED_13 = search search_commands
 LOADED_14 = settings view_file color_math color_file color_box preferences preview_options
@@ -55,8 +55,8 @@ $(ANY_PC:%=build/parts/dos/%.obj): DOS_FLAGS += -0
 # Constants in these overlays belong to their loaded code segment, never DGROUP.
 $(LOADED_14:%=build/parts/dos/%.obj): DOS_FLAGS += -zc
 $(BESIDE_6:%=build/parts/dos/%.obj): DOS_FLAGS += -zc
-# Only its own group sees the constants of this one.
-build/parts/dos/text_pages.obj: DOS_FLAGS += -zc
+# Only their own groups see the constants of these.
+build/parts/dos/text_pages.obj build/parts/dos/manual_view.obj: DOS_FLAGS += -zc
 # These always stay in memory, and so do their constants, but they needn't be in DGROUP. The Print box is one of them, because its
 # texts must outlast the drawing of the document behind it.
 build/parts/dos/progress.obj build/parts/dos/print_command.obj build/parts/dos/serial_box.obj: DOS_FLAGS += -zc
@@ -75,7 +75,7 @@ WINDOWS_OBJECTS = $(PARTS:%=build/parts/windows/%.o) $(patsubst %,build/parts/wi
 # This compiler warns of names that strncpy() cuts on purpose.
 WINDOWS_FLAGS = -std=c99 -Wall -Wextra -Wno-stringop-truncation
 
-all: build/bin/linux/ep $(PRINTERS:%=build/bin/linux/%) $(FONTS:%=build/bin/linux/%)
+all: build/bin/linux/ep build/bin/linux/ep.hlp $(PRINTERS:%=build/bin/linux/%) $(FONTS:%=build/bin/linux/%)
 
 build/bin/linux/ep: $(LINUX_OBJECTS)
 	@mkdir -p $(@D)
@@ -85,7 +85,16 @@ build/parts/linux/%.o: src/%.c $(HEADERS) src/color_schemes.inc
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(LINUX_FLAGS) $(CFLAGS) -c $< -o $@
 
-dos: build/bin/dos/EP.EXE $(PRINTERS:%=build/bin/dos/%) $(PRINTERS:%.epf=build/bin/dos/%.epw) $(FONTS:%=build/bin/dos/%)
+dos: build/bin/dos/EP.EXE build/bin/dos/ep.hlp $(PRINTERS:%=build/bin/dos/%) $(PRINTERS:%.epf=build/bin/dos/%.epw) $(FONTS:%=build/bin/dos/%)
+
+# The manual for Help > Manual, with its lines already broken: a slow PC then only shows them.
+build/bin/%/ep.hlp: docs/manual.md build/parts/linux/make_help
+	@mkdir -p $(@D)
+	build/parts/linux/make_help $< $@
+
+build/parts/linux/make_help: tools/make_help.c src/manual_view.h
+	@mkdir -p $(@D)
+	$(CC) $(LINUX_FLAGS) $(CFLAGS) $< -o $@
 
 # The program looks for them beside itself.
 build/bin/linux/printers/%: printers/%
@@ -116,7 +125,7 @@ build/parts/dos/%.obj: src/%.c $(HEADERS) src/color_schemes.inc
 	INCLUDE=$(WATCOM)/h $(WCC) $(DOS_FLAGS) -fo=$@ $<
 
 # MinGW-w64, for 64-bit Windows. Everything but Windows itself is linked into the program.
-windows: build/bin/windows/EP.EXE $(PRINTERS:%=build/bin/windows/%) $(FONTS:%=build/bin/windows/%)
+windows: build/bin/windows/EP.EXE build/bin/windows/ep.hlp $(PRINTERS:%=build/bin/windows/%) $(FONTS:%=build/bin/windows/%)
 
 build/bin/windows/EP.EXE: $(WINDOWS_OBJECTS) build/parts/windows/icon.o
 	@mkdir -p $(@D)

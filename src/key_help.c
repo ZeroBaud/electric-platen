@@ -55,7 +55,7 @@ static void draw_side(int row, int column, const KeyLine *lines) {
 void key_help_show(const Backdrop *backdrop) {
     static const char *const buttons[] = {"Close"};
     static const char menus[] = "Esc or F10 opens the menus. The marked letter chooses a command.";
-    static const char manual[] = "The manual explains everything.";
+    static const char manual[] = "Help > Manual explains everything.";
     for (;;) {
         int rows, columns, top, left, control, action;
         uint32_t key;

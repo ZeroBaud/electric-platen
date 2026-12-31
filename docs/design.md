@@ -173,6 +173,7 @@ together with some of the first.
 | `printer` `paper_lines` `print_pages` `print_strokes` `page_list` | The pages as they print |
 | `hidden_text` `hidden_view` `screen_lines` | The screen without hidden text; `screen_lines` is a second copy of `paper_lines`, so DOS can load it together with `layout_view` |
 | `go_to` `go_to_pages` `word_count` | Go To and Word Count |
+| `start_screen` `key_help` `manual_view` | The start screen, and the Help menu. `tools/make_help.c` makes the manual's file, `ep.hlp`, from `docs/manual.md` when the program is built: its lines are broken there and its links looked up, so that a slow PC only has to show them. The program reads the lines on the screen, and all of them only for a search. In `docs/manual.md` each `###` heading becomes a page of its own; the contents and the index there are written by hand, and `make check` tells if a heading is missing in the contents or a link leads nowhere |
 | `*_preview` `page_image` `letter_shapes` `picture_*` `pdf_*` | Print Preview and PDF |
 | `print_command` `text_pages` `output_file` | The Print box and plain text for a printer |
 | `port_dos` `port_none` | Printer ports |
@@ -490,7 +491,6 @@ The order isn't settled. The largest open part is printing on paper. Numbers are
 - Several documents open at once, and Close ([#26](https://github.com/ZeroBaud/electric-platen/issues/26)).
 - Spelling ([#19](https://github.com/ZeroBaud/electric-platen/issues/19)).
 - Reveal Codes, as WordPerfect had ([#23](https://github.com/ZeroBaud/electric-platen/issues/23)).
-- The manual in the Help menu ([#78](https://github.com/ZeroBaud/electric-platen/issues/78)).
 - Shortcut keys that can be changed ([#24](https://github.com/ZeroBaud/electric-platen/issues/24)).
 - Templates for new documents ([#62](https://github.com/ZeroBaud/electric-platen/issues/62)): our own files, made from publishers' rules, not copies of their templates.
 - Citations and a bibliography ([#61](https://github.com/ZeroBaud/electric-platen/issues/61)). How a Word 5.5 file keeps the sources is still to be decided.

@@ -13,6 +13,7 @@ const char *printer_begin(const char *program);
 void printer_end(void);                        /* Gives the memory back. */
 const char *printer_name(void);
 const char *printer_file(void);                /* For printer_choose(); empty for the built-in TTY. */
+void printer_beside(const char *name, char *path, size_t room); /* The path of what lies beside the folder "printers": beside the program. */
 void printer_font_folder(char *path, size_t room); /* Where the shapes of letters are: "fonts" beside the folder "printers". */
 int printer_font_count(void);
 int printer_font(int place, const char **name); /* The number that Word stores for the font at a place in the list. */

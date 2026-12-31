@@ -602,14 +602,16 @@ const char *printer_name(void) { return chosen.count ? chosen.name : "TTY"; }
 
 const char *printer_file(void) { return chosen_file; }
 
-void printer_font_folder(char *path, size_t room) {
+void printer_beside(const char *name, char *path, size_t room) {
     size_t length = printer_folder ? strlen(printer_folder) : 0;
     if (length) --length; /* The separator at its end. */
     while (length && printer_folder[length - 1] != '/' && printer_folder[length - 1] != '\\' && printer_folder[length - 1] != ':') --length;
-    if (length + 6 > room) length = 0;
+    if (length + strlen(name) + 1 > room) length = 0;
     if (length) memcpy(path, printer_folder, length);
-    strcpy(path + length, "fonts");
+    strcpy(path + length, name);
 }
+
+void printer_font_folder(char *path, size_t room) { printer_beside("fonts", path, room); }
 
 int printer_font_count(void) { return chosen.count ? chosen.count : 1; }
 
