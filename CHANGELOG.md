@@ -2,6 +2,15 @@
 
 Newest first. Each version has a tag, such as `v0.6.0`, except 0.4.2.
 
+## 0.9.1 (2027-01-01)
+
+- **Prints on today's printers** on Linux and Windows (#31): File > Print lists your printers, the usual one first. With PDF chosen in Printer Setup the
+  pages come with fonts, shading and pictures. Tried on Windows with Microsoft Print to PDF; not on paper yet.
+- The Print box says in a sentence how it will print. On Linux and Windows it shows the settings for plain text only when it will print that.
+- **Spelling is much faster** on old PCs. On an emulated 386, checking a document of 24 pages takes 4.4 seconds instead of 20.7, and suggestions come
+  in less than 0.2 seconds instead of about 2.3, without the time of the disk.
+- For those who want to add a printer: a guide and a test page.
+
 ## 0.9.0 (2026-12-31)
 
 - **Spelling** (Utilities > Spelling, F7), in American English: finds unknown words, wrong capitals and words that stand twice, from the cursor on or in

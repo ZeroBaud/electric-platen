@@ -19,7 +19,7 @@ program isn't signed. Then choose "More info" and "Run anyway".
 Keep ep.hlp and the folders printers, fonts and words beside EP.EXE. Your settings are in
 ep.ini, also beside it. To remove the program, delete its folder.
 
-It can save the pages as PDF, but doesn't print to Windows printers yet.
+It prints to your Windows printers, and can save the pages as PDF.
 Keep a copy of documents that matter to you.
 
 Help > Manual shows the manual; manual.txt is the same as a text. The folder demos has examples to open.
@@ -44,7 +44,7 @@ def windows_text(text):
 def main():
     program, output = Path(sys.argv[1]), Path(sys.argv[2])
     version = re.search(r'PROGRAM_VERSION "Version ([^"]+)"', Path('src/start_screen.h').read_text()).group(1)
-    build = re.search(r'BUILD_NUMBER "(\d+)"', Path('src/build_number.h').read_text()).group(1)
+    build = re.search(r'BUILD_NUMBER "(\w+)"', Path('src/build_number.h').read_text()).group(1)
     files = {'README.txt': windows_text(README.format(version=version, build=build))}
     for name, source in (('manual.txt', 'docs/manual.md'), ('COPYING.txt', 'COPYING'), ('NOTICE.txt', 'NOTICE')):
         text = Path(source).read_text(encoding='utf-8')

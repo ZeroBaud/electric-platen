@@ -7,7 +7,7 @@ saves Word for DOS (`.DOC`) documents and plain text.
 
 **[User's manual](docs/manual.md)** · **[Example documents](demos)** · **[Changes](CHANGELOG.md)** · **[What is planned](https://github.com/users/ZeroBaud/projects/5)**
 
-> Version 0.9.0. On DOS it prints with the printer's own fonts on a Tandy DMP-133, and plain text on others. On Linux and Windows it prints on today's printers too. It saves the pages as PDF everywhere.
+> Version 0.9.1. On DOS it prints with the printer's own fonts on a Tandy DMP-133, and plain text on others. On Linux and Windows it prints on today's printers too. It saves the pages as PDF everywhere.
 
 ## What it does
 
