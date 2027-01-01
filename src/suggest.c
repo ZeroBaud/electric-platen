@@ -1,14 +1,43 @@
 /* Finds nearby spellings with one sequential walk and a few exact seeks. */
 #include "suggest.h"
 #include "memory.h"
+#include <stddef.h>
 #include <string.h>
+#ifdef __WATCOMC__
+#include <i86.h>
+#endif
 
 /* Costs leave room for common spellings to outrank slightly cheaper rare ones. */
 enum { EDIT_COST = 100, GAP_COST = 90, APOSTROPHE_COST = 60, DOUBLE_COST = 55, SWAP_COST = 60, RARE_COST = 90, FIRST_COST = 60, INFINITE_COST = 30000 };
 
+/* For the quick search: one row for each letter of a word of the list. A Reach in it says which beginnings of the typed word the letters so far
+   can stand for: bit 0 is the one of `number` - 2 letters, bit 4 that of `number` + 2. Others are too far away for two mistakes. */
+typedef struct {
+    uint8_t same_as[0x60];       /* By the letter's bits 0x5F: a Reach of the places where the typed word has that letter. */
+    uint8_t with[3];             /* The Reach with no, one and two mistakes, each holding the one before. */
+    uint8_t same;                /* same_as[] of this row's letter. */
+    uint8_t columns[3];          /* The Reach of all that there is, for one and two mistakes. 0 for more mistakes than allowed. */
+    uint8_t whole;               /* The bit of the whole typed word, or 0. */
+    uint8_t letter, number;      /* `letter` has bit 7 set if it is the word's last one. */
+} Row;
+
+/* The assembly below knows these places. `rows` has one more at the end, without columns, where any word stops. */
+typedef struct {
+    uint16_t end;                /* Where the block ends, as an offset on DOS. */
+    uint8_t flags, lowest;       /* The record's first byte; the fewest letters that a word kept since `lowest` was set. */
+    Row rows[LONGEST_WORD + 2];
+    uint16_t found;              /* On DOS: the offset of the found word's last row, or 0. */
+} Search;
+#ifdef __WATCOMC__
+/* Fails to compile if the places in the assembly are wrong. */
+typedef char RightPlaces[sizeof(Row) == 0x6A && offsetof(Row, with) == 0x60 && offsetof(Row, whole) == 0x67 && offsetof(Row, number) == 0x69 &&
+    offsetof(Search, rows) == 4 && offsetof(Search, found) == 0xAC8 ? 1 : -1];
+#endif
+
 /* All sizable scratch space belongs to one call and is released before returning. */
 typedef struct {
     uint16_t rows[LONGEST_WORD + 1][LONGEST_WORD + 1][3];
+    Search search;
     unsigned scores[MOST_SUGGESTIONS];
     uint8_t forms[MOST_SUGGESTIONS];
     uint32_t masks[MOST_SUGGESTIONS];
@@ -18,7 +47,7 @@ typedef struct {
     Words *words;
     Suggestions *out;
     int (*must_stop)(void);
-    unsigned length, limit, depth, blocked, capital, all_capitals, stopped;
+    unsigned length, limit, scored, capital, all_capitals, stopped;
     unsigned offered_form, left_form, left_rare;
     uint32_t offered_mask, left_mask;
 } SuggestWork;
@@ -113,12 +142,6 @@ static void offer_word(SuggestWork *work, const WordWalk *walk, unsigned cost, u
     offer(work, score);
 }
 
-/* Lowers one comparison cell without overflowing an unreachable cost. */
-static void lower_cost(uint16_t *cell, unsigned before, unsigned added) {
-    unsigned cost = before + added;
-    if (cost < *cell) *cell = (uint16_t)cost;
-}
-
 /* Starts the edit table with deletion-only ways to reach an empty candidate. */
 static void start_rows(SuggestWork *work) {
     unsigned column, edits;
@@ -132,69 +155,303 @@ static void start_rows(SuggestWork *work) {
             work->rows[0][column][column] = (uint16_t)cost;
         }
     }
+    for (column = 0; column <= LONGEST_WORD; ++column) {
+        Row *const row = &work->search.rows[column];
+        unsigned bit, mask = 0;
+        for (bit = 0; bit < 5; ++bit) {
+            if (column + bit >= 2 && column + bit - 2 <= work->length) mask |= 1u << bit;
+            if (column + bit == work->length + 2) row->whole = (uint8_t)(1u << bit);
+            /* Here the typed word's letter number column + bit - 2, counted from 1. */
+            if (column + bit >= 3 && column + bit - 3 < work->length) row->same_as[work->small[column + bit - 3] & 0x5F] |= (uint8_t)(1u << bit);
+        }
+        row->columns[1] = (uint8_t)mask;
+        row->columns[2] = (uint8_t)(work->limit == 2 ? mask : 0);
+        row->number = (uint8_t)column;
+    }
+    work->search.rows[LONGEST_WORD + 1].number = LONGEST_WORD + 1;
+    work->search.rows[0].with[0] = 4;
+    work->search.rows[0].with[1] = 12 & work->search.rows[0].columns[1];
+    work->search.rows[0].with[2] = 28 & work->search.rows[0].columns[2];
 }
 
-/* Extends one prefix row, keeping separate costs for zero, one and two mistakes. */
-static int extend_row(SuggestWork *work, unsigned row) {
-    unsigned column, edits, reachable = 0;
-    const char *candidate = work->walk.letters, *typed = work->small;
-    for (column = 0; column <= work->length; ++column) {
-        for (edits = 0; edits <= work->limit; ++edits) {
-            uint16_t *cell = &work->rows[row][column][edits];
-            *cell = INFINITE_COST;
-            if (column && candidate[row - 1] == typed[column - 1])
-                lower_cost(cell, work->rows[row - 1][column - 1][edits], 0);
-            if (edits) {
-                unsigned insertion = candidate[row - 1] == '\'' ? APOSTROPHE_COST :
-                    row > 1 && candidate[row - 1] == candidate[row - 2] ? DOUBLE_COST : GAP_COST;
-                unsigned deletion = column && typed[column - 1] == '\'' ? APOSTROPHE_COST :
-                    column > 1 && typed[column - 1] == typed[column - 2] ? DOUBLE_COST : GAP_COST;
-                lower_cost(cell, work->rows[row - 1][column][edits - 1], insertion);
-                if (column) {
-                    lower_cost(cell, work->rows[row][column - 1][edits - 1], deletion);
-                    if (candidate[row - 1] != typed[column - 1])
-                        lower_cost(cell, work->rows[row - 1][column - 1][edits - 1], EDIT_COST);
-                }
-                if (row > 1 && column > 1 && candidate[row - 1] == typed[column - 2] && candidate[row - 2] == typed[column - 1])
-                    lower_cost(cell, work->rows[row - 2][column - 2][edits - 1], SWAP_COST);
+/* Goes through a block from `place` on to the next word that the typed one can stand for with the mistakes allowed: exactly those to which
+   extend_row() gives a cost, but far quicker. Each letter's row comes from the two before it: the same letter keeps a bit where it is, and so
+   does a wrong one with one mistake more; one too many moves it down, one too few up, and a swapped pair comes from two rows before. Where
+   nothing is left, all words that begin like this are passed. Returns the place behind the word's letters, with `*found` its last row, or the
+   place of the end, with NULL. More than WORDS_BLOCK: the block is damaged. */
+#ifdef __WATCOMC__
+extern unsigned search_quickly(const uint8_t __far *from, Search __far *search);
+/* DS:DI is the row, DS:BP the Search, ES:SI the record. Row: with 60h, same 63h, columns 64h, whole 67h, letter 68h,
+   number 69h, its size 6Ah. */
+#pragma aux search_quickly = \
+    "push ds" \
+    "push bp" \
+    "mov ds, dx" \
+    "mov bp, di" \
+    "cld" \
+    "jmp short record" \
+    "capitals: mov al, ds:[bp+2]" \
+    "and al, 30h" \
+    "cmp al, 30h" \
+    "jne record" \
+    "add si, 3" \
+    "record: cmp si, ds:[bp]" \
+    "jae no_more" \
+    "lods byte ptr es:[si]" \
+    "cmp al, 0FFh" \
+    "jne is_record" \
+    "dec si" \
+    "no_more: jmp none" \
+    "is_record: mov ds:[bp+2], al" \
+    "test al, al" \
+    "js capitals" /* Another form of a word that isn't near. */ \
+    "and al, 15" \
+    "cmp al, ds:[bp+3]" \
+    "jae kept" \
+    "mov ds:[bp+3], al" \
+    "kept: mov ah, 6Ah" \
+    "mul ah" \
+    "add ax, bp" \
+    "add ax, 4" \
+    "mov di, ax" \
+    "xor bh, bh" \
+    "letter: lods byte ptr es:[si]" \
+    "mov dh, al" \
+    "mov bl, al" \
+    "and bl, 5Fh" \
+    "add di, 6Ah" \
+    "mov [di+68h], al" \
+    "mov ch, [di+bx]" \
+    "mov [di+63h], ch" \
+    "mov dl, ch" \
+    "shl dl, 1" \
+    "mov al, [di-7]" \
+    "shr al, 1" \
+    "and dl, al" /* Where a swapped pair ends; 0 in the first row. */ \
+    "mov al, [di-0Ah]" \
+    "mov bl, al" \
+    "and bl, ch" \
+    "mov [di+60h], bl" \
+    "mov ah, al" \
+    "shr al, 1" \
+    "or al, ah" \
+    "shl bl, 1" \
+    "or al, bl" \
+    "mov cl, [di-9]" \
+    "mov ah, cl" \
+    "and ah, ch" \
+    "or al, ah" \
+    "test dl, dl" \
+    "je single" \
+    "mov ah, [di-74h]" \
+    "and ah, dl" \
+    "or al, ah" \
+    "single: and al, [di+65h]" \
+    "mov [di+61h], al" \
+    "mov bl, al" \
+    "shl al, 1" \
+    "or al, cl" \
+    "shr cl, 1" \
+    "or al, cl" \
+    "mov ah, [di-8]" \
+    "and ah, ch" \
+    "or al, ah" \
+    "test dl, dl" \
+    "je double" \
+    "mov ah, [di-73h]" \
+    "and ah, dl" \
+    "or al, ah" \
+    "double: and al, [di+66h]" \
+    "mov [di+62h], al" \
+    "or al, bl" \
+    "je dead" \
+    "test dh, dh" \
+    "js at_end" \
+    "jmp letter" \
+    "at_end:" \
+    "test al, [di+67h]" \
+    "jne done" \
+    "jmp capitals" \
+    "dead: mov dl, [di+69h]" \
+    "mov ah, ds:[bp+2]" \
+    "test dh, dh" \
+    "js passed" \
+    "pass: lods byte ptr es:[si]" \
+    "test al, al" \
+    "jns pass" \
+    "passed: and ah, 30h" \
+    "cmp ah, 30h" \
+    "jne following" \
+    "add si, 3" \
+    "following: cmp si, ds:[bp]" \
+    "jae none" \
+    "lods byte ptr es:[si]" \
+    "mov ah, al" \
+    "cmp al, 0FFh" \
+    "je none_back" \
+    "test al, al" \
+    "js passed" \
+    "and al, 15" \
+    "cmp al, dl" \
+    "jae pass" \
+    "dec si" \
+    "jmp record" \
+    "none_back: dec si" \
+    "none: xor di, di" \
+    "done: mov ds:[bp+0AC8h], di" \
+    "pop bp" \
+    "pop ds" \
+    __parm [__es __si] [__dx __di] __value [__si] __modify __exact [__ax __bx __cx __dx __si __di];
+
+static unsigned search_block(Search *search, const uint8_t *page, unsigned place, Row **found) {
+    const unsigned start = FP_OFF(page);
+    unsigned behind;
+    search->end = (uint16_t)(start + WORDS_BLOCK);
+    behind = search_quickly(page + place, search);
+    *found = search->found ? (Row *)MK_FP(FP_SEG(search), search->found) : NULL;
+    return behind - start;
+}
+#else
+static unsigned search_block(Search *search, const uint8_t *page, unsigned place, Row **found) {
+    unsigned dead = 0; /* Words that share this many letters with the last one are passed. 0: none. */
+    *found = NULL;
+    while (place < WORDS_BLOCK && page[place] != WORD_END) {
+        const unsigned flags = page[place++];
+        if (!(flags & WORD_AGAIN)) {
+            if (dead && (flags & 15) >= dead) {
+                do if (place >= WORDS_BLOCK) return WORDS_BLOCK + 1; while (!(page[place++] & 0x80));
+            } else {
+                Row *row = &search->rows[flags & 15];
+                unsigned now = 0;
+                dead = 0;
+                search->flags = (uint8_t)flags;
+                if ((flags & 15) < search->lowest) search->lowest = (uint8_t)(flags & 15);
+                do {
+                    const Row *const before = row++;
+                    unsigned number, swapped;
+                    if (place >= WORDS_BLOCK) return WORDS_BLOCK + 1;
+                    row->letter = page[place++];
+                    row->same = row->same_as[row->letter & 0x5F];
+                    swapped = (row->same << 1) & (before->same >> 1); /* Where a swapped pair ends; 0 in the first row. */
+                    row->with[0] = before->with[0] & row->same;
+                    for (number = 1; number <= 2; ++number) {
+                        const unsigned old = before->with[number - 1];
+                        now = old | (old >> 1) | (row->with[number - 1] << 1) | (before->with[number] & row->same);
+                        if (swapped) now |= row[-2].with[number - 1] & swapped;
+                        row->with[number] = (uint8_t)(now & row->columns[number]);
+                    }
+                    now = row->with[1] | row->with[2];
+                } while (now && !(row->letter & 0x80));
+                if (!now) {
+                    dead = row->number;
+                    if (!(row->letter & 0x80)) do if (place >= WORDS_BLOCK) return WORDS_BLOCK + 1; while (!(page[place++] & 0x80));
+                } else if (now & row->whole) { *found = row; return place; }
             }
-            if (*cell < INFINITE_COST) reachable = 1;
         }
+        if ((flags & 0x30) == FORM_MIXED << 4) place += 3;
     }
-    return reachable != 0;
+    return place;
+}
+#endif
+
+/* Lowers a cost. A macro, because it is in the innermost loop. */
+#define LOWER(cost, before, added) { const unsigned sum = (before) + (added); if (sum < (cost)) (cost) = sum; }
+
+/* Extends one prefix row, keeping separate costs for zero, one and two mistakes. With `limit` mistakes a beginning of `row` letters can only
+   stand for one that is at most `limit` letters longer or shorter, so only those columns count; the one on each side is made unreachable. */
+static void extend_row(SuggestWork *work, unsigned row) {
+    enum { CELLS = 3 };
+    const unsigned limit = work->limit;
+    const char *const candidate = work->walk.letters, *const typed = work->small;
+    const char letter = candidate[row - 1], letter_before = row > 1 ? candidate[row - 2] : 0;
+    const unsigned insertion = letter == '\'' ? APOSTROPHE_COST : letter == letter_before ? DOUBLE_COST : GAP_COST;
+    unsigned column = row > limit ? row - limit : 0, last = row + limit, edits;
+    uint16_t *cell = work->rows[row][column];
+    const uint16_t *above = work->rows[row - 1][column]; /* The same column, one letter less of the candidate. */
+    const uint16_t *two_above = row > 1 ? work->rows[row - 2][column] : NULL;
+    if (column) for (edits = 0; edits <= limit; ++edits) cell[(int)edits - CELLS] = INFINITE_COST;
+    if (last > work->length) last = work->length;
+    else if (last < work->length) for (edits = 0; edits <= limit; ++edits) work->rows[row][last + 1][edits] = INFINITE_COST;
+    for (; column <= last; ++column) {
+        const char wanted = column ? typed[column - 1] : 0, wanted_before = column > 1 ? typed[column - 2] : 0;
+        const unsigned deletion = wanted == '\'' ? APOSTROPHE_COST : wanted == wanted_before ? DOUBLE_COST : GAP_COST;
+        const int is_swap = two_above && wanted_before && letter == wanted_before && letter_before == wanted;
+        for (edits = 0; edits <= limit; ++edits) {
+            unsigned cost = column && letter == wanted ? above[(int)edits - CELLS] : INFINITE_COST;
+            if (edits) {
+                LOWER(cost, above[edits - 1], insertion)
+                if (column) {
+                    LOWER(cost, cell[(int)edits - 1 - CELLS], deletion)
+                    if (letter != wanted) LOWER(cost, above[(int)edits - 1 - CELLS], EDIT_COST)
+                }
+                if (is_swap) LOWER(cost, two_above[(int)edits - 1 - 2 * CELLS], SWAP_COST)
+            }
+            if (cost > INFINITE_COST) cost = INFINITE_COST;
+            cell[edits] = (uint16_t)cost;
+        }
+        cell += CELLS;
+        above += CELLS;
+        if (two_above) two_above += CELLS;
+    }
 }
 
-/* Walks one initial, retaining shared rows and abandoning impossible prefix branches. */
-static int walk_initial(SuggestWork *work) {
-    unsigned records = 0;
-    int result;
-    start_rows(work);
-    words_begin(work->words, &work->walk, work->small, 1);
-    while ((result = words_next(work->words, &work->walk)) > 0) {
-        unsigned row, best = INFINITE_COST, edits, length = work->walk.length;
-        if (work->walk.letters[0] != work->small[0]) break;
-        if (!(records++ & 63) && stopped(work)) break;
-        if (work->depth > work->walk.shared) work->depth = work->walk.shared;
-        if (work->blocked > work->walk.shared) work->blocked = 0;
-        if (length + work->limit < work->length || length > work->length + work->limit) continue;
-        /* An impossible shared row also rules out every extension of that prefix. */
-        if (work->blocked) continue;
-        for (row = work->depth + 1; row <= length; ++row) {
-            work->depth = row;
-            if (!extend_row(work, row)) { work->blocked = row; break; }
-        }
-        if (row <= length) continue;
-        for (edits = 0; edits <= work->limit; ++edits)
-            if (work->rows[length][work->length][edits] < best) best = work->rows[length][work->length][edits];
+/* Offers a word that the quick search found, with its cost, and its other forms, whose records follow. Returns the place behind them, or 0 for a
+   damaged block. */
+static unsigned offer_found(SuggestWork *work, const uint8_t *page, unsigned place, const Row *last) {
+    const unsigned length = last->number;
+    unsigned flags = work->search.flags, edits, number, best = INFINITE_COST;
+    for (number = 0; number < length; ++number) work->walk.letters[number] = (char)(work->search.rows[number + 1].letter & 0x7F);
+    work->walk.letters[length] = 0;
+    work->walk.length = (uint8_t)length;
+    if (work->scored > work->search.lowest) work->scored = work->search.lowest;
+    while (work->scored < length) extend_row(work, ++work->scored);
+    work->search.lowest = LONGEST_WORD;
+    for (edits = 0; edits <= work->limit; ++edits)
+        if (work->rows[length][work->length][edits] < best) best = work->rows[length][work->length][edits];
+    for (;;) {
+        const unsigned capitals = place;
+        if ((flags & 0x30) == FORM_MIXED << 4) place += 3;
+        if (place > WORDS_BLOCK || words_details(&work->walk, flags, page + capitals) < 0) return 0;
         if (best < INFINITE_COST) offer_word(work, &work->walk, best, 0);
+        if (place == WORDS_BLOCK || page[place] == WORD_END || !(page[place] & WORD_AGAIN)) return place;
+        flags = page[place++];
     }
-    return result < 0 ? result : 1;
+}
+
+/* Searches all words with the typed one's first letter. */
+static int walk_initial(SuggestWork *work) {
+    start_rows(work);
+    work->search.lowest = LONGEST_WORD;
+    words_begin(work->words, &work->walk, work->small, 1);
+    for (;;) {
+        const uint8_t *page;
+        unsigned place;
+        int result;
+        if (stopped(work)) return 1;
+        result = words_block(work->words, &work->walk, &page);
+        if (result <= 0) return result < 0 ? WORD_UNREADABLE : 1;
+        place = work->walk.place;
+        if (!place && (page[1] & 0x7F) > (unsigned char)work->small[0]) return 1; /* A block's first word is all there. */
+        while (place < WORDS_BLOCK) {
+            Row *found;
+            place = search_block(&work->search, page, place, &found);
+            if (place > WORDS_BLOCK) return WORD_UNREADABLE;
+            if (!found) break;
+            if ((work->search.rows[1].letter & 0x7F) != work->small[0]) return 1;
+            place = offer_found(work, page, place, found);
+            if (!place) return WORD_UNREADABLE;
+        }
+        ++work->walk.block;
+        work->walk.place = 0;
+    }
 }
 
 /* Visits only exact forms at a seek target, optionally remembering the first part of a split. */
 static int exact_probe(SuggestWork *work, unsigned cost, int save_left) {
     int result, found = 0;
     if (stopped(work)) return 0;
+    result = words_find(work->words, work->probe, strlen(work->probe)); /* Quicker, and nearly all of them aren't there. */
+    if (result == WORD_UNREADABLE || result == WORD_UNKNOWN) return result;
     words_begin(work->words, &work->exact, work->probe, strlen(work->probe));
     while ((result = words_next(work->words, &work->exact)) > 0) {
         if (strcmp(work->probe, work->exact.letters)) break;
