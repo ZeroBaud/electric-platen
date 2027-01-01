@@ -324,6 +324,24 @@ def measure(work):
     run([work / 'measure', 'tests/samples/old-demos/REPORT.DOC', work / 'measured.DOC', '8'])
 
 
+def printer_test_page(work):
+    """Check the measurement job's boundaries and reject a printer without codes."""
+    output = work / 'printer-test.prn'
+    run(['python3', 'tools/printer_test_page.py', 'printers/dmp133.epf', output])
+    codes = {}
+    for line in Path('printers/dmp133.epf').read_text().splitlines():
+        words = shlex.split(line, comments=True)
+        if words and words[0] in ('begin', 'finish'):
+            codes[words[0]] = bytes(map(int, words[1:]))
+    data = output.read_bytes()
+    if not data.startswith(codes['begin']) or not data.endswith(codes['finish']) or data.split(b'\r\f')[0].count(b'\n') > 60:
+        raise RuntimeError('Printer test page has wrong boundaries or too many lines')
+    refused = work / 'tty-test.prn'
+    result = run(['python3', 'tools/printer_test_page.py', 'printers/tty.epf', refused], allowed=(1,))
+    if len(result.stdout.splitlines()) != 1 or refused.exists():
+        raise RuntimeError('Printer test page did not refuse TTY cleanly')
+
+
 def window_check(work, path, seed, *keys):
     """Run the random-key screen check, whose status includes its own assertions."""
     run([work / 'window_check', path, seed, *keys])
@@ -498,6 +516,7 @@ def main():
                     tasks.append((pdf, (work, number, path, False)))
             tasks += [(text_file, (work, number, data, saved)) for number, (data, saved) in enumerate(text_cases())]
             tasks.append((measure, (work,)))
+            tasks.append((printer_test_page, (work,)))
             if on_windows:
                 tasks.append((expect_same, (work / 'files_check', [work / 'files'])))
             else:

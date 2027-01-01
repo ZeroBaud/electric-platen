@@ -1,6 +1,7 @@
 # Printer descriptions
 
 Fonts and letter widths, and for some printers the [codes](#codes) that print with them.
+To make one for your own printer, follow the guide [Add your own printer](../docs/add-a-printer.md).
 One `.epf` text file per printer, with `#` comments:
 
 ```
