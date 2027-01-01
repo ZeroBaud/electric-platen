@@ -29,9 +29,10 @@ typedef struct {
 struct Spelling {
     Words *list;
     Reading *reading;
-    uint32_t *cache; /* The hashes of words found known lately, each in the slot that it gives itself; 0 is an empty one. */
+    uint32_t *cache; /* The hashes of words found known lately, each in the slot that it gives itself or the one beside that; 0 is an empty one. */
     char *own, *ignored, *changes, *path;
     size_t own_size, ignored_size, changes_size;
+    uint8_t own_initials[32]; /* 1 for each first letter of an own word, by its last five bits. Most words of a text needn't be compared. */
     uint32_t examined, lookups;
 };
 
@@ -122,6 +123,7 @@ static int own_insert(Spelling *spelling, const char *plain, const char *written
     memmove(spelling->own + place + extra, spelling->own + place, spelling->own_size - place);
     strcpy(spelling->own + place, written);
     spelling->own_size += extra;
+    spelling->own_initials[plain[0] & 31] = 1;
     return 1;
 }
 
@@ -220,13 +222,11 @@ static void reading_begin(Reading *reading, const Document *document) {
     }
 }
 
-/* Reads copied stretches; dictionary accesses can never invalidate these bytes. */
-static int read_byte(Reading *reading, uint32_t place) {
+/* Gives the byte of a place that isn't at hand, and copies those around it. Dictionary accesses can never invalidate the copies. */
+static int fetch_byte(Reading *reading, uint32_t place) {
     unsigned available;
     const uint8_t *bytes;
     if (place >= reading->reader.document->length) return -1;
-    if (reading->count && place >= reading->from && place - reading->from < reading->count)
-        return reading->bytes[(unsigned)(place - reading->from)];
     reading->from = place / READ_ROOM * READ_ROOM;
     bytes = text_run(&reading->reader, reading->from, &available);
     if (!bytes) { reading->failed = 1; reading->count = 0; return -1; }
@@ -240,6 +240,19 @@ static int read_byte(Reading *reading, uint32_t place) {
         memcpy(reading->bytes, bytes, available); reading->count = available;
     }
     return reading->bytes[(unsigned)(place - reading->from)];
+}
+
+/* Gives the byte of a place, or -1. */
+static int read_byte(Reading *reading, uint32_t place) {
+    const uint32_t at = place - reading->from; /* Huge for a place before the copied ones. */
+    return at < reading->count ? reading->bytes[(unsigned)at] : fetch_byte(reading, place);
+}
+
+/* The bytes from `place` on that are already at hand, and in `count` how many. They stay good until another place is read. */
+static const uint8_t *at_hand(const Reading *reading, uint32_t place, unsigned *count) {
+    const uint32_t at = place - reading->from;
+    *count = at < reading->count ? reading->count - (unsigned)at : 0;
+    return reading->bytes + (*count ? (unsigned)at : 0);
 }
 
 /* Gives a character kind, including a safe sentinel at the document ends. */
@@ -340,11 +353,18 @@ static int own_find(const Spelling *spelling, const char *word) {
     int found = WORD_UNKNOWN;
     char lowered[LONGEST_WORD + 1];
     size_t letter;
+    if (!spelling->own_initials[word[0] & 31]) return found;
     for (letter = 0; word[letter]; ++letter) lowered[letter] = (char)small_letter(word[letter]);
     lowered[letter] = 0;
     while (place < spelling->own_size) {
         char stored[LONGEST_WORD + 1], small[LONGEST_WORD + 1];
         size_t number;
+        /* One of the first two letters is different for nearly all of them. Letters with an accent are left to normalize(). */
+        const char *const own = spelling->own + place;
+        if (!((own[0] | (own[0] ? own[1] : 0)) & 0x80) && (((own[0] ^ word[0]) | (own[0] && own[1] && word[1] ? own[1] ^ word[1] : 0)) & 31)) {
+            place += strlen(own) + 1;
+            continue;
+        }
         normalize(spelling->own + place, stored);
         if (own_matches(stored, word)) return WORD_KNOWN;
         for (number = 0; stored[number]; ++number) small[number] = (char)small_letter(stored[number]);
@@ -353,6 +373,12 @@ static int own_find(const Spelling *spelling, const char *word) {
         place += strlen(spelling->own + place) + 1;
     }
     return found;
+}
+
+/* Puts a known word's hash into its slot, and what was there into the one beside it. */
+static void remember(Spelling *spelling, unsigned slot, uint32_t hash) {
+    if (spelling->cache[slot]) spelling->cache[slot ^ 1] = spelling->cache[slot];
+    spelling->cache[slot] = hash;
 }
 
 /* Looks a word up in the cache before touching the disk list. An unknown word passes for a known one only if its 32-bit hash is
@@ -366,11 +392,17 @@ static int find_word(Spelling *spelling, const char *word) {
     if (!hash) hash = 1;
     slot = (unsigned)(hash % CACHE_SLOTS);
     if (spelling->cache[slot] == hash) return WORD_KNOWN;
+    /* Two words that share a slot can stay there together: the older one is moved next to it. */
+    if (spelling->cache[slot ^ 1] == hash) {
+        spelling->cache[slot ^ 1] = spelling->cache[slot];
+        spelling->cache[slot] = hash;
+        return WORD_KNOWN;
+    }
     own = own_find(spelling, word);
-    if (own == WORD_KNOWN) { spelling->cache[slot] = hash; return own; }
+    if (own == WORD_KNOWN) { remember(spelling, slot, hash); return own; }
     ++spelling->lookups;
     result = words_find(spelling->list, word, strlen(word));
-    if (result == WORD_KNOWN) spelling->cache[slot] = hash;
+    if (result == WORD_KNOWN) remember(spelling, slot, hash);
     if (result == WORD_UNKNOWN && own == WORD_WRONG_CAPITALS) result = own;
     return result;
 }
@@ -434,8 +466,9 @@ static int walk_next(Spelling *spelling, const Document *document, uint32_t *pla
             candidates = 0;
             if (must_stop && must_stop()) { *place = cursor; return SPELLING_STOPPED; }
         }
-        while (cursor < until && kind_at(reading, cursor) != LETTER && kind_at(reading, cursor) != UNFOLDABLE &&
-               kind_at(reading, cursor) != DIGIT) {
+        while (cursor < until) {
+            const int kind = kind_at(reading, cursor);
+            if (kind == LETTER || kind == UNFOLDABLE || kind == DIGIT) break;
             if (reading->failed) { *place = cursor; return SPELLING_READ_ERROR; }
             ++cursor;
             if (++since_poll >= 4096) {
@@ -445,8 +478,18 @@ static int walk_next(Spelling *spelling, const Document *document, uint32_t *pla
         }
         if (cursor == until) break;
         start = cursor;
-        while (cursor < until && continues(reading, cursor)) {
-            int byte = read_byte(reading, cursor), kind = byte < 0 ? OTHER : reading->kinds[byte];
+        for (;;) {
+            /* Plain letters, which are nearly all of them, in one go. */
+            unsigned count, used = 0;
+            const uint8_t *bytes = at_hand(reading, cursor, &count);
+            int byte, kind;
+            if (count > until - cursor) count = (unsigned)(until - cursor);
+            if (count > LONGEST_WORD - length) count = LONGEST_WORD - length;
+            while (used < count && reading->kinds[bytes[used]] == LETTER) word->letters[length++] = (char)reading->plain[bytes[used++]];
+            cursor += used; since_poll += used;
+            if (cursor >= until || !continues(reading, cursor)) break;
+            byte = read_byte(reading, cursor);
+            kind = byte < 0 ? OTHER : reading->kinds[byte];
             if (kind != SOFT) {
                 if (kind == UNFOLDABLE || kind == DIGIT || length == LONGEST_WORD) invalid = 1;
                 if (length < LONGEST_WORD) word->letters[length++] = (char)(kind == APOSTROPHE ? '\'' : reading->plain[byte]);

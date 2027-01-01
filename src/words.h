@@ -48,12 +48,17 @@ typedef struct {
     uint8_t length, shared;         /* `shared`: how many first letters are the same as those of the word given before. 0 for the first. */
     uint8_t form, is_common;
     uint32_t capitals;              /* A bit for each capital letter, for every form. */
-    /* For words_next() only. */
-    uint16_t block, place;
+    uint16_t block, place;          /* Where the next record is. For words_next(), and for searches with words_block(). */
 } WordWalk;
 
 /* Starts at the first word that isn't before `start` (small letters, which may be just the beginning of a word). */
 void words_begin(Words *words, WordWalk *walk, const char *start, size_t length);
 /* The next record. 1, or 0 at the end, or WORD_UNREADABLE. A word in another form comes as a record of its own, with all letters shared. */
 int words_next(Words *words, WordWalk *walk);
+/* For a quicker search of one's own: gives the whole block that a walk is in, with the next record at `place`. The page is good until the store is
+   used again. To go on, set `place` to 0 and add 1 to `block`. 1, or 0 behind the last block, or WORD_UNREADABLE. */
+int words_block(Words *words, WordWalk *walk, const uint8_t **page);
+/* Fills in `form`, `is_common` and `capitals` from a record's first byte and, for FORM_MIXED, the 3 bytes behind its letters, when `letters` and
+   `length` are known. Returns 1, or WORD_UNREADABLE. */
+int words_details(WordWalk *walk, unsigned flags, const uint8_t *capitals);
 #endif
