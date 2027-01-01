@@ -1,7 +1,7 @@
 # Tandy DMP-133, catalog 26-2815, in its own mode ("Tandy" codes, DP mode), not the IBM mode.
 # Switches: 1 off (Tandy codes), 2 on (CR alone), 3 on (LF alone), 5 off (no skip at the fold), 7 on (IBM letters), 8 off (DP mode).
 # Codes: Radio Shack Faxback 4286, "DMP-133 Control Codes", 1993; the page follows each code. All bytes are decimal.
-# "Paper" means tested on a real DMP-133: 1 to 3 on 2026-12-19 and 20, 4 to 6 on 2026-12-31. "Manual" means not tested.
+# "Paper" means tested on a real DMP-133: 1 to 3 on 2026-12-19 and 20, 4 to 7 on 2026-12-31. "Manual" means not tested.
 # The font numbers are our own choice: which numbers Word's own driver uses isn't known.
 ep-printer-fonts 1
 name "Tandy DMP133"
@@ -44,14 +44,17 @@ look lowered 27 83 1 end 27 88
 # Condensed ignores the code for bold (p. 2, paper 4). Printed twice it looks bold (paper 4).
 twice 2
 
-# The head goes to a place from the left edge, in sixtieths of an inch while Pica is on (p. 1, paper 4). The other fonts have other steps (paper 5);
-# those of the wide ones weren't measured. Each time the head is placed the printer prints what it has so far (seen on paper 2026-12-31), so spaces are used where they can be.
+# The head goes to a place from the left edge, in sixtieths of an inch while Pica is on (p. 1, paper 4). The other fonts have other steps (paper 5;
+# the wide ones paper 7). Each time the head is placed the printer prints what it has so far (seen on paper 2026-12-31), so spaces are used where they can be.
 place 0 60 27 16 high low
 place-step 1 72
 place-step 2 120
 place-step 3 120
 place-step 4 144
-# The height of the lines that follow, in 144ths of an inch (p. 3; 18 and 24: paper 1, others: manual).
+place-step 5 60
+place-step 6 72
+place-step 7 120
+# The height of the lines that follow, in 144ths of an inch (p. 3; 18, 24 and 36: paper 1 and 7, others: manual).
 line-height 144 27 64 low
 
 # Where the printer begins: 1/2 inch from the paper's left edge (measured on paper 4), and at its very top, both in 1440ths of an inch. So the

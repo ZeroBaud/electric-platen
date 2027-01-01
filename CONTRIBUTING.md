@@ -15,6 +15,10 @@ A small document that shows the problem helps most. Issues are public, so take p
 **Reports from a real DOS PC are especially useful**
 ([#17](https://github.com/ZeroBaud/electric-platen/issues/17)): so far it has run on one, a 486DX2/66.
 
+## Add your printer
+
+This needs no programming, only the printer and its manual: [the guide](docs/add-a-printer.md) goes through it.
+
 ## Build and check
 
 The [README](README.md#build-it-yourself) says how to build. Before you send a change:

@@ -24,7 +24,7 @@ Do you have old Word for DOS files? Electric Platen opens, edits and saves Word 
 - **Checks your spelling** in American English and offers corrections. You can add words of your own.
 - **Handles long documents:** a book of 165 pages is no trouble on an old 386 with 640 KB of memory.
 - **Shows the printed pages** in Print Preview, with real letters and pictures where the screen can, and **saves them as a PDF file.**
-- **Prints with the printer's own fonts** on a Tandy DMP-133, the first printer it knows.
+- **Prints with the printer's own fonts** on a Tandy DMP-133, the first printer it knows. You can [add your own](docs/add-a-printer.md).
 - **Prints plain text,** which almost any older printer takes: to a parallel or serial port on DOS, or to a file.
 
 ![The same newsletter in Print Preview, with its picture](docs/pictures/preview.png)

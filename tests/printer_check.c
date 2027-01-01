@@ -291,7 +291,7 @@ static void command_parameter(int byte) {
         looks = (looks & ~(RAISED_INK | LOWERED_INK)) | (byte ? LOWERED_INK : RAISED_INK); break;
     case 64: require(byte > 0, "zero line height"); line_height = byte; break;
     case 16:
-        require(step_twips[font] && !wide, "absolute place in a font whose steps were not measured");
+        require(!wide || font == 0 || font == 1 || font == 3, "absolute place in a font whose steps were not measured");
         require(!looks, "absolute place with looks on");
         if (parameter == 1) { high_byte = byte; parameter = 2; return; }
         across = ((int32_t)high_byte * 256 + byte) * step_twips[font]; break;
