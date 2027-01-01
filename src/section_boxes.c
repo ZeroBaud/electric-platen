@@ -56,7 +56,7 @@ static SectionDraft *section_draft(Editor *editor, uint32_t cursor, uint32_t fro
 int section_box(const Backdrop *backdrop, Editor *editor, uint32_t cursor, uint32_t from, uint32_t to) {
     static const char *const labels[] = { "&Start section", "Co&lumns", "S&pace between", "S&tart at", "&Number style", "N&umber lines", "&Restart", "Count &by", "&Distance from text", "Pl&ace notes at" };
     SectionDraft *draft = section_draft(editor, cursor, from, to, 0);
-    BoxExtras extras = { NULL, 0, NULL, section_changed, section_accept, NULL };
+    BoxExtras extras = { NULL, 0, NULL, section_changed, section_accept, NULL, 0 };
     int field, result = EDIT_NOTHING;
     if (!draft) return EDIT_NO_ROOM;
     extras.context = draft;
@@ -82,7 +82,7 @@ int section_box(const Backdrop *backdrop, Editor *editor, uint32_t cursor, uint3
 int margins_box(const Backdrop *backdrop, Editor *editor, uint32_t cursor, uint32_t from, uint32_t to) {
     static const char *const labels[] = { "&Paper", "&Width", "&Height", "&Top", "&Bottom", "&Left", "&Right", "&Gutter for binding", "&Mirror margins" };
     SectionDraft *draft = section_draft(editor, cursor, from, to, 1);
-    BoxExtras extras = { NULL, 0, NULL, margins_changed, section_accept, NULL };
+    BoxExtras extras = { NULL, 0, NULL, margins_changed, section_accept, NULL, 0 };
     int field, paper, result = EDIT_NOTHING;
     if (!draft) return EDIT_NO_ROOM;
     extras.context = draft;

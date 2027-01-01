@@ -873,7 +873,7 @@ Over SSH, the terminal in front of you is the one that counts. Without such a te
 
 Choose File > Printer Setup and a printer. This decides which fonts there are and how wide their letters are, and so where lines and pages end.
 
-- **PDF** has Courier, Helvetica and Times. The program starts with it.
+- **PDF** has Courier, Helvetica and Times. The program starts with it. Keep it for today's printers on Windows and Linux.
 - **Tandy DMP133** is Radio Shack's dot-matrix printer DMP-133, with its own Pica, Elite, Condensed and near letter quality (NLQ) fonts. See [Print on a Tandy DMP-133](#print-on-a-tandy-dmp-133).
 - **TTY** is a plain printer with letters of one width, as on a typewriter. Choose it to see where the lines end when you [print on paper](#print-on-paper).
 
@@ -888,20 +888,20 @@ Switch it off if you would rather have all lines within the margins. With TTY it
 1. Choose File > Save as PDF.
 2. Accept the name, or type another, and press Enter.
 
-Use this to print on today's printers: open the PDF file and print it from there. It has fonts, borders and pictures.
+The file has fonts, borders and pictures. On Windows and Linux you can also [print](#print-on-paper) such pages directly. From DOS, take the PDF file to another computer and print it there.
 
 If it takes longer than a second, a box shows how far it is and about how long is left. Esc stops it, and no file is left behind. This doesn't save the document itself.
 
 ### Print on paper
 
-File > Print uses the printer's own fonts if you chose one that has them, such as the [Tandy DMP-133](#print-on-a-tandy-dmp-133). With PDF or TTY it prints plain text, which almost any older printer can do, without fonts. Shading and pictures are always left out. On DOS it goes to a printer at a parallel or serial port. On Windows and Linux it goes to a file; for a printer there, [save as PDF](#save-as-pdf).
+File > Print uses the printer's own fonts if you chose one that has them, such as the [Tandy DMP-133](#print-on-a-tandy-dmp-133). On Windows and Linux, with PDF chosen in [Printer Setup](#choose-a-printer), it prints with fonts, shading and pictures on today's printers. Otherwise it prints plain text, which almost any older printer can do, without fonts, shading and pictures.
 
 1. Choose File > Print.
-2. Set Where to: LPT1 to LPT3, COM1 to COM4, or File.
+2. Set Where to. On DOS it lists the ports, LPT1 to LPT3 and COM1 to COM4. On Windows and Linux it lists your printers, the usual one first. The last choice is File.
 3. Choose the number of copies and the pages: All, This page, or From and To.
 4. Press Enter.
 
-The next two only appear for plain text:
+The line at the bottom of the box says how it will print. The next two are only for plain text, and the box shows them only when it will print that:
 
 **Letters:** Plain ASCII works on every printer, and prints `e` for `é`. IBM PC keeps accents and lines, if your printer has these letters.
 
@@ -954,9 +954,11 @@ If wrong letters come out, or none, one of these is wrong. The program remembers
 - **It stops in the middle:** the program waits and goes on where it was. Esc gives up.
 - **It goes on after Esc:** it prints what is in its own memory. The program offers to push out the paper.
 - **Nothing comes out at a serial port:** with XON/XOFF the program can't tell whether the printer is on, and what is sent to a printer that is off is lost. If the printer said "wait" and was switched off since, choose Send Anyway.
+- **A printer on Linux takes only its own codes:** it is set up without a driver, and would print pages with fonts as nonsense. Choose its kind in [Printer Setup](#choose-a-printer), or TTY for plain text.
+- **A job waits on Windows or Linux:** the system keeps it. Look at the system's own list of print jobs, also to delete it.
 - **Another program uses the port,** such as the driver of a serial mouse: you are asked before the program takes it. It gives it back afterwards.
 
-`Sent to LPT1` means that the printer took everything, not that it is on paper yet.
+`Sent to LPT1`, or to a printer's name, means that the printer or the system took everything, not that it is on paper yet.
 
 ## 11. Settings
 
@@ -1055,7 +1057,7 @@ If it was saving just then, there may be a file such as `EPSAV001.TMP` beside yo
 
 ### What isn't there yet
 
-- The fonts of printers other than the Tandy DMP-133, and printing directly to printers of Windows and Linux.
+- The own fonts of older printers other than the Tandy DMP-133.
 - Pictures in Draft and Layout view.
 - More than one document at a time.
 
@@ -1073,7 +1075,7 @@ Choose a command to read about it.
 | [Save](#save-a-document) | Saves the document |
 | [Save As](#save-as-plain-text) | Saves it under another name or as text |
 | [Save as PDF](#save-as-pdf) | Makes a PDF file |
-| [Print](#print-on-paper) | Prints plain text |
+| [Print](#print-on-paper) | Prints on paper or to a file |
 | [Print Preview](#see-the-printed-pages) | Shows the printed pages |
 | [Printer Setup](#choose-a-printer) | Chooses the printer |
 | [Exit](#leave-the-program) | Leaves the program |

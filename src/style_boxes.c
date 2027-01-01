@@ -202,7 +202,7 @@ int style_change_box(const Backdrop *backdrop, const StyleSheet *sheet, Style *s
     static const char *const character_buttons[] = { "&Letters", "C&ursor" };
     static const char *const section_buttons[] = { "&Section", "C&ursor" };
     DefinitionDraft *draft = memory_resize(NULL, sizeof *draft);
-    BoxExtras extras = { NULL, 0, definition_button, NULL, definition_accept, NULL };
+    BoxExtras extras = { NULL, 0, definition_button, NULL, definition_accept, NULL, 0 };
     char title[64], name[STYLE_NAME_ROOM];
     int accepted, kind = style_kind(style->code);
     if (!draft) { style_problem(backdrop, "Change Style", "There isn't enough memory or disk space for this."); return 0; }

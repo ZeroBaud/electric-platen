@@ -347,6 +347,8 @@ static int accept_form(BoxField *fields, int count, FormState *state, const BoxE
 /* Share focus, validation and backdrop policy while keeping the two reference key maps. */
 static int run_form(const Backdrop *backdrop, const char *title, BoxField *fields, int count,
                     const char *note, int choices, const BoxExtras *extras) {
+    const int all = count;
+    int height = 0;
     FormState state = { 0, 1, -1, 0, NULL };
     const char *labels[5];
     int number, extra = extras ? extras->count : 0, button_count = extra + 2;
@@ -360,12 +362,14 @@ static int run_form(const Backdrop *backdrop, const char *title, BoxField *field
     }
     backdrop->draw(backdrop->context);
     for (;;) {
-        FormPlace place = form_place(fields, count, state.focus, choices, extra);
+        FormPlace place = form_place(fields, count = all - (extras ? extras->hidden : 0), state.focus, choices, extra);
         uint32_t key;
         int action, old_focus, control;
         /* In a measurement form the arrows leave a check box, but open the list of a field. */
         const int is_check = state.focus < count && fields[state.focus].kind == FIELD_CHECK, moves_by_arrows = choices || is_check;
         char previous[sizeof fields[0].value];
+        if (height && height != place.height) backdrop->draw(backdrop->context); /* Some fields came or went. */
+        height = place.height;
         draw_form(title, fields, count, note, &state, place, choices, labels, button_count);
         key = control_key(&control);
         if (key == KEY_MOUSE) key = form_click(fields, count, &state, place, choices, control);

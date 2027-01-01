@@ -19,6 +19,7 @@
 #include "../src/spelling_command.h"
 #include "../src/printer.h"
 #include "../src/port.h"
+#include "../src/queue.h"
 #include "../src/edit_parts.h"
 #include "../src/properties.h"
 #include "../src/styles.h"
@@ -28,6 +29,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 enum { HEIGHT = 25, WIDTH = 80, LAYOUT_KEY = 12 };
 static long keys_wanted = 6000; /* A long document gets fewer, and no search for its words: that would take minutes. */
@@ -93,6 +95,60 @@ int port_send(int port, int byte) {
     printed[printed_count++] = (uint8_t)byte;
     return 1;
 }
+
+/* Made-up printers of Linux or Windows, so that no check can reach a real one. Most checks have none. Odd takes only its own bytes, Lost refuses. */
+static const char *const queue_names[] = {"Usual", "Odd", "Lost"};
+static int queues_there, queue_jobs, queue_pdf; /* How many there are; how many jobs came; whether the last one was drawn pages. */
+static unsigned queue_first, queue_last, queue_copies;
+int queues_find(void) { return queues_there; }
+const char *queue_name(int number) { assert(number >= 0 && number < queues_there); return queue_names[number]; }
+void queues_free(void) {}
+const char *queue_wants_bytes(const char *name) { return strcmp(name, "Odd") ? NULL : "It takes only its own codes."; }
+int queue_file_begin(char *path, size_t room) { /* check.py names the folder; several checks run at once. */
+    return snprintf(path, room, "%s/queue%ld.prn", getenv("TEMP"), (long)getpid()) < (int)room;
+}
+void queue_file_end(const char *path) { remove(path); }
+const char *queue_send_bytes(const char *name, const char *path, unsigned copies) {
+    FILE *const file = fopen(path, "rb");
+    int byte;
+    assert(file && queues_there);
+    printed_count = 0;
+    while ((byte = getc(file)) != EOF) {
+        if (printed_count == printed_room) { printed_room = printed_room * 2 + 4096; printed = realloc(printed, printed_room); assert(printed); }
+        printed[printed_count++] = (uint8_t)byte;
+    }
+    fclose(file);
+    ++queue_jobs;
+    queue_pdf = 0;
+    queue_copies = copies;
+    return strcmp(name, "Lost") ? NULL : "It is lost.";
+}
+/* Keeps what was wanted of the drawn pages. */
+static const char *take_pages(const QueueWishes *wishes) {
+    assert(queues_there);
+    ++queue_jobs;
+    queue_pdf = 1;
+    queue_first = wishes->first;
+    queue_last = wishes->last;
+    queue_copies = wishes->copies;
+    return NULL;
+}
+#ifdef _WIN32
+const char *queue_draw(PrintPages *pages, const char *name, const QueueWishes *wishes, int *was_stopped) {
+    (void)pages; (void)name;
+    *was_stopped = 0;
+    return take_pages(wishes);
+}
+#else
+const char *queue_send_pdf(const char *name, const char *path, const QueueWishes *wishes) {
+    char start[5] = "";
+    FILE *const file = fopen(path, "rb");
+    (void)name;
+    assert(file && fread(start, 1, 4, file) == 4 && !strcmp(start, "%PDF"));
+    fclose(file);
+    return take_pages(wishes);
+}
+#endif
 
 /* The other programs of a made-up Windows never copy anything. */
 uint16_t *screen_clipboard_room(size_t units) { (void)units; return NULL; }
@@ -427,7 +483,15 @@ uint32_t screen_key(void) {
         }
         if (spelling_script == 3 && go_key_next < go_key_count && go_keys[go_key_next] == KEY_MOUSE) { ++go_key_next; return spelling_mouse(); }
         if (go_key_next < go_key_count) return go_keys[go_key_next++];
-        ++wrong;
+        if (++wrong > 500) { /* Esc doesn't lead out of it. */
+            int row, column;
+            puts("The keys of a script ended too early, on this screen:");
+            for (row = 0; row < height; ++row) {
+                for (column = 0; column < WIDTH; ++column) putchar(cells[row][column].letter < 127 ? (int)cells[row][column].letter : '#');
+                putchar('\n');
+            }
+            exit(1);
+        }
         return 27;
     }
     if (word_count_test) return word_count_key();
@@ -800,6 +864,35 @@ static void print_script(Editor *editor, const uint32_t *keys, size_t count) {
     go_keys = NULL;
 }
 
+/* Prints to printers of Linux or Windows: the same bytes as at a port, or drawn pages; and nothing at all where that can't be right. */
+static void check_queues(Editor *editor, const uint8_t *right, size_t length) {
+    static const uint32_t plain[] = {KEY_ALT + 'f', 'p', 13, 17}, twice[] = {KEY_ALT + 'f', 'p', 9, '2', 13, 17};
+    static const uint32_t lost[] = {KEY_ALT + 'f', 'p', 'l', 13, 13, 17}, odd[] = {KEY_ALT + 'f', 'p', 'o', 13, 27, 17}, odd_plain[] = {KEY_ALT + 'f', 'p', 'o', 13, 17};
+    static const uint32_t this_page[] = {KEY_ALT + 'f', 'p', 9, '3', 9, 't', 13, 17};
+    static const uint32_t no_letters[] = {KEY_ALT + 'f', 'p', 9, 9, 9, 9, 9, 9, 9, 13, 17}; /* The seventh is Cancel only without Letters and Bold. */
+    static const uint32_t no_page[] = {KEY_ALT + 'f', 'p', 9, 9, 9, '9', '9', '9', 13, 13, 17};
+#define QUEUE(keys, jobs) queue_jobs = 0; print_script(editor, keys, sizeof keys / sizeof *keys); \
+    if (queue_jobs != jobs) { printf("queue: %d jobs for %s\n", queue_jobs, #keys); ++wrong; }
+    queues_there = 3;
+    QUEUE(plain, 1)
+    if (queue_pdf || queue_copies != 1 || printed_count != length || memcmp(right, printed, length)) { puts("queue: other bytes than at a port"); ++wrong; }
+    QUEUE(twice, 1)
+    if (queue_copies != 2 || printed_count != length) { puts("queue: not two copies in one job"); ++wrong; }
+    QUEUE(odd_plain, 1) /* Plain text is just what it takes. */
+    QUEUE(lost, 1)
+    assert(!printer_begin("ep") && !printer_choose("pdf.epf"));
+    QUEUE(plain, 1)
+    if (!queue_pdf || queue_first != 1 || queue_last < 1 || queue_copies != 1) { puts("queue: not all pages drawn"); ++wrong; }
+    QUEUE(this_page, 1)
+    if (!queue_pdf || queue_first != 1 || queue_last != 1 || queue_copies != 3) { puts("queue: not this page three times"); ++wrong; }
+    QUEUE(odd, 0)
+    QUEUE(no_page, 0)
+    QUEUE(no_letters, 0)
+    if (strcmp(printer_file(), "pdf.epf")) { puts("queue: another printer is chosen now"); ++wrong; }
+    queues_there = 0;
+    printer_end();
+}
+
 /* Prints to the made-up printer: with troubles that pass nothing may be missing or come twice, and Esc must end one that doesn't pass. */
 static void check_printing(Editor *editor) {
     static const uint32_t plain[] = {KEY_ALT + 'f', 'p', 13, 17};
@@ -850,6 +943,7 @@ static void check_printing(Editor *editor) {
     if (printed_count != 300) { printf("print: %d bytes after Esc without a form feed\n", (int)printed_count); ++wrong; }
     cancel_count = 0; trouble_at = 0; trouble_polls = 0;
     assert(begun == ended);
+    check_queues(editor, right, length);
     free(right);
 }
 

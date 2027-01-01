@@ -27,6 +27,7 @@ typedef struct {
     void (*changed)(void *context, BoxField *fields, int number);        /* A field got another value. */
     const char *(*accept)(void *context, BoxField *fields);              /* OK. Returns a problem, or NULL to close the box. */
     void *context;
+    int hidden;                 /* How many of the last fields aren't shown now. `changed` may set it anew. */
 } BoxExtras;
 
 /* A measurement form with staging hooks; note may point into the mutable draft. */

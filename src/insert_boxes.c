@@ -150,7 +150,7 @@ static const char *numbers_accept(void *context, BoxField *fields) {
 int page_numbers_box(const Backdrop *backdrop, Editor *editor, uint32_t cursor, uint32_t from, uint32_t to) {
     static const char *const labels[] = {"&Show at", "&Distance", "&Align at", "&From left edge", "S&tyle", "Sta&rt at"};
     NumberDraft *draft = memory_resize(NULL, sizeof *draft);
-    BoxExtras extras = {NULL, 0, NULL, numbers_changed, numbers_accept, NULL};
+    BoxExtras extras = {NULL, 0, NULL, numbers_changed, numbers_accept, NULL, 0};
     int32_t values[NUMBER_VALUES];
     int field, result = EDIT_NOTHING;
     if (!draft) return EDIT_NO_ROOM;
@@ -234,7 +234,7 @@ static const char *picture_accept(void *context, BoxField *fields) {
 int picture_box(const Backdrop *backdrop, Editor *editor, uint32_t *cursor, uint32_t from, uint32_t to,
                 const char *path, const char *document_path, int32_t text_width) {
     PictureDraft *draft = memory_resize(NULL, sizeof *draft);
-    BoxExtras extras = {NULL, 0, NULL, picture_changed, picture_accept, NULL};
+    BoxExtras extras = {NULL, 0, NULL, picture_changed, picture_accept, NULL, 0};
     const char *base = path, *scan;
     int result = EDIT_NOTHING;
     int32_t across, down, width, height;
