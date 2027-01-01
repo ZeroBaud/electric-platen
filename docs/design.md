@@ -178,6 +178,7 @@ together with some of the first.
 | `*_preview` `page_image` `letter_shapes` `picture_*` `pdf_*` | Print Preview and PDF |
 | `print_command` `text_pages` `code_pages` `output_file` | The Print box, and plain text or a printer's own codes |
 | `port_dos` `port_none` | Printer ports |
+| `queue_print` `queue_linux` `queue_windows` | The printers of Linux and Windows |
 | `screen_*` `folder_*` `graphic_*` `files` `files_windows` `dos16` | Talking to the system |
 
 Each file begins with a comment that says more.
@@ -259,7 +260,8 @@ There are no red lines yet: checking is an explicit command so typing and scroll
 
 ## Printing
 
-EP can print plain text, or with the fonts of a printer whose description has its codes: to a port on DOS, and to a file everywhere. Print Preview and Save as PDF use the same pages.
+EP can print plain text, or with the fonts of a printer whose description has its codes: to a port on DOS, to a printer of Linux or Windows, and to a file everywhere. On Linux and Windows it also
+prints whole pages with real fonts on [today's printers](#todays-printers). Print Preview and Save as PDF use the same pages.
 
 ### The engine
 
@@ -296,7 +298,7 @@ It knows nothing of screens or printers. Whatever shows or writes the page only 
 
 ### Save as PDF
 
-PDF is treated as one more printer, with the fonts every PDF reader has built in. It is also the way to today's printers.
+PDF is treated as one more printer, with the fonts every PDF reader has built in. On Linux it is also the way to today's printers.
 DOS and Linux write the same file.
 
 ### Plain text for a printer
@@ -343,11 +345,30 @@ Codes are only read when a job begins. Still missing in the format: the letters'
 
 Every code cites its manual and page, and is marked documented, emulated or tested on paper. Codes are never written from memory.
 
+### Today's printers
+
+On Linux and Windows the Print box lists the system's printers, the usual one first, and File as the last. The choice in Printer Setup says how it prints:
+
+| Printer Setup | What the printer gets |
+|---|---|
+| PDF, or another description with letter widths and no codes | Pages with fonts, shading and pictures |
+| One with codes, such as the Tandy DMP-133 | The same bytes as at a port on DOS |
+| TTY | Plain text, the same bytes as at a port |
+
+- `queue_print.c` knows the pages, `queue_linux.c` and `queue_windows.c` the system. DOS has none of it: there `queue_print.h` turns the calls into constants.
+- **Linux:** the programs `lpstat`, `lpoptions` and `lp` of CUPS, started without a shell. Pages go there as a PDF file, with the numbers of the wanted ones.
+- **Windows:** it takes no PDF, so the pages are drawn with Courier New, Arial and Times New Roman, which are as wide as the PDF's fonts. Each letter's place comes from
+  the description, not from Windows. Bytes go to the spooler as RAW.
+- A queue of CUPS without a driver ("raw") would print a PDF as pages of nonsense, so the box refuses that. Codes sent to a printer that doesn't know them can't be noticed: most queues don't say.
+- Copies of bytes are one job that holds them several times, as not every queue repeats them.
+- That the wanted pages exist is known before anything is sent. A job is never sent a second time. "Sent to" is all that EP claims.
+- The file for the queue lies where only the user can read it, and is deleted at once.
+- The checks use made-up printers and made-up programs of CUPS, so they can't print on paper. `tests/queue_check.c` draws the pages for Windows on a picture.
+
 ### Planned for paper
 
 - What a printer lacks gets a stand-in: bold is struck twice, underline becomes a backspace and `_`, italic becomes underline.
 - Every job ends with a form feed and is titled `Electric Platen`, so that other programs sharing a printer can recognise it.
-- Jobs go to a [printer port](#printer-ports-on-dos) on DOS, to CUPS on Linux and to the print spooler on Windows.
 
 | Family | Examples |
 |---|---|
@@ -505,7 +526,7 @@ The order isn't settled. The largest open part is printing on paper. Numbers are
      Times, and no longer with TTY. A printer that was chosen before stays.
      Save as PDF doesn't ask: it uses the PDF fonts only while it saves.
   2. Tandy DMP-133, with codes that were tested on paper. Built.
-  3. Today's printers on Linux: the pages go to the print queue as a PDF.
+  3. [Today's printers](#todays-printers) on Linux and Windows. Built; not tried on paper yet.
   4. Epson FX, marked as not tested on paper until someone prints with it.
   5. Later: pictures on dot-matrix printers, LaserJet, PostScript, and Print Merge.
 - Footnotes with marks other than numbers.

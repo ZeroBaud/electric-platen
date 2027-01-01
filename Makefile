@@ -4,7 +4,7 @@ PARTS = mouse dialog file_box drop_list file_commands utf8 memory scan store for
 HEADERS = $(wildcard src/*.h)
 PRINTERS = $(wildcard printers/*.epf)
 FONTS = $(wildcard fonts/*)
-LINUX_OBJECTS = $(PARTS:%=build/parts/linux/%.o) build/parts/linux/screen_linux.o build/parts/linux/folder_linux.o build/parts/linux/graphic_linux.o build/parts/linux/port_none.o
+LINUX_OBJECTS = $(PARTS:%=build/parts/linux/%.o) build/parts/linux/screen_linux.o build/parts/linux/folder_linux.o build/parts/linux/graphic_linux.o build/parts/linux/port_none.o build/parts/linux/queue_linux.o build/parts/linux/queue_print.o
 READY_OBJECTS = $(patsubst %,build/parts/linux/%.o,memory codepage folder_linux)
 DOS_OBJECTS = $(PARTS:%=build/parts/dos/%.obj) build/parts/dos/screen_dos.obj build/parts/dos/folder_dos.obj build/parts/dos/graphic_dos.obj build/parts/dos/port_dos.obj build/parts/dos/dos16.obj
 WATCOM ?= /opt/watcom
@@ -69,13 +69,13 @@ SHARED_PLACE = begin $(foreach group,$(1),section $(foreach part,$($(group)),fil
 # The linker's list of object files: first those that stay, then the groups.
 DOS_FILES = $(foreach object,$(filter-out $(LOADED),$(1)),file $(object)) $(call SHARED_PLACE,$(LOADED_GROUPS)) $(call SHARED_PLACE,$(BESIDE_GROUPS))
 # Code only for the other system is never reached there.
-build/parts/dos/file_box.obj: DOS_FLAGS += -wcd=201
+build/parts/dos/file_box.obj build/parts/dos/print_command.obj: DOS_FLAGS += -wcd=201
 CFLAGS ?= -O2 -g
 LINUX_FLAGS = -std=c99 -D_XOPEN_SOURCE=700 -Wall -Wextra
 WINDOWS_CC ?= x86_64-w64-mingw32-gcc
 WINDOWS_RC ?= x86_64-w64-mingw32-windres
 WINDOWS_STRIP ?= x86_64-w64-mingw32-strip
-WINDOWS_OBJECTS = $(PARTS:%=build/parts/windows/%.o) $(patsubst %,build/parts/windows/%.o,files_windows clipboard screen_windows folder_windows graphic_windows line_shapes port_none)
+WINDOWS_OBJECTS = $(PARTS:%=build/parts/windows/%.o) $(patsubst %,build/parts/windows/%.o,files_windows clipboard screen_windows folder_windows graphic_windows line_shapes port_none queue_windows queue_print)
 # This compiler warns of names that strncpy() cuts on purpose.
 WINDOWS_FLAGS = -std=c99 -Wall -Wextra -Wno-stringop-truncation
 
@@ -149,7 +149,7 @@ windows: build/bin/windows/EP.EXE build/bin/windows/ep.hlp $(PRINTERS:%=build/bi
 
 build/bin/windows/EP.EXE: $(WINDOWS_OBJECTS) build/parts/windows/icon.o
 	@mkdir -p $(@D)
-	$(WINDOWS_CC) -static -mwindows $^ -o $@ -lgdi32
+	$(WINDOWS_CC) -static -mwindows $^ -o $@ -lgdi32 -lwinspool
 
 build/parts/windows/%.o: src/%.c $(HEADERS)
 	@mkdir -p $(@D)

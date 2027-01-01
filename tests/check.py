@@ -16,10 +16,10 @@ import tempfile
 import time
 
 CORE = 'scan utf8 memory store formats properties paragraph_extras sections codepage document word_open text_open word_save styles style_lookup style_sheet style_files settings view_settings view_file colors color_math color_file folder_linux edit hidden_text search insert picture_file entries'.split()
-WINDOW = 'mouse dialog drop_list file_commands lines sheets layout_view pages lists menu box form_fields printer font_lists format_box paragraph_boxes section_boxes ruler_tabs insert_boxes list_boxes insert_commands style_commands style_boxes style_forms color_box preferences start_screen key_help manual_view bars page_paint window window_mouse search_commands go_to go_to_pages preview text_preview graphic_preview graphic_linux preview_options pdf_command print_command serial_box hidden_view word_count progress words suggest spelling spelling_command'.split()
+WINDOW = 'mouse dialog drop_list file_commands lines sheets layout_view pages lists menu box form_fields printer font_lists format_box paragraph_boxes section_boxes ruler_tabs insert_boxes list_boxes insert_commands style_commands style_boxes style_forms color_box preferences start_screen key_help manual_view bars page_paint window window_mouse search_commands go_to go_to_pages preview text_preview graphic_preview graphic_linux preview_options pdf_command print_command queue_print serial_box hidden_view word_count progress words suggest spelling spelling_command'.split()
 PRINT = 'paper_lines screen_lines print_pages page_list print_strokes picture_image letter_shapes page_image pdf_file output_file text_pages code_pages'.split()
 WINDOWS_FLAGS = '-std=c99 -D_XOPEN_SOURCE=700 -Wall -Wextra -Wno-stringop-truncation -Werror -O1 -g'.split()  # Its compiler has no sanitizers.
-WINDOWS_LIBRARIES = '-static -lshell32 -luser32 -lgdi32'.split()
+WINDOWS_LIBRARIES = '-static -lshell32 -luser32 -lgdi32 -lwinspool'.split()
 on_windows = False  # With --windows the checks are Windows programs, which run in Wine.
 wine_holder = None  # The program that keeps Wine running.
 FLAGS = '-std=c99 -D_XOPEN_SOURCE=700 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-pie -no-pie'.split()
@@ -342,6 +342,19 @@ def printer_test_page(work):
         raise RuntimeError('Printer test page did not refuse TTY cleanly')
 
 
+def made_up_printers(work):
+    """Put stand-ins for the programs of CUPS before the real ones, so that no check can ever print on paper."""
+    folder = work / 'made-up'
+    folder.mkdir()
+    for name, text in (('lpstat', 'case $1 in -e) printf "Odd\\nUsual\\nBroken\\n";; *) echo "system default destination: Usual/fast";; esac'),
+                       ('lpoptions', '[ "$2" = Odd ] && echo "x=1 printer-make-and-model=\'Local Raw Printer\' y=2"; exit 0'),
+                       ('lp', 'printf "%s|" "$@" > "$TEMP/lp.txt"; [ "$2" != Broken ] || { echo "lp: No such printer." >&2; exit 1; }')):
+        (folder / name).write_text('#!/bin/sh\n' + text + '\n')
+        (folder / name).chmod(0o755)
+    os.environ['PATH'] = '%s:%s' % (folder, os.environ['PATH'])
+    os.environ['CUPS_SERVER'] = '/nonexistent'  # Also for Wine, which would show the printers of this computer.
+
+
 def window_check(work, path, seed, *keys):
     """Run the random-key screen check, whose status includes its own assertions."""
     run([work / 'window_check', path, seed, *keys])
@@ -407,6 +420,7 @@ def main():
         os.environ['HOME'] = str(work)
         os.environ['XDG_CONFIG_HOME'] = str(work)
         os.environ['TZ'] = 'UTC'
+        made_up_printers(work)
         if on_windows:
             # A Windows of its own for the checks, so that they never touch the user's.
             os.environ['WINEPREFIX'] = str(work / 'wine')
@@ -476,9 +490,11 @@ def main():
                           [objects['src', part] for part in ('memory', 'codepage') + (('folder_windows', 'files_windows') if on_windows else ('folder_linux',))])))
             if on_windows:
                 tasks.append((link_program, (compiler, 'tests/files_check.c', work / 'files_check', core)))
+                tasks.append((link_program, (compiler, 'tests/queue_check.c', work / 'queue_check', printing)))
             else: # Only DOS uses the ready-made descriptions, and they are made here.
                 tasks.append((link_program, (compiler, 'tests/ready_check.c', work / 'ready_check',
                               [objects['src', part] for part in ('memory', 'codepage', 'folder_linux')])))
+                tasks.append((link_program, (compiler, 'tests/lp_check.c', work / 'lp_check', ['src/queue_linux.c', objects['src', 'memory']])))
             _, failed = pool_run(pool, tasks)
             if failed:
                 return 1
@@ -519,7 +535,10 @@ def main():
             tasks.append((printer_test_page, (work,)))
             if on_windows:
                 tasks.append((expect_same, (work / 'files_check', [work / 'files'])))
+                for number, (path, page) in enumerate((('demos/NEWSLET.DOC', 1), ('demos/HANDBOOK.DOC', 3), ('demos/INVOICE.DOC', 1))):
+                    tasks.append((expect_same, (work / 'queue_check', [path, page, 100, work / ('queue%d.bmp' % number)])))
             else:
+                tasks.append((expect_same, (work / 'lp_check', [work])))
                 (work / 'ready').mkdir()
                 for name in ('pdf.epf', 'dmp133.epf'):
                     tasks.append((expect_same, (work / 'ready_check', [shutil.copy('printers/' + name, work / 'ready')])))

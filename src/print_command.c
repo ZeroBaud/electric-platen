@@ -1,4 +1,4 @@
-/* File > Print: the box that asks what to print, and the printing: to a printer port or a file, with the chosen printer's own codes if its
+/* File > Print: the box that asks what to print, and the printing: to a printer port, a printer of Linux or Windows or a file, with the chosen printer's own codes if its
    description has any, or else as plain text for any printer. On DOS this always stays in memory, because its functions are asked for every byte. */
 #include "print_command.h"
 #include "box.h"
@@ -11,6 +11,7 @@
 #include "port.h"
 #include "printer.h"
 #include "progress.h"
+#include "queue_print.h"
 #include "serial_box.h"
 #include "settings.h"
 #include "store.h"
@@ -44,11 +45,15 @@ typedef struct {
     const Backdrop *backdrop; /* While the box is open. */
     TextWishes wishes;
     PrinterCodes codes;
+    int has_fonts;          /* 1 if the chosen printer's letters have widths, as those of a PDF file: a printer of Linux or Windows then gets drawn pages. */
     int has_codes;          /* 1 if the chosen printer has some: then nothing needs to be asked about letters and looks. */
     char title[PRINTER_NAME_ROOM + 32]; /* Says at the bottom of the box how it will print. */
-    const char *places[MOST_PORTS + 2]; /* The ports that this PC has, a file, and NULL. */
+    const char *ports[MOST_PORTS + 2]; /* The ports that this PC has, a file, and NULL. */
+    const char *const *places; /* These, or the printers of Linux or Windows and a file. */
     int first;              /* The first field that is shown: without ports, where to and how many needn't be asked. */
-    int port;               /* -1 for a file. */
+    int port;               /* -1 for a file, and for a printer of Linux or Windows: */
+    int queue;              /* then this is more than 0. */
+    const char *problem;    /* What went wrong there, or NULL. */
     unsigned copies;
     char path[PATH_ROOM];
 } PrintDraft;
@@ -68,6 +73,24 @@ static uint32_t read_page(const char *value) {
     return number;
 }
 
+/* The number of a port by its name, or -1 for anything else. */
+static int find_port(const char *name) {
+    int port = MOST_PORTS - 1;
+    while (port >= 0 && strcmp(name, port_names[port])) --port;
+    return port;
+}
+
+/* 1 if the pages will be drawn with real fonts: on the chosen printer of Linux or Windows, unless it has codes of its own or takes only plain text. */
+static int is_drawn(const PrintDraft *draft) { return !draft->has_codes && draft->has_fonts && queue_find(draft->fields[WHERE].value) > 0; }
+
+/* Says at the bottom of the box how it will print, and shows the letters and looks only where they matter: for plain text. */
+static void describe_printing(PrintDraft *draft) {
+    strcpy(draft->title, "Prints only the words: no fonts, shading or pictures.");
+    if (is_drawn(draft)) strcpy(draft->title, "Prints with fonts, shading and pictures.");
+    if (draft->has_codes) { strcpy(draft->title, "Prints with the fonts of "); strcat(draft->title, printer_name()); strcat(draft->title, "."); }
+    draft->extras.hidden = draft->has_codes || is_drawn(draft) ? FIELDS - LETTERS : 0;
+}
+
 /* Who types a page wants only some of them; who chooses all or this one doesn't. Public, like the next one, for box.c. */
 void print_box_changed(void *context, BoxField *shown, int field) {
     PrintDraft *draft = context;
@@ -75,14 +98,8 @@ void print_box_changed(void *context, BoxField *shown, int field) {
     (void)shown;
     field += draft->first;
     if ((field == FROM || field == TO) && *fields[field].value) strcpy(fields[PAGES].value, page_choices[SOME_PAGES]);
+    if (field == WHERE) describe_printing(draft);
     if (field == PAGES && strcmp(fields[PAGES].value, page_choices[SOME_PAGES])) *fields[FROM].value = *fields[TO].value = 0;
-}
-
-/* The number of a port by its name, or -1 for a file. */
-static int find_port(const char *name) {
-    int port = MOST_PORTS - 1;
-    while (port >= 0 && strcmp(name, port_names[port])) --port;
-    return port;
 }
 
 /* The button for the settings of the serial port that is chosen above. Public, like the two around it. */
@@ -103,9 +120,10 @@ const char *print_box_accept(void *context, BoxField *shown) {
     const uint32_t from = read_page(fields[FROM].value), to = read_page(fields[TO].value);
     (void)shown;
     draft->port = find_port(fields[WHERE].value);
+    draft->queue = queue_find(fields[WHERE].value);
     draft->copies = (unsigned)read_page(fields[COPIES].value);
     if (!draft->copies || draft->copies > 99) return "Type how many copies, from 1 to 99.";
-    if (draft->port < 0 && draft->copies > 1) return "A file holds one copy.";
+    if (draft->port < 0 && draft->queue < 0 && draft->copies > 1) return "A file holds one copy.";
     draft->wishes.first = draft->wishes.last = 0;
     draft->wishes.is_one_place = !strcmp(fields[PAGES].value, page_choices[THIS_PAGE]);
     if (!strcmp(fields[PAGES].value, page_choices[SOME_PAGES])) {
@@ -117,7 +135,7 @@ const char *print_box_accept(void *context, BoxField *shown) {
     }
     draft->wishes.has_pc_letters = !strcmp(fields[LETTERS].value, letter_choices[1]);
     draft->wishes.has_backspaces = !strcmp(fields[LOOKS].value, look_choices[1]);
-    return NULL;
+    return is_drawn(draft) ? queue_wants_bytes(fields[WHERE].value) : NULL;
 }
 
 /* Prepares a field of the box. */
@@ -151,11 +169,16 @@ static int ask_what(Window *window, PrintDraft *draft) {
     const Backdrop backdrop = window_backdrop(window);
     char value[24];
     int done, port, count = 0;
-    for (port = 0; port < MOST_PORTS; ++port) if (port_exists(port)) draft->places[count++] = port_names[port];
-    draft->places[count] = a_file;
+    draft->places = queue_places(a_file);
+    if (draft->places) count = 1;
+    else {
+        for (port = 0; port < MOST_PORTS; ++port) if (port_exists(port)) draft->ports[count++] = port_names[port];
+        draft->ports[count] = a_file;
+        draft->places = draft->ports;
+    }
     draft->first = count ? 0 : PAGES;
-    read_choice("print_to", draft->places, value, sizeof value);
-    set_field(&draft->fields[WHERE], "&Where to", draft->places, value);
+    read_choice("print_to", draft->places, draft->path, sizeof draft->fields[WHERE].value); /* Nothing else needs that room yet. */
+    set_field(&draft->fields[WHERE], "&Where to", draft->places, draft->path);
     set_field(&draft->fields[COPIES], "&Number of copies", NULL, "1");
     draft->fields[COPIES].text_limit = 2;
     set_field(&draft->fields[PAGES], "&Pages", page_choices, page_choices[ALL_PAGES]);
@@ -165,6 +188,10 @@ static int ask_what(Window *window, PrintDraft *draft) {
     set_field(&draft->fields[LETTERS], "&Letters", letter_choices, value);
     read_choice("print_bold_underline", look_choices, value, sizeof value);
     set_field(&draft->fields[LOOKS], "&Bold and underline", look_choices, value);
+    if (draft->places != draft->ports) {
+        draft->fields[WHERE].width = 26; /* Such printers have long names. */
+        if (draft->has_fonts) draft->fields[LETTERS].heading = "Plain text in a file";
+    }
     draft->extras.context = draft;
     draft->extras.changed = print_box_changed;
     draft->extras.accept = print_box_accept;
@@ -174,10 +201,8 @@ static int ask_what(Window *window, PrintDraft *draft) {
         draft->extras.count = 1;
         draft->extras.button = print_box_button;
     }
-    strcpy(draft->title, "Plain text, without fonts, shading or pictures");
-    if (draft->has_codes) { strcpy(draft->title, "With the fonts of "); strcat(draft->title, printer_name()); }
-    done = box_form(&backdrop, count ? "Print" : "Print to a File", draft->fields + draft->first, (draft->has_codes ? LETTERS : FIELDS) - draft->first,
-                    draft->title, &draft->extras);
+    describe_printing(draft);
+    done = box_form(&backdrop, count ? "Print" : "Print to a File", draft->fields + draft->first, FIELDS - draft->first, draft->title, &draft->extras);
     if (done) remember_choices(draft);
     redraw_all(window);
     return done;
@@ -330,9 +355,15 @@ static int write_pages(Window *window, PrintDraft *draft, uint32_t *replaced) {
     if (draft->port >= 0) { draft->wishes.put = send_byte; draft->wishes.code = send_code; }
     memset(&sending, 0, sizeof sending);
     sending.port = draft->port;
+    if (is_drawn(draft)) {
+        result = queue_print_pages(window, pages, &draft->wishes, draft->fields[WHERE].value, draft->path, draft->copies, &draft->problem);
+        print_end(pages);
+        return result;
+    }
     progress_begin("Print", count > 65535u / draft->copies ? 0 : count * draft->copies);
     result = write_copy(pages, draft, replaced);
-    for (copy = 1; copy < draft->copies && result == TEXT_WRITTEN && !sending.is_stopped; ++copy) {
+    if (draft->queue > 0 && result == TEXT_WRITTEN) draft->problem = queue_send_bytes(draft->fields[WHERE].value, draft->path, draft->copies);
+    for (copy = 1; draft->port >= 0 && copy < draft->copies && result == TEXT_WRITTEN && !sending.is_stopped; ++copy) {
         if (!count) count = count_pages(pages, &draft->wishes); /* Now all are known. */
         sending.pages_before = count * copy;
         result = write_copy(pages, draft, &replaced_again);
@@ -344,11 +375,12 @@ static int write_pages(Window *window, PrintDraft *draft, uint32_t *replaced) {
 
 /* Says in the bottom line what was written. That it was printed, nobody can know. */
 static void show_result(Window *window, const PrintDraft *draft, int result, uint32_t replaced) {
+    const int is_file = draft->port < 0 && draft->queue < 0;
     window->notice[0] = 0;
-    if (result == TEXT_STOPPED) append_text(window->notice, sizeof window->notice, draft->port < 0 ? "Stopped. No file was written" : "Stopped");
+    if (result == TEXT_STOPPED) append_text(window->notice, sizeof window->notice, is_file ? "Stopped. No file was written" : "Stopped");
     else {
-        append_text(window->notice, sizeof window->notice, draft->port < 0 ? "Wrote " : "Sent to ");
-        append_text(window->notice, sizeof window->notice, draft->port < 0 ? file_name(draft->path) : port_names[draft->port]);
+        append_text(window->notice, sizeof window->notice, is_file ? "Wrote " : "Sent to ");
+        append_text(window->notice, sizeof window->notice, is_file ? file_name(draft->path) : draft->fields[WHERE].value);
         if (replaced) {
             char text[48] = "; ";
             add_digits(text, replaced > 9999 ? 9999u : (unsigned)replaced);
@@ -373,11 +405,13 @@ static void print_draft(Window *window, PrintDraft *draft) {
     if (draft->has_codes) {
         problem = printer_codes_read(&draft->codes);
         if (!problem) problem = printer_breaks(1);
-    } else {
+    } else if (is_drawn(draft)) problem = queue_use_fonts(before);
+    else {
         printer_breaks(0);
         if (printer_is_measured()) printer_use_plain();
     }
     if (!problem) result = write_pages(window, draft, &replaced);
+    if (!problem) problem = draft->problem;
     if (*before && strcmp(before, printer_file())) printer_choose(before);
     printer_breaks(view_settings.printed_breaks);
     if (result == TEXT_WRITTEN || !sending.count) printer_codes_free(&draft->codes); /* Layout view may need the memory. */
@@ -398,13 +432,20 @@ void print_command(Window *window) {
     if (!draft) { window->message = "There isn't enough memory for that."; return; }
     memset(draft, 0, sizeof *draft);
     draft->has_codes = printer_has_codes();
+    draft->has_fonts = printer_is_measured();
     if (draft->has_codes < 0) show_problem(window, "Print", "The printer's description can't be read now. There may be too little memory.");
     else if (ask_what(window, draft)) {
-        if (draft->port < 0) { if (choose_file(window, draft->path)) print_draft(window, draft); }
+        if (draft->queue > 0) {
+            if (queue_file_begin(draft->path, sizeof draft->path)) {
+                print_draft(window, draft);
+                queue_file_end(draft->path);
+            } else show_problem(window, "Print", "There is no room for a temporary file. Nothing was printed.");
+        } else if (draft->port < 0) { if (choose_file(window, draft->path)) print_draft(window, draft); }
         else if (prepare_port(window, draft)) {
             if (printer_answers(window, draft->port)) print_draft(window, draft);
             port_end(draft->port);
         }
     }
+    queue_places_free();
     memory_free(draft);
 }

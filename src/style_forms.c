@@ -428,7 +428,7 @@ const char *style_form(const Backdrop *backdrop, Style *style, int form) {
     static const char *const paragraph_buttons[] = { "&Tabs", "&Borders", "&More" };
     static const char *const section_buttons[] = { "&Page", "&Running", "Page &numbers" };
     StyleDraft *draft;
-    BoxExtras extras = { NULL, 0, NULL, style_changed, style_accept, NULL };
+    BoxExtras extras = { NULL, 0, NULL, style_changed, style_accept, NULL, 0 };
     const char *problem = NULL, *note = "";
     int accepted;
     if (form == STYLE_CHARACTERS) return style_characters(backdrop, style);

@@ -83,7 +83,7 @@ int borders_box(const Backdrop *backdrop, Editor *editor, uint32_t cursor, uint3
                                       BORDER_LEFT, BORDER_RIGHT, BORDER_SHADING, SHADING_COLOR };
     static const char *const labels[] = { "&Border", "&Line style", "L&ine color", "&Above", "B&elow", "Le&ft", "&Right", "A&mount", "&Shading color" };
     ParagraphDraft *draft = memory_resize(NULL, sizeof *draft);
-    BoxExtras extras = { NULL, 0, NULL, border_changed, NULL, NULL };
+    BoxExtras extras = { NULL, 0, NULL, border_changed, NULL, NULL, 0 };
     int common[MOST_PROPERTIES], number, result = EDIT_NOTHING;
     if (!draft) return EDIT_NO_ROOM;
     memset(draft, 0, sizeof *draft);
@@ -168,7 +168,7 @@ static ParagraphDraft *paragraph_draft(Editor *editor, uint32_t cursor, uint32_t
 int position_box(const Backdrop *backdrop, Editor *editor, uint32_t cursor, uint32_t from, uint32_t to) {
     static const char *const labels[] = { "&Horizontal place", "&Measured from", "&Vertical place", "M&easured from", "&Paragraph width", "&Distance from text" };
     ParagraphDraft *draft = paragraph_draft(editor, cursor, from, to, CHANGE_POSITION);
-    BoxExtras extras = { NULL, 0, NULL, NULL, paragraph_accept, NULL };
+    BoxExtras extras = { NULL, 0, NULL, NULL, paragraph_accept, NULL, 0 };
     int common[MOST_PROPERTIES], field, result = EDIT_NOTHING;
     if (!draft) return EDIT_NO_ROOM;
     extras.context = draft;
@@ -210,7 +210,7 @@ static void header_changed(void *context, BoxField *fields, int field) {
 int header_footer_box(const Backdrop *backdrop, Editor *editor, uint32_t cursor, uint32_t from, uint32_t to) {
     static const char *const labels[] = { "&Paragraph", "&First page", "O&dd pages", "&Even pages", "D&istance from edge", "&Align at" };
     ParagraphDraft *draft = paragraph_draft(editor, cursor, from, to, CHANGE_HEADER);
-    BoxExtras extras = { NULL, 0, NULL, header_changed, paragraph_accept, NULL };
+    BoxExtras extras = { NULL, 0, NULL, header_changed, paragraph_accept, NULL, 0 };
     int common[MOST_PROPERTIES], field, result = EDIT_NOTHING;
     if (!draft) return EDIT_NO_ROOM;
     extras.context = draft;
@@ -378,7 +378,7 @@ static TabsDraft *tabs_draft(Editor *editor, uint32_t cursor, uint32_t from, uin
 int tabs_box(const Backdrop *backdrop, Editor *editor, uint32_t cursor, uint32_t from, uint32_t to) {
     TabsDraft *draft;
     int result = EDIT_NOTHING;
-    BoxExtras extras = { tab_buttons, 3, tabs_button, tabs_changed, tabs_accept, NULL };
+    BoxExtras extras = { tab_buttons, 3, tabs_button, tabs_changed, tabs_accept, NULL, 0 };
     draft = tabs_draft(editor, cursor, from, to, &result);
     if (!draft) {
         show_problem(backdrop, "Format Tabs", result == EDIT_STYLED ?
